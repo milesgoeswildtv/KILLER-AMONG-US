@@ -6,9 +6,13 @@
   "scripts": {
     "build": "echo \"No build step required for KILLER AMONG US\"",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test": "node --test tests/*.test.js"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
+  },
+  "dependencies": {
+    "jose": "^6.2.3"
   }
 }
