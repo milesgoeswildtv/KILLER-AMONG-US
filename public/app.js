@@ -1,10 +1,12 @@
 import { Board } from './board.js';
 import { Casebook } from './casebook.js';
+import { mountSuspects } from './suspects.js';
 import { $, button, el, labeledSelect, submit } from './ui.js';
 
 const app = $('#app');
 const notice = $('#notice');
 const account = $('#account');
+$('#suspects').append(mountSuspects());
 const messages = {
   expired: 'That sign-in link expired. Start a new sign-in.',
   cancelled: 'Network sign-in was cancelled.',
@@ -150,7 +152,7 @@ function roster(players) {
     const name = player.character || player.name;
     return el('div', { class: 'person' + (active ? ' active' : '') },
       el('span', { class: 'avatar', 'aria-hidden': 'true' }, name.slice(0, 1).toUpperCase()),
-      el('div', {}, el('b', {}, name + (player.id === view.me.id ? ' · You' : '')),
+      el('div', {}, el('b', {}, name + (player.id === view.me.id ? ' · You' : player.bot && player.character ? ' · Bot' : '')),
         el('small', {}, view.phase === 'lobby'
           ? [player.host ? 'Host' : null, player.ready ? 'Ready' : 'Waiting'].filter(Boolean).join(' · ')
           : active ? 'Active turn' : player.name)));
@@ -172,7 +174,10 @@ function renderLobby() {
       el('p', { class: 'muted' }, 'Share the lobby code. The host can start once six to eight players are ready.'),
       el('div', { class: 'actions' }, button(ready ? 'Unready' : 'Ready up', () => send('ready', { ready: !ready }), 'button'),
         view.me.host ? button('Start match', () => send('start'), 'button primary', !readyToStart) : null,
-        button('Leave lobby', () => send('leave'), 'text-button'))),
+        button('Leave lobby', () => send('leave'), 'text-button')),
+      view.me.host && view.bots ? el('div', { class: 'actions bot-actions' },
+        view.players.length < 6 ? button('Fill with bots', () => send('fillBots')) : null,
+        view.players.some(p => p.bot) ? button('Remove bots', () => send('removeBots'), 'text-button') : null) : null),
     el('div', { class: 'lobby-art', 'aria-hidden': 'true' })));
 }
 

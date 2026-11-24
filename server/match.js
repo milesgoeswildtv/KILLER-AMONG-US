@@ -21,12 +21,13 @@ const findPlayer = (state, subject) => state.players.find(p => p.subject === sub
 const isConference = state => ['discussion', 'voting', 'testimony'].includes(state.phase);
 const inFilingWindow = state => ['discussion', 'voting'].includes(state.phase);
 const publicClue = clue => ({ text: clue.text });
+const botNames = ['Tony [BOT]', 'Vanta [BOT]', 'House Bot', 'Dealer Bot', 'Bot 5'];
 
-function addPlayer(state, identity) {
+function addPlayer(state, identity, bot = false) {
   requireRule(state.players.length < MAX_PLAYERS, 'This lobby is full.');
   state.players.push({
     subject: identity.subject, id: crypto.randomUUID(),
-    name: identity.name || `Player ${state.players.length + 1}`, ready: false, seq: 0,
+    name: identity.name || `Player ${state.players.length + 1}`, ready: bot, bot, seq: 0,
   });
 }
 
@@ -39,7 +40,12 @@ export function createMatch(code, identity) {
 export function joinMatch(state, identity) {
   if (findPlayer(state, identity.subject)) return false;
   requireRule(state.phase === 'lobby', 'This match has already started.');
+  if (state.players.length === MAX_PLAYERS) {
+    const replacement = state.players.findLastIndex(p => p.bot);
+    if (replacement !== -1) state.players.splice(replacement, 1);
+  }
   addPlayer(state, identity);
+  if (!state.host) state.host = identity.subject;
   return true;
 }
 
@@ -237,11 +243,24 @@ export function applyAction(state, subject, command, config, board, now, { die =
       requireRule(state.phase === 'lobby' && typeof command.ready === 'boolean', 'Readiness is only available in the lobby.');
       player.ready = command.ready;
       break;
+    case 'fillBots':
+    case 'removeBots':
+      requireRule(config.bots && state.phase === 'lobby' && state.host === subject,
+        'Only the lobby host can manage bots.', 403);
+      if (action === 'removeBots') state.players = state.players.filter(p => !p.bot);
+      else {
+        while (state.players.length < MIN_PLAYERS) {
+          const name = botNames.find(value => !state.players.some(p => p.bot && p.name === value));
+          addPlayer(state, { subject: 'bot:' + crypto.randomUUID(), name }, true);
+        }
+      }
+      break;
     case 'leave':
       requireRule(state.phase === 'lobby' || state.phase === 'finished', 'Seats are reserved while a match is active.');
       if (state.phase === 'finished') return;
       state.players = state.players.filter(p => p !== player);
-      if (state.host === subject) state.host = state.players[0]?.subject ?? null;
+      if (state.host === subject) state.host = state.players.find(p => !p.bot)?.subject ?? null;
+      if (!state.host) state.players = [];
       break;
     case 'start':
       start(state, player, config, now, random);
@@ -255,7 +274,7 @@ export function applyAction(state, subject, command, config, board, now, { die =
         delete p.hand;
         delete p.found;
         delete p.feedback;
-        p.ready = false;
+        p.ready = Boolean(p.bot);
       }
       for (const key of ['result', 'solution', 'library', 'queue', 'testimony', 'exposedHands', 'travel',
         'lighting', 'conference', 'matchId', 'rounds', 'routing', 'passageOpen', 'turn', 'die']) delete state[key];
@@ -329,7 +348,7 @@ export function viewMatch(state, identity, config, board) {
   const players = state.players.map(p => {
     const visible = !lobby && (p === me || board.visible(me.position, p.position, state.routing, state.lighting?.wing));
     return {
-      id: p.id, name: p.name, character: p.character, ready: p.ready, host: p.subject === state.host,
+      id: p.id, name: p.name, character: p.character, ready: p.ready, bot: Boolean(p.bot), host: p.subject === state.host,
       ...(visible && { position: p.position }),
     };
   });
@@ -338,7 +357,7 @@ export function viewMatch(state, identity, config, board) {
     code: state.code, matchId: state.matchId, epoch: state.epoch, phase: state.phase, players,
     me: mine, deadline: state.deadline, preview: !config.approved,
   };
-  if (lobby) return view;
+  if (lobby) return { ...view, bots: Boolean(config.bots) };
 
   const turn = state.phase === 'turn' && activePlayer(state) === me;
   const exposed = state.exposedHands.find(hand => hand.player === me.id);

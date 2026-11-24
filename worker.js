@@ -1,9 +1,10 @@
 import { DurableObject } from 'cloudflare:workers';
 import { makeBoard } from './server/board.js';
+import { advanceMatch, matchAlarmAt } from './server/bots.js';
 import { gameConfig } from './server/config.js';
 import { authenticate, authStorage, isLocal, localLogin, logout } from './server/identity.js';
 import { handleNetworkOAuth, json, oauthAvailable } from './server/network-oauth.js';
-import { advanceClock, applyAction, createMatch, GameError, joinMatch, viewMatch } from './server/match.js';
+import { applyAction, createMatch, GameError, joinMatch, viewMatch } from './server/match.js';
 import { randomInt } from './server/random.js';
 
 export { GameIdentity } from './server/identity.js';
@@ -119,12 +120,12 @@ export class GameRoom extends DurableObject {
     return row ? JSON.parse(row.data) : null;
   }
 
-  async save(record, previousDeadline) {
+  async save(record, previousAlarm) {
     this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)', JSON.stringify(record));
-    const deadline = record.state.deadline;
+    const deadline = matchAlarmAt(record.state);
     // Alarm operations are enqueued before another RPC can enter this object.
-    if (deadline && deadline !== previousDeadline) await this.storage.setAlarm(deadline);
-    else if (!deadline && previousDeadline) await this.storage.deleteAlarm();
+    if (deadline && deadline !== previousAlarm) await this.storage.setAlarm(deadline);
+    else if (!deadline && previousAlarm) await this.storage.deleteAlarm();
   }
 
   async create(lobbyCode, identity, local) {
@@ -143,8 +144,8 @@ export class GameRoom extends DurableObject {
     if (!config) return { data: { error: 'Match configuration unavailable.' }, status: 503 };
     this.board ??= makeBoard(config.map);
     const now = Date.now();
-    const previousDeadline = state.deadline;
-    let changed = advanceClock(state, now);
+    const previousAlarm = matchAlarmAt(state);
+    let changed = advanceMatch(state, config, this.board, now);
     try {
       if (action === 'join') changed = joinMatch(state, identity) || changed;
       if (action === 'action') {
@@ -153,11 +154,11 @@ export class GameRoom extends DurableObject {
       }
       const left = action === 'action' && command.action === 'leave';
       const data = left ? { left: true } : viewMatch(state, identity, config, this.board);
-      if (changed) await this.save(record, previousDeadline);
+      if (changed) await this.save(record, previousAlarm);
       return { data, status: 200 };
     } catch (error) {
       if (!(error instanceof GameError)) throw error;
-      if (changed) await this.save(record, previousDeadline);
+      if (changed) await this.save(record, previousAlarm);
       return { data: { error: error.message }, status: error.status };
     }
   }
@@ -165,8 +166,11 @@ export class GameRoom extends DurableObject {
   async alarm() {
     const record = this.read();
     if (!record) return;
-    const previousDeadline = record.state.deadline;
-    if (advanceClock(record.state, Date.now())) await this.save(record, previousDeadline);
-    else if (previousDeadline) await this.storage.setAlarm(previousDeadline);
+    const config = gameConfig(record.local, this.env.HOSTED_PLAYTEST === 'true');
+    if (!config) return;
+    this.board ??= makeBoard(config.map);
+    const previousAlarm = matchAlarmAt(record.state);
+    if (advanceMatch(record.state, config, this.board, Date.now())) await this.save(record, previousAlarm);
+    else if (previousAlarm) await this.storage.setAlarm(previousAlarm);
   }
 }

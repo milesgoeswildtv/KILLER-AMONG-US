@@ -7,6 +7,30 @@ const CATEGORIES = {
   room: { label: 'Room', subject: 'The crime scene' },
 };
 
+const WORDING = { exclude: ' matches none of the following: ', include: ' is restricted to this list: ' };
+
+export function inferObservedCase(view) {
+  const texts = [...view.me.evidence, ...view.publicCase.testimony].map(clue => clue.text);
+  const hand = view.me.role === 'Killer' ? [] : view.me.hand;
+  const exclusions = [...hand, ...view.publicCase.hands.flatMap(entry => entry.cards)];
+  const me = view.players.find(player => player.id === view.me.id);
+  const theory = {};
+  for (const [type, { label, subject }] of Object.entries(CATEGORIES)) {
+    if (type === 'who' && view.me.role === 'Killer') {
+      theory.who = me.character;
+      continue;
+    }
+    const clues = Object.entries(WORDING).flatMap(([operator, wording]) => texts
+      .filter(text => text.startsWith(subject + wording) && text.endsWith('.'))
+      .map(text => ({ operator, values: text.slice(subject.length + wording.length, -1).split(', ') })));
+    const remaining = view.pools[type].filter(value => !exclusions.some(card => card.type === label && card.name === value)
+      && clues.every(clue => allows(clue, value)));
+    if (remaining.length !== 1) return null;
+    theory[type] = remaining[0];
+  }
+  return theory;
+}
+
 export function casePools(config) {
   return { who: config.suspects, weapon: config.weapons, room: DOMAINS.map(id => ROOMS[id]) };
 }
@@ -21,8 +45,8 @@ export function generateEvidence(solution, pools, random) {
       const subject = CATEGORIES[type].subject;
       const evidenceId = constraints.length;
       constraints.push({
-        A: { evidenceId, type, operator: 'exclude', values: excluded, text: `${subject} matches none of the following: ${excluded.join(', ')}.` },
-        B: { evidenceId, type, operator: 'include', values: included, text: `${subject} is restricted to this list: ${included.join(', ')}.` },
+        A: { evidenceId, type, operator: 'exclude', values: excluded, text: `${subject}${WORDING.exclude}${excluded.join(', ')}.` },
+        B: { evidenceId, type, operator: 'include', values: included, text: `${subject}${WORDING.include}${included.join(', ')}.` },
       });
     }
   }

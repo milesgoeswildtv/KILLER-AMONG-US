@@ -1,3 +1,5 @@
+import { gamePieces, suspects } from '../public/characters.js';
+
 export const ROOMS = {
   vault: 'The Vault', control: 'Control Room', high: 'High Roller Room',
   after: 'Afterhours', casino: 'Casino Floor', kitchen: 'Kitchen',
@@ -15,10 +17,11 @@ export const success = die => die === 1 || die === 6;
 // Existing repository pools and lab geometry for provisional play.
 export const LAB = {
   approved: false,
-  suspects: ['Sam', 'Kass', 'Michael', 'Ruby', 'Seal', 'Kate', 'REM', 'Tweeky'],
+  suspects: suspects.map(s => s.name),
   weapons: ['Casino Chips', 'Ban Hammer', 'Broken Bottle', 'Pool Cue', 'Ethernet Cable',
     'Trophy', 'Wrench', 'Heavy Ashtray', 'Letter Opener'],
-  pieces: { Sam: 'THE FIRESTARTER.PNG' },
+  pieces: gamePieces,
+  bots: true,
   clueAccounting: 'personal',
   retryAfterFailure: false,
   map: {

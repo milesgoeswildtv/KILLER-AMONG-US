@@ -239,3 +239,63 @@ test('six Chromium identities play a full match and recover the same seat after 
   assert.equal((await read(1)).phase, 'lobby');
   assert.deepEqual(errors, []);
 });
+
+test('mobile Suspects gallery and a solo match with five bots', { timeout: 45_000 }, async t => {
+  await mkdir(screenshots, { recursive: true });
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
+  });
+  const page = await context.newPage();
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'Enter local playtest' }).click();
+  await page.getByRole('button', { name: 'Create lobby' }).click();
+  await phase(page, 'Case lobby');
+
+  const trigger = page.getByRole('button', { name: 'Suspects', exact: true });
+  await trigger.tap();
+  const gallery = page.getByRole('dialog');
+  await gallery.getByRole('heading', { name: 'Suspects', exact: true }).waitFor();
+  assert.equal(await gallery.locator('.suspect-gold').count(), 8);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+  await page.screenshot({ path: screenshots + '/mobile-suspects.png' });
+  await gallery.getByRole('button', { name: 'Sam', exact: true }).tap();
+  await gallery.getByRole('heading', { name: 'Killer variation', exact: true }).waitFor();
+  const image = gallery.getByRole('img', { name: 'The Firestarter game piece' });
+  await image.waitFor();
+  await page.waitForFunction(() => document.querySelector('.suspect-detail img')?.naturalWidth > 0);
+  await page.screenshot({ path: screenshots + '/mobile-suspect-detail.png' });
+  await gallery.getByRole('button', { name: /all suspects/i }).tap();
+  await gallery.getByRole('button', { name: 'Ruby', exact: true }).tap();
+  await gallery.getByRole('heading', { name: 'Ruby', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await gallery.waitFor({ state: 'hidden' });
+  assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+
+  const code = new URL(page.url()).searchParams.get('lobby');
+  const read = () => api(context, '/api/lobbies/' + code);
+  await page.getByRole('button', { name: 'Fill with bots' }).tap();
+  await page.getByRole('button', { name: 'Remove bots' }).waitFor();
+  assert.equal((await read()).players.filter(p => p.bot).length, 5);
+  await page.getByRole('button', { name: 'Remove bots' }).tap();
+  await page.getByRole('button', { name: 'Fill with bots' }).waitFor();
+  assert.equal((await read()).players.length, 1);
+  await page.getByRole('button', { name: 'Fill with bots' }).tap();
+  await page.getByRole('button', { name: 'Ready up' }).tap();
+  await page.getByRole('button', { name: 'Start match' }).tap();
+  await phase(page, 'Your turn');
+  await page.getByRole('button', { name: 'End turn', exact: true }).tap();
+  // Freeze client polling while the Durable Object alarms play all five bot turns.
+  await page.context().setOffline(true);
+  await wait(6000);
+  await page.context().setOffline(false);
+  await page.getByText('Round 2', { exact: true }).waitFor();
+  await phase(page, 'Your turn');
+  const current = await read();
+  assert.equal(current.active, current.me.id);
+  assert.equal(current.players.filter(p => p.bot).length, 5);
+  assert.equal(current.players.some(p => 'role' in p || 'subject' in p || 'hand' in p), false);
+  await trigger.tap();
+  await gallery.getByRole('heading', { name: 'Suspects' }).waitFor();
+});

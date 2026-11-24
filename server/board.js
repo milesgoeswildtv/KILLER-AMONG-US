@@ -97,6 +97,30 @@ export function makeBoard(map) {
     return result;
   }
 
+  const reverseGraphs = new Map();
+
+  function distancesToRooms(targets, side, passageOpen) {
+    const key = side + ':' + passageOpen;
+    let reverse = reverseGraphs.get(key);
+    if (!reverse) {
+      reverse = new Map([...tiles.keys()].map(position => [position, []]));
+      for (const position of tiles.keys()) {
+        for (const next of neighbors(position, side, passageOpen)) reverse.get(next).push(position);
+      }
+      reverseGraphs.set(key, reverse);
+    }
+    const queue = [...rooms].filter(([, room]) => targets.includes(room)).map(([position]) => position);
+    const distances = new Map(queue.map(position => [position, 0]));
+    for (const position of queue) {
+      for (const previous of reverse.get(position)) {
+        if (distances.has(previous)) continue;
+        distances.set(previous, distances.get(position) + 1);
+        queue.push(previous);
+      }
+    }
+    return distances;
+  }
+
   function visible(viewer, target, side, litWing) {
     if (viewer === target || spotlight[litWing]?.has(target)) return true;
     const a = rooms.get(viewer);
@@ -107,7 +131,7 @@ export function makeBoard(map) {
   }
 
   return {
-    routes, visible, spotlight,
+    routes, visible, spotlight, distancesToRooms,
     roomAt: position => rooms.get(position) ?? null,
     canSearch: position => DOMAINS.includes(rooms.get(position)),
     publicMap: { width, height, rooms: map.rooms, doors: map.doors, walls: map.walls ?? [], rotations: map.rotations ?? {} },
