@@ -20,8 +20,23 @@ function place(element, x, y) {
   element.style.top = (y - 1) * TILE_HEIGHT + 'px';
 }
 
-function rectangle(x, y, w, h) {
-  return `M${x} ${y}h${w}v${h}h-${w}z`;
+function artworkBounds(width, height, reserved) {
+  let best = { score: -Infinity };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      for (let bottom = y + 1; bottom <= height; bottom++) {
+        for (let right = x + 1; right <= width; right++) {
+          if (reserved.some(([dx, dy]) => dx >= x && dx < right && dy >= y && dy < bottom)) continue;
+          const w = right - x;
+          const h = bottom - y;
+          const offset = Math.hypot(x + w / 2 - width / 2, y + h / 2 - height / 2);
+          const score = Math.min(w * TILE / 1.25, h * TILE_HEIGHT) - offset * 2;
+          if (score > best.score) best = { x, y, w, h, score };
+        }
+      }
+    }
+  }
+  return best;
 }
 
 export class Board {
@@ -72,20 +87,16 @@ export class Board {
       overlay.style.width = width * TILE + 'px';
       overlay.style.height = height * TILE_HEIGHT + 'px';
       const [folder, file] = props[room];
-      const furnishing = el('div', { class: 'furnishing' },
-        el('img', { src: '/assets/board-ui/rooms/' + folder + '/' + file, alt: '', draggable: 'false', decoding: 'async' }));
-      const cuts = new Set();
-      for (const [dx, dy, tx, ty] of Object.values(this.map.doors[room]).flat()) {
-        cuts.add([dx - x, dy - y].join(','));
-        cuts.add([2 * dx - tx - x, 2 * dy - ty - y].join(','));
-      }
-      const roomWidth = width * TILE;
-      const roomHeight = height * TILE_HEIGHT;
-      const clip = [rectangle(0, 0, roomWidth, roomHeight), ...Array.from(cuts, key => {
-        const [cx, cy] = key.split(',').map(Number);
-        return rectangle(cx * TILE, cy * TILE_HEIGHT, TILE, TILE_HEIGHT);
-      })].join(' ');
-      furnishing.style.clipPath = `path(evenodd, '${clip}')`;
+      const furnishing = el('img', {
+        src: '/assets/board-ui/rooms/' + folder + '/' + file, alt: '', draggable: 'false', decoding: 'async',
+      });
+      const reserved = Object.values(this.map.doors[room]).flat().flatMap(([dx, dy, tx, ty]) =>
+        [[dx - x, dy - y], [2 * dx - tx - x, 2 * dy - ty - y]]);
+      const bounds = artworkBounds(width, height, reserved);
+      furnishing.style.left = (bounds.x + 0.12) * TILE + 'px';
+      furnishing.style.top = (bounds.y + 0.12) * TILE_HEIGHT + 'px';
+      furnishing.style.width = (bounds.w - 0.24) * TILE + 'px';
+      furnishing.style.height = (bounds.h - 0.24) * TILE_HEIGHT + 'px';
       furnishing.style.setProperty('--rotation', (this.map.rotations[room] ?? 0) + 'deg');
       overlay.append(furnishing, el('span', { class: 'room-name' }, roomNames[room]));
       this.world.append(overlay);
@@ -134,6 +145,7 @@ export class Board {
     const lights = new Set(view.lights?.tiles);
     for (const [key, tile] of this.cells) {
       const path = view.me.routes[key];
+      tile.classList.remove('route');
       tile.classList.toggle('target', Boolean(path));
       tile.classList.toggle('lit', lights.has(key));
       if (path) tile.title = (this.roomAt(key) ?? 'Tile ' + key) + ' · ' + path.length + ' spaces';

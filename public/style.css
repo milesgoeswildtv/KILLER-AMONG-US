@@ -116,8 +116,7 @@ input, select { color: var(--cream); background: #101513; border: 1px solid #484
 .overlay.after, .overlay.casino { background: radial-gradient(ellipse at 50% 20%, #6b3a5e, #311d31 74%); }
 .overlay.high, .overlay.office { background: radial-gradient(ellipse at 50% 20%, #6b4c38, #31251d 74%); }
 .overlay.kitchen { background: linear-gradient(135deg, #666454, #35362b); }
-.furnishing { position: absolute; inset: 0; }
-.overlay img { position: absolute; top: 14%; left: 27%; width: 46%; height: 55%; object-fit: contain; transform: rotate(var(--rotation, 0deg)); filter: drop-shadow(0 7px 6px #000a); }
+.overlay img { position: absolute; object-fit: contain; transform: rotate(var(--rotation, 0deg)); filter: drop-shadow(0 7px 6px #000a); }
 .room-name { position: absolute; bottom: 12%; left: 5%; right: 5%; text-align: center; font: bold var(--room-label-size, 15px)/1 Georgia, serif; color: #fff0c2; text-shadow: 0 1px 5px #000; }
 .door, .wall { position: absolute; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; background: #3b2623; border: 1px solid #875941; }
 .door.horizontal, .wall.horizontal { width: 28px; height: 5px; }
@@ -210,3 +209,5 @@ input, select { color: var(--cream); background: #101513; border: 1px solid #484
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
 }
+
+.piece.mine .piece-label { background: var(--gold); color: #241b11; }
