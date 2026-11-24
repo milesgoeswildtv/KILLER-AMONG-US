@@ -57,7 +57,7 @@ test('release is gated; 6–8 ready players get exactly one private Killer', () 
   }
 });
 
-test('all 256 evidence selections resolve uniquely for each of 576 historical solutions', () => {
+test('all 256 evidence selections resolve uniquely for every configured solution', () => {
   const pools = casePools(LAB);
   for (const who of pools.who) for (const weapon of pools.weapon) for (const room of pools.room) {
     const solution = { who, weapon, room };

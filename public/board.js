@@ -1,5 +1,4 @@
 import { button, el, roomNames } from './ui.js';
-import { gamePieceUrl } from './characters.js';
 
 const TILE = 38;
 const TILE_HEIGHT = 28;
@@ -163,9 +162,9 @@ export class Board {
       let marker = this.markers.get(player.id);
       if (!marker) {
         const isMe = player.id === view.me.id;
-        const piece = view.pieces[player.character];
+        const piece = player.piece;
         marker = el('div', { class: 'piece' + (isMe ? ' mine' : ''), 'data-player': player.id },
-          piece ? el('img', { src: gamePieceUrl(piece), alt: '', draggable: 'false' })
+          piece ? el('img', { src: piece, alt: '', draggable: 'false' })
             : el('span', { class: 'piece-letter' }, player.character.slice(0, 1)),
           el('span', { class: 'piece-label' }, isMe ? 'You' : player.character));
         this.markers.set(player.id, marker);

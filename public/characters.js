@@ -1,23 +1,28 @@
-const pieces = [
-  'The Firestarter', 'The Ghost', 'The Hustler', 'The Maverick',
-  'The Opportunist', 'The Queenpin', 'The Renegade',
-].map(name => ({
-  name,
-  file: name.toUpperCase() + '.PNG',
-}));
-
-export const suspects = [
-  { name: 'Sam', piece: pieces[0] },
-  { name: 'Kass' },
-  { name: 'Michael' },
-  { name: 'Ruby' },
-  { name: 'Seal' },
-  { name: 'Kate' },
-  { name: 'REM' },
-  { name: 'Tweeky' },
+const roster = [
+  ['sam', 'Sam', 'The Firestarter'],
+  ['kass', 'Kass', 'The Queenpin'],
+  ['3eys', '3EYS', 'The Renegade'],
+  ['andu', 'aNDu', 'The Opportunist'],
+  ['greatlegs', 'Greatlegs', 'The Riotress'],
+  ['highsmokezz', 'Highsmokezz', 'The Remnant', false],
+  ['john-wick', 'John Wick', 'The Hustler'],
+  ['leda', 'Leda', 'The Hellcat'],
+  ['noah-buddy', 'Noah Buddy', 'The Ghost'],
+  ['squeaky', 'Squeaky', 'The Sleeper'],
+  ['taytrash', 'Taytrash', 'The Delinquent'],
+  ['wescoastin', 'Wescoastin', 'The Maverick'],
 ];
 
-export const gamePieces = Object.fromEntries(suspects.filter(s => s.piece).map(s => [s.name, s.piece.file]));
-const mapped = new Set(Object.values(gamePieces));
-export const unassignedPieces = pieces.filter(piece => !mapped.has(piece.file));
-export const gamePieceUrl = file => '/Game-Pieces/' + encodeURIComponent(file);
+export const suspects = roster.map(([id, name, title, hasProfile = true]) => {
+  const root = '/characters/' + id;
+  return {
+    id, name, title,
+    cover: root + '/cover.webp',
+    goldCard: root + '/suspect.webp',
+    killerCard: root + '/killer.webp',
+    profile: hasProfile ? root + '/profile.webp' : null,
+    piece: { file: root + '/piece.webp', token: root + '/token.webp' },
+  };
+});
+
+export const gamePieces = Object.fromEntries(suspects.map(s => [s.name, s.piece.token]));

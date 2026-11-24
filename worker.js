@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { suspects } from './public/characters.js';
 import { makeBoard } from './server/board.js';
 import { advanceMatch, matchAlarmAt } from './server/bots.js';
 import { gameConfig } from './server/config.js';
@@ -6,6 +7,7 @@ import { authenticate, authStorage, isLocal, localLogin, logout } from './server
 import { handleNetworkOAuth, json, oauthAvailable } from './server/network-oauth.js';
 import { applyAction, createMatch, GameError, joinMatch, viewMatch } from './server/match.js';
 import { randomInt } from './server/random.js';
+import { handlePieceSettings, piecePlayerId, pieceRegistry } from './server/pieces.js';
 
 export { GameIdentity } from './server/identity.js';
 
@@ -69,6 +71,12 @@ async function handleAPI(req, env, url) {
   if (url.pathname === '/api/auth/logout' && req.method === 'POST') return logout(req, env);
   if (url.pathname.startsWith('/api/auth/network/')) {
     return await handleNetworkOAuth(req, env, authStorage(env)) ?? json({ error: 'Unknown route.' }, 404);
+  }
+
+  if (url.pathname === '/api/settings' || url.pathname.startsWith('/api/settings/')) {
+    const identity = await authenticate(req, env);
+    if (!identity) return json({ error: 'Sign in to open Settings.' }, 401);
+    return handlePieceSettings(req, env, identity, local, url.pathname, commandBody);
   }
 
   const match = url.pathname.match(route);
@@ -137,9 +145,25 @@ export class GameRoom extends DurableObject {
   }
 
   async request(identity, action, command) {
-    const record = this.read();
+    let record = this.read();
     if (!record) return { data: { error: 'Lobby code not found.' }, status: 404 };
-    const { state, local } = record;
+    const { local } = record;
+    let equipped;
+    if (action === 'action' && command?.action === 'start' &&
+        record.state.phase === 'lobby' && record.state.host === identity.subject) {
+      const subjects = record.state.players.filter(p => !p.bot).map(p => p.subject);
+      const ids = await Promise.all(subjects.map(piecePlayerId));
+      const grants = await pieceRegistry(this.env, local).equippedPieces(ids);
+      equipped = Object.fromEntries(grants.map(grant => [
+        subjects[ids.indexOf(grant.player)], suspects.find(s => s.id === grant.piece)?.name,
+      ]));
+      const fresh = this.read();
+      if (JSON.stringify(fresh.state.players.map(p => p.id)) !== JSON.stringify(record.state.players.map(p => p.id))) {
+        return { data: { error: 'The lobby changed. Start the match again.' }, status: 409 };
+      }
+      record = fresh;
+    }
+    const { state } = record;
     const config = gameConfig(local, this.env.HOSTED_PLAYTEST === 'true');
     if (!config) return { data: { error: 'Match configuration unavailable.' }, status: 503 };
     this.board ??= makeBoard(config.map);
@@ -149,7 +173,7 @@ export class GameRoom extends DurableObject {
     try {
       if (action === 'join') changed = joinMatch(state, identity) || changed;
       if (action === 'action') {
-        applyAction(state, identity.subject, command, config, this.board, now);
+        applyAction(state, identity.subject, command, config, this.board, now, { equipped });
         changed = true;
       }
       const left = action === 'action' && command.action === 'leave';

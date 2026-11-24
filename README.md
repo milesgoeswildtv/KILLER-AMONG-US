@@ -9,7 +9,7 @@ npm ci
 npm run dev -- --port 8787
 ```
 
-Open `http://127.0.0.1:8787` in six independent browser profiles. Choose **Enter local playtest** in each. Create a lobby, share the code, and ready up. A host can choose **Fill with bots** to reach six seats, including when playing solo. Remove bots from the lobby before starting if you want those seats back. Bots roll, pursue evidence, vote, testify, and submit a case from their own information. Use **Suspects** to browse the roster and available character art from any screen. A private, loopback-only identity cookie lets each profile recover its own seat after signing out or reopening the game. The local identities and lobbies use separate namespaces from release matches.
+Open `http://127.0.0.1:8787` in six independent browser profiles. Choose **Enter local playtest** in each. Create a lobby, share the code, and ready up. A host can choose **Fill with bots** to reach six seats, including when playing solo. Remove bots from the lobby before starting if you want those seats back. Bots roll, pursue evidence, vote, testify, and submit a case from their own information. Use **Suspects** to browse the gold cards and open each dossier, variant, and game piece from any screen. A private, loopback-only identity cookie lets each profile recover its own seat after signing out or reopening the game. The local identities and lobbies use separate namespaces from release matches.
 
 Roll the movement die, then select any legal tile on the board or use the destination control. Use the casebook to review private clues, mark deductions, and read the public case. During a conference players discuss and vote. Eligible players on the Casino Floor can file a sealed theory during discussion or voting. Queued theories resolve before testimony.
 
@@ -38,9 +38,15 @@ The hosted project has clients for Poker and SHYST. KILLER AMONG US needs its ow
 The local configuration is a playtest using existing board-lab coordinates adapted to the v0.3 room order. Repository studies disagree about some room sizes and positions, and the illustrated master board has a different room order. Supply the authoritative 29×27 navigation map with exact room bounds and rotations, wall edges, doors and their A/B assignments, and starting cells.
 
 - **Back Office lighting.** The engine and UI accept two mapped corridors per wing. Release needs the exact tile lists and the turn boundary for expiry. Local ordinary play has no spotlight coordinates. Automated fixtures verify activation, visibility, replacement, and expiry.
-- **Roster, artwork, and deck.** The repository has seven standalone game pieces. Supply the authoritative character sheets, the name-to-piece and standard/Killer art mapping for the final roster, and any missing approved piece. The local board uses the known Sam/FIRESTARTER asset and letter markers for other seats. The historical suspect and weapon catalog offers 22 non-solution cards at eight seats for 24 hand slots. Local dealing fills from that catalog with distinct cards within each hand and can reuse cards between hands when the catalog is too small. Confirm the final pools and eight-player distribution. The procedural clue text is for validation and playtest pending the finalized narrative library.
+- **Roster and evidence.** The Dropbox artwork supplies the 12-suspect pool, 12 gold and Killer card pairs, 12 game pieces, and 11 infographics. Highsmokezz’s dossier displays the card and piece while its infographic is pending. The procedural clue text is for validation and playtest pending the finalized narrative library.
 - **Accusation follow-up.** Confirm which evidence counts toward the three-clue threshold and whether failed accusers can file again, rebuild eligibility, or recover a discarded hand. The playtest uses personal discoveries and supports the first filing and both penalties. Repeat filing after a failure remains disabled in that configuration. The carried-forward six-round cadence is in effect.
 - **Presentation.** Final animation and sound, player statistics or match-history screens, and Discord launch remain outside this build pending their final specifications.
+
+## Game-piece access
+
+Signed-in players can copy their game-specific **Player ID** from **Settings**. Configure the owner’s ID as `PIECE_ADMIN_PLAYER_ID` on the Worker to enable **Issue a piece code** for that account. Enter a recipient’s Player ID and select the piece to generate a one-time code. Generating a fresh code for an unclaimed piece invalidates its previous code.
+
+The recipient redeems the code in **Settings**. The piece is equipped by default for the next match. The player may switch to a standard marker in Settings. Codes are stored as hashes and can be redeemed only by the account they were issued to. Bot seats and unassigned players use standard markers. All artwork can be viewed in Suspects. The local playtest uses a separate locker and allows local test identities to issue codes for QA.
 
 ## Verification
 
@@ -50,4 +56,4 @@ npm run build
 CHROMIUM_PATH=/usr/bin/chromium npm run test:browser
 ```
 
-Run the browser suite against a live local Worker. Use `KAU_BASE_URL` if the server runs on a different loopback port. It plays across six independent authenticated Chromium contexts, driving the main desktop and mobile interfaces and using those contexts' own authenticated APIs for supporting turns. Tests use actual server dice and real conference clocks, so the full match can take several minutes. Screenshots default to the untracked `artifacts/` directory. Set `KAU_ARTIFACTS` to choose another output path.
+Start the local Worker with an isolated persistence directory for each browser QA run. The redemption test creates a permanent local entitlement. Use `KAU_BASE_URL` if the server runs on a different loopback port. It plays across six independent authenticated Chromium contexts, driving the main desktop and mobile interfaces and using those contexts' own authenticated APIs for supporting turns. Tests use actual server dice and real conference clocks, so the full match can take several minutes. Screenshots default to the untracked `artifacts/` directory. Set `KAU_ARTIFACTS` to choose another output path.

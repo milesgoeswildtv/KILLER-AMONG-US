@@ -1,12 +1,14 @@
 import { Board } from './board.js';
 import { Casebook } from './casebook.js';
 import { mountSuspects } from './suspects.js';
+import { mountSettings } from './settings.js';
 import { $, button, el, labeledSelect, submit } from './ui.js';
 
 const app = $('#app');
 const notice = $('#notice');
 const account = $('#account');
 $('#suspects').append(mountSuspects());
+const settingsButton = mountSettings(request);
 const messages = {
   expired: 'That sign-in link expired. Start a new sign-in.',
   cancelled: 'Network sign-in was cancelled.',
@@ -77,6 +79,7 @@ function returnHome(keepCode = false) {
 function renderAccount() {
   account.replaceChildren(session?.player ? el('div', { class: 'account' },
     el('span', { class: 'account-name' }, session.player.name || 'Network player'),
+    settingsButton,
     button('Sign out', async () => {
       try {
         await request('/api/auth/logout', {});

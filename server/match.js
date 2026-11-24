@@ -63,11 +63,16 @@ function startTurn(state, now) {
   setPhase(state, 'turn', now + TURN_MS);
 }
 
-function start(state, player, config, now, random) {
+function start(state, player, config, now, random, equipped) {
   requireRule(state.phase === 'lobby' && player.subject === state.host, 'Only the host can start the match.', 403);
   requireRule(state.players.length >= MIN_PLAYERS && state.players.every(p => p.ready),
     'Six to eight players must all be ready.');
-  const characters = shuffle(config.suspects, random).slice(0, state.players.length);
+  const reserved = state.players.map(p => {
+    const name = !p.bot && equipped?.[p.subject];
+    return name && Object.hasOwn(config.pieces, name) ? name : null;
+  });
+  const available = shuffle(config.suspects.filter(name => !reserved.includes(name)), random);
+  const characters = reserved.map(name => name ?? available.shift());
   const pools = casePools(config);
   const killerSeat = random(state.players.length);
   const solution = {
@@ -78,7 +83,7 @@ function start(state, player, config, now, random) {
   const hands = dealHands(state.players, solution, pools, random);
   for (const [index, participant] of state.players.entries()) {
     Object.assign(participant, {
-      character: characters[index], role: index === killerSeat ? 'Killer' : 'Investigator',
+      character: characters[index], piece: reserved[index] ? config.pieces[reserved[index]] : null, role: index === killerSeat ? 'Killer' : 'Investigator',
       position: cell(...config.map.starts[index]), hand: hands[index], found: {},
       feedback: null, failed: false,
     });
@@ -232,7 +237,7 @@ function performRoomAction(state, player, board, config, action, die, random) {
   }
 }
 
-export function applyAction(state, subject, command, config, board, now, { die = rollDie, random = randomInt } = {}) {
+export function applyAction(state, subject, command, config, board, now, { die = rollDie, random = randomInt, equipped } = {}) {
   const player = findPlayer(state, subject);
   requireRule(player, 'Join this lobby first.', 403);
   requireRule(command && typeof command === 'object' && command.epoch === state.epoch && command.seq === player.seq,
@@ -263,7 +268,7 @@ export function applyAction(state, subject, command, config, board, now, { die =
       if (!state.host) state.players = [];
       break;
     case 'start':
-      start(state, player, config, now, random);
+      start(state, player, config, now, random, equipped);
       break;
     case 'rematch':
       requireRule(state.phase === 'finished' && state.host === subject, 'Only the host can reopen the lobby.', 403);
@@ -271,6 +276,7 @@ export function applyAction(state, subject, command, config, board, now, { die =
         delete p.position;
         delete p.character;
         delete p.role;
+        delete p.piece;
         delete p.hand;
         delete p.found;
         delete p.feedback;
@@ -349,7 +355,7 @@ export function viewMatch(state, identity, config, board) {
     const visible = !lobby && (p === me || board.visible(me.position, p.position, state.routing, state.lighting?.wing));
     return {
       id: p.id, name: p.name, character: p.character, ready: p.ready, bot: Boolean(p.bot), host: p.subject === state.host,
-      ...(visible && { position: p.position }),
+      ...(visible && { position: p.position, ...(p.piece && { piece: p.piece }) }),
     };
   });
   const mine = { id: me.id, seq: me.seq, host: state.host === identity.subject };
@@ -375,7 +381,7 @@ export function viewMatch(state, identity, config, board) {
     active: state.phase === 'turn' ? activePlayer(state).id : null,
     map: board.publicMap, routing: state.routing, passageOpen: state.passageOpen,
     lights: state.lighting ? { wing: state.lighting.wing, tiles: [...board.spotlight[state.lighting.wing]] } : null,
-    pieces: config.pieces, pools: { ...casePools(config), who: state.players.map(p => p.character) },
+    pools: { ...casePools(config), who: state.players.map(p => p.character) },
     publicCase: { testimony: state.testimony.map(({ player, text }) => ({ player, text })), hands: state.exposedHands },
     result: state.result,
   });

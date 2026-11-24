@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { PieceRegistry } from './pieces.js';
 import {
   json, oauthAvailable, randomToken, readCookie, refreshNetworkSession, secureCookie, tokenFormat,
 } from './network-oauth.js';
@@ -126,6 +127,14 @@ export class GameIdentity extends DurableObject {
       return null;
     }
   }
+
+  get locker() { return this.pieceLocker ??= new PieceRegistry(this.storage); }
+
+  getPiece(player) { return this.locker.get(player); }
+  equippedPieces(players) { return this.locker.equipped(players); }
+  issuePiece(player, piece) { return this.locker.issue(player, piece); }
+  redeemPiece(player, code) { return this.locker.redeem(player, code); }
+  equipPiece(player, equipped) { return this.locker.equip(player, equipped); }
 
   clear() {
     this.sql.exec('DELETE FROM auth');
