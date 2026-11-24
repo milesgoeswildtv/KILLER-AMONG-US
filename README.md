@@ -11,7 +11,7 @@ npm run dev -- --port 8787
 
 Open `http://127.0.0.1:8787` in six independent browser profiles. Choose **Enter local playtest** in each. Create a lobby, share the code, and ready up. A host can choose **Fill with bots** to reach six seats, including when playing solo. Remove bots from the lobby before starting if you want those seats back. Bots roll, pursue evidence, vote, testify, and submit a case from their own information. Use **Suspects** to browse the gold cards and open each dossier, variant, and game piece from any screen. A private, loopback-only identity cookie lets each profile recover its own seat after signing out or reopening the game. The local identities and lobbies use separate namespaces from release matches.
 
-Roll the movement die, then select any legal tile on the board or use the destination control. Use the casebook to review private clues, mark deductions, and read the public case. During a conference players discuss and vote. Eligible players on the Casino Floor can file a sealed theory during discussion or voting. Queued theories resolve before testimony.
+Roll the movement die, then select any legal tile on the board or use the destination control. Drag the 2.5D model to pan and pinch or use the mouse wheel to zoom. The rotate buttons turn the tabletop around your current view. **You** centers on your piece and **Fit** shows the full headquarters. Room names stay upright as the camera moves. Use the casebook to review private clues, mark deductions, and read the public case. During a conference players discuss and vote. Eligible players on the Casino Floor can file a sealed theory during discussion or voting. Queued theories resolve before testimony.
 
 ## Architecture
 

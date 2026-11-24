@@ -1,0 +1,313 @@
+// Room surfaces and model furniture are visual layers over the server's tile graph.
+const rooms = {
+  vault: { floor: 'stone', tone: '#373b3e', light: '#ffc65e', props: ['vault-display', 'vault-safes'] },
+  control: { floor: 'marble', tone: '#202c32', light: '#63d4e7', props: ['control-console', 'control-servers'] },
+  high: { floor: 'parquet', tone: '#45332a', light: '#eac071', props: ['roller-table', 'roller-bar'] },
+  after: { floor: 'plum', tone: '#382437', light: '#d889df', props: ['afterhours-dj', 'afterhours-lounge'] },
+  casino: { floor: 'casino', tone: '#48252e', light: '#ffc475', props: ['casino-roulette', 'casino-poker', 'casino-slots'] },
+  kitchen: { floor: 'stone', tone: '#45413a', light: '#ffdcaa', props: ['kitchen-island', 'kitchen-line'] },
+  workshop: { floor: 'marble', tone: '#33352e', light: '#e9b86b', props: ['workshop-bench', 'workshop-cart'] },
+  office: { floor: 'velvet', tone: '#413128', light: '#ffd49d', props: ['office-desk', 'office-records'] },
+  back: { floor: 'marble', tone: '#2b3030', light: '#c4bc89', props: ['back-shelves', 'back-crates'] },
+};
+
+const faces = [
+  [0, 1, 0, -1, '#2b2926'], [1, 2, 1, 0, '#302b25'],
+  [2, 3, 0, 1, '#181a19'], [3, 0, -1, 0, '#211f1d'],
+];
+const xy = key => key.split(',').map(Number);
+const cellEdge = ([x, y, tx, ty]) => [x, y, tx, ty].join(',');
+const isOpen = (edge, routing) => edge.side === 'both' || edge.side === routing;
+const WALL_WIDTH = 0.14;
+
+function rectangularPath(ctx, points) {
+  ctx.beginPath();
+  for (const [x, y] of points) ctx.lineTo(x, y);
+  ctx.closePath();
+}
+
+function box(ctx, camera, rect, z0, z1, cap, trim) {
+  const { x, y, w, h } = rect;
+  const footprint = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  const top = footprint.map(([x, y]) => camera.point(x, y, z1));
+  for (const [i, j, nx, ny, tone] of faces) {
+    if (camera.sin * nx + camera.cos * ny <= 0) continue;
+    const from = camera.point(...footprint[i], z0);
+    const to = camera.point(...footprint[j], z0);
+    rectangularPath(ctx, [top[i], top[j], to, from]);
+    ctx.fillStyle = tone;
+    ctx.fill();
+    if (trim) {
+      ctx.beginPath();
+      ctx.moveTo(...top[i]);
+      ctx.lineTo(...top[j]);
+      ctx.strokeStyle = trim;
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+  }
+  rectangularPath(ctx, top);
+  ctx.fillStyle = cap;
+  ctx.fill();
+}
+
+function roomEdges(map, room, [x, y, width, height]) {
+  const doors = Object.entries(map.doors[room]).flatMap(([side, cells]) =>
+    cells.map(cell => [cellEdge(cell), side]));
+  const sides = new Map(doors);
+  const edges = [];
+  const runs = [
+    { count: width, nx: 0, ny: -1, cell: i => [x + i, y] },
+    { count: height, nx: 1, ny: 0, cell: i => [x + width - 1, y + i] },
+    { count: width, nx: 0, ny: 1, cell: i => [x + i, y + height - 1] },
+    { count: height, nx: -1, ny: 0, cell: i => [x, y + i] },
+  ];
+  for (const { count, nx, ny, cell } of runs) {
+    let segment;
+    for (let i = 0; i < count; i++) {
+      const [cx, cy] = cell(i);
+      const side = sides.get(cellEdge([cx, cy, cx + nx, cy + ny]));
+      if (!side && segment) {
+        if (nx) segment.h++;
+        else segment.w++;
+        continue;
+      }
+      const item = nx
+        ? { x: cx - WALL_WIDTH / 2 - (nx < 0 ? 1 : 0), y: cy - 1, w: WALL_WIDTH, h: 1 }
+        : { x: cx - 1, y: cy - WALL_WIDTH / 2 - (ny < 0 ? 1 : 0), w: 1, h: WALL_WIDTH };
+      edges.push({ ...item, nx, ny, side, room });
+      segment = side ? null : edges.at(-1);
+    }
+  }
+  return edges;
+}
+
+function furnishingLayout(map, room, [x, y, width, height], assets) {
+  const occupied = new Set(Object.values(map.doors[room]).flat().flatMap(([dx, dy, tx, ty]) =>
+    [`${dx - x},${dy - y}`, `${2 * dx - tx - x},${2 * dy - ty - y}`]));
+  const places = [];
+  for (const [index, asset] of assets.entries()) {
+    let best;
+    for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) {
+      for (let w = 1; w <= Math.min(2, width - col); w++) for (let h = 1; h <= Math.min(2, height - row); h++) {
+        const cells = Array.from({ length: w * h }, (_, i) => `${col + i % w},${row + Math.floor(i / w)}`);
+        if (cells.some(cell => occupied.has(cell))) continue;
+        const distance = Math.hypot(col + w / 2 - width * (index ? 0.68 : 0.5), row + h / 2 - height * (index ? 0.3 : 0.52));
+        const score = (w * h) * (index ? 1 : 3) - distance;
+        if (!best || score > best.score) best = { col, row, w, h, cells, score };
+      }
+    }
+    if (!best) continue;
+    for (const cell of best.cells) occupied.add(cell);
+    places.push({
+      asset, x: x - 1 + best.col + best.w / 2, y: y - 1 + best.row + best.h / 2,
+      width: Math.min(index ? 1.32 : 2.14, Math.min(best.w, best.h) + 0.28),
+    });
+  }
+  return places;
+}
+
+function glow(ctx, x, y, radius, color, alpha) {
+  const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  gradient.addColorStop(0, color + alpha);
+  gradient.addColorStop(1, color + '00');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+}
+
+function casinoRunners(map, ctx) {
+  const footprints = Object.values(map.rooms);
+  const inRoom = (x, y) => footprints.some(([rx, ry, w, h]) => x >= rx && x < rx + w && y >= ry && y < ry + h);
+  for (const [x, y, tx, ty] of Object.values(map.doors.casino).flat()) {
+    const dx = tx - x;
+    const dy = ty - y;
+    let endX = tx;
+    let endY = ty;
+    while (endX > 1 && endX < map.width && endY > 1 && endY < map.height && !inRoom(endX, endY)) {
+      endX += dx;
+      endY += dy;
+    }
+    const length = Math.abs(endX - tx) + Math.abs(endY - ty);
+    if (!length) continue;
+    const left = dx ? Math.min(tx, endX - dx) - 1 : tx - 1.18;
+    const top = dy ? Math.min(ty, endY - dy) - 1 : ty - 1.18;
+    const w = dx ? length : 1.36;
+    const h = dy ? length : 1.36;
+    ctx.fillStyle = '#201d1c62';
+    ctx.fillRect(left, top, w, h);
+    ctx.strokeStyle = '#b592594a';
+    ctx.lineWidth = 0.037;
+    ctx.strokeRect(left + 0.07, top + 0.07, w - 0.14, h - 0.14);
+    glow(ctx, tx - 0.5, ty - 0.5, 1.3, '#e9bc74', '29');
+  }
+}
+
+function threshold(ctx, edge, open) {
+  const { x, y, nx } = edge;
+  const length = 0.84;
+  const width = 0.27;
+  const dx = nx ? x + edge.w / 2 - width / 2 : x + (1 - length) / 2;
+  const dy = nx ? y + (1 - length) / 2 : y + edge.h / 2 - width / 2;
+  ctx.fillStyle = '#181310';
+  ctx.fillRect(dx, dy, nx ? width : length, nx ? length : width);
+  ctx.strokeStyle = open ? '#e1b572' : '#764d49';
+  ctx.lineWidth = 0.032;
+  ctx.strokeRect(dx + 0.025, dy + 0.025, (nx ? width : length) - 0.05, (nx ? length : width) - 0.05);
+  if (!open) return;
+  glow(ctx, x + edge.w / 2, y + edge.h / 2, 0.71, rooms[edge.room].light, '60');
+  ctx.fillStyle = '#eed193';
+  ctx.fillRect(dx + width * 0.4, dy + width * 0.4, nx ? 0.045 : length - width * 0.8,
+    nx ? length - width * 0.8 : 0.045);
+}
+
+function floorTile(ctx, key, fill, border, inset) {
+  const [x, y] = xy(key).map(n => n - 1 + inset);
+  const size = 1 - inset * 2;
+  ctx.fillStyle = fill;
+  ctx.fillRect(x, y, size, size);
+  if (border) {
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 0.035;
+    ctx.strokeRect(x, y, size, size);
+  }
+}
+
+export class BoardScene {
+  constructor(map, canvas, invalidate) {
+    this.map = map;
+    this.canvas = canvas;
+    this.context = canvas.getContext('2d', { alpha: true });
+    this.images = new Map();
+    this.edges = [];
+    this.props = [];
+    for (const [room, bounds] of Object.entries(map.rooms)) {
+      this.edges.push(...roomEdges(map, room, bounds));
+      this.props.push(...furnishingLayout(map, room, bounds, rooms[room].props));
+    }
+    for (const [x, y, tx, ty] of map.walls) {
+      const vertical = x !== tx;
+      this.edges.push({
+        x: vertical ? Math.min(x, tx) - WALL_WIDTH / 2 : x - 1,
+        y: vertical ? y - 1 : Math.min(y, ty) - WALL_WIDTH / 2,
+        w: vertical ? WALL_WIDTH : 1, h: vertical ? 1 : WALL_WIDTH, nx: 0, ny: 0,
+      });
+    }
+    this.thresholds = this.edges.filter(edge => edge.side);
+    const textures = new Set(Object.values(rooms).map(room => room.floor).concat('marble'));
+    for (const name of [...textures, ...new Set(this.props.map(prop => prop.asset))]) {
+      const img = new Image();
+      img.onload = () => {
+        this.images.set(name, img);
+        if (textures.has(name)) this.floor = null;
+        invalidate();
+      };
+      img.src = '/tabletop/' + name + '.webp';
+    }
+  }
+
+  resize(width, height) {
+    this.width = width;
+    this.height = height;
+    this.pixelRatio = Math.min(2, devicePixelRatio || 1);
+    this.canvas.width = Math.round(width * this.pixelRatio);
+    this.canvas.height = Math.round(height * this.pixelRatio);
+  }
+
+  createFloor() {
+    const { width, height, rooms: bounds } = this.map;
+    const floor = document.createElement('canvas');
+    const pixelsPerTile = 52;
+    floor.width = width * pixelsPerTile;
+    floor.height = height * pixelsPerTile;
+    const ctx = floor.getContext('2d', { alpha: false });
+    ctx.scale(pixelsPerTile, pixelsPerTile);
+    const texture = (name, x, y, w, h, opacity) => {
+      const image = this.images.get(name);
+      if (!image) return;
+      const pattern = ctx.createPattern(image, 'repeat');
+      pattern.setTransform(new DOMMatrix().scale(4.3 / image.width));
+      ctx.globalAlpha = opacity;
+      ctx.fillStyle = pattern;
+      ctx.fillRect(x, y, w, h);
+      ctx.globalAlpha = 1;
+    };
+    ctx.fillStyle = '#30302e';
+    ctx.fillRect(0, 0, width, height);
+    texture('marble', 0, 0, width, height, 0.54);
+    casinoRunners(this.map, ctx);
+    ctx.strokeStyle = '#af895655';
+    ctx.lineWidth = 0.055;
+    ctx.strokeRect(0.38, 0.38, width - 0.76, height - 0.76);
+    ctx.fillStyle = '#0c0e0d87';
+    ctx.fillRect(0, 0, width, 0.3);
+    ctx.fillRect(0, height - 0.3, width, 0.3);
+    ctx.fillRect(0, 0, 0.3, height);
+    ctx.fillRect(width - 0.3, 0, 0.3, height);
+    for (const [room, [col, row, w, h]] of Object.entries(bounds)) {
+      const x = col - 1;
+      const y = row - 1;
+      const style = rooms[room];
+      ctx.fillStyle = style.tone;
+      ctx.fillRect(x, y, w, h);
+      texture(style.floor, x, y, w, h, room === 'casino' ? 0.8 : 0.58);
+      ctx.strokeStyle = '#c3a16e70';
+      ctx.lineWidth = 0.042;
+      ctx.strokeRect(x + 0.28, y + 0.28, w - 0.56, h - 0.56);
+      glow(ctx, x + w / 2, y + h / 2, Math.max(w, h) * 0.71, style.light, '44');
+    }
+    return floor;
+  }
+
+  draw(camera, view, route, walking) {
+    const ctx = this.context;
+    const { width, height } = this.map;
+    const ratio = this.pixelRatio;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, this.width, this.height);
+    box(ctx, camera, { x: -0.22, y: -0.22, w: width + 0.44, h: height + 0.44 }, -0.65, -0.04, '#ab8052', '#a2815c');
+    box(ctx, camera, { x: -0.09, y: -0.09, w: width + 0.18, h: height + 0.18 }, -0.17, 0, '#18201c');
+    ctx.save();
+    ctx.transform(...camera.matrix);
+    this.floor ??= this.createFloor();
+    ctx.drawImage(this.floor, 0, 0, width, height);
+    for (const key of view.lights?.tiles ?? []) floorTile(ctx, key, '#fbda7180', null, 0);
+    for (const key of walking ? [] : Object.keys(view.me.routes)) floorTile(ctx, key, '#5cc79821', '#a3e8b47f', 0.07);
+    for (const key of route) floorTile(ctx, key, '#9fe9b295', '#dbfbd9bb', 0.06);
+    for (const edge of this.thresholds) threshold(ctx, edge, isOpen(edge, view.routing));
+    ctx.restore();
+
+    const layers = this.edges.map(edge => ({ depth: camera.point(edge.x + edge.w / 2, edge.y + edge.h / 2)[1], edge }));
+    for (const prop of this.props) layers.push({ depth: camera.point(prop.x, prop.y)[1], prop });
+    layers.sort((a, b) => a.depth - b.depth);
+    for (const layer of layers) {
+      if (layer.prop) {
+        this.drawProp(ctx, camera, layer.prop);
+        continue;
+      }
+      const edge = layer.edge;
+      const height = edge.room === 'casino' ? 0.23 : 0.32 + 0.55 * (1 - (camera.sin * edge.nx + camera.cos * edge.ny)) / 2;
+      if (edge.side && isOpen(edge, view.routing)) {
+        const foot = edge.nx ? { w: edge.w + 0.06, h: 0.12 } : { w: 0.12, h: edge.h + 0.06 };
+        for (const end of [0, 1]) box(ctx, camera, {
+          x: edge.x + (edge.nx ? -0.03 : end * (edge.w - foot.w)),
+          y: edge.y + (edge.nx ? end * (edge.h - foot.h) : -0.03), ...foot,
+        }, 0, 0.29, '#ae8958', '#d3ad76');
+      } else {
+        box(ctx, camera, edge, 0, edge.side ? height * 0.65 : height, edge.side ? '#775050' : '#5c4d3a', '#a1855b');
+      }
+    }
+  }
+
+  drawProp(ctx, camera, prop) {
+    const img = this.images.get(prop.asset);
+    if (!img) return;
+    const [x, y] = camera.point(prop.x, prop.y);
+    const width = prop.width * camera.scale;
+    const height = width * img.height / img.width;
+    ctx.fillStyle = '#07090874';
+    ctx.beginPath();
+    ctx.ellipse(x, y - 1, width * 0.48, width * 0.19, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.drawImage(img, x - width / 2, y - height, width, height);
+  }
+}

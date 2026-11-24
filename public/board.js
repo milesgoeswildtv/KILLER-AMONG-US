@@ -1,292 +1,335 @@
+import { BoardCamera, cellCenter } from './board-camera.js';
+import { BoardScene } from './board-scene.js';
 import { button, el, roomNames } from './ui.js';
 
-const TILE = 38;
-const TILE_HEIGHT = 28;
-const SIDE_NAMES = { A: 'A', B: 'B', both: 'Open' };
-const props = {
-  vault: ['vault', 'vault_secure_display_table.PNG'],
-  control: ['control-room', 'control_main_command_console.PNG'],
-  high: ['high-roller', 'high_roller_poker_table.PNG'],
-  after: ['afterhours', 'art_deco_purple_gold_dj_booth.PNG'],
-  casino: ['casino-floor', 'casino_roulette_table.PNG'],
-  kitchen: ['kitchen', 'luxury_isometric_kitchen_island.PNG'],
-  workshop: ['workshop', 'workshop_main_workbench.PNG'],
-  office: ['back-office', 'back_office_executive_desk.PNG'],
-  back: ['back-room', 'back_room_storage_shelving.PNG'],
-};
+const HIT_SIZE = 32;
+const STEP_MS = 138;
+const DRAG_THRESHOLD = 5;
 
-function place(element, x, y) {
-  element.style.left = (x - 1) * TILE + 'px';
-  element.style.top = (y - 1) * TILE_HEIGHT + 'px';
+function cameraButton(text, label, action, className = 'icon-button') {
+  let press;
+  let lastTouch = -Infinity;
+  const control = button(text, event => {
+    // Keep native click for mouse and keyboard. Some touch browsers suppress
+    // the click following a board drag, so a valid touch ends on pointerup.
+    if (event.detail && (event.pointerType === 'touch' ||
+        (!event.pointerType && event.timeStamp - lastTouch < 500))) return;
+    action();
+  }, className);
+  control.setAttribute('aria-label', label);
+  control.title = label;
+  control.addEventListener('pointerdown', event => {
+    if (event.pointerType === 'touch') press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  });
+  control.addEventListener('pointercancel', () => { press = null; });
+  control.addEventListener('pointerup', event => {
+    if (event.pointerId !== press?.id) return;
+    const distance = Math.hypot(event.clientX - press.x, event.clientY - press.y);
+    press = null;
+    if (distance > DRAG_THRESHOLD * 2) return;
+    const bounds = control.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) return;
+    lastTouch = event.timeStamp;
+    action();
+  });
+  return control;
 }
 
-function artworkBounds(width, height, reserved) {
-  let best = { score: -Infinity };
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      for (let bottom = y + 1; bottom <= height; bottom++) {
-        for (let right = x + 1; right <= width; right++) {
-          if (reserved.some(([dx, dy]) => dx >= x && dx < right && dy >= y && dy < bottom)) continue;
-          const w = right - x;
-          const h = bottom - y;
-          const offset = Math.hypot(x + w / 2 - width / 2, y + h / 2 - height / 2);
-          const score = Math.min(w * TILE / 1.25, h * TILE_HEIGHT) - offset * 2;
-          if (score > best.score) best = { x, y, w, h, score };
-        }
-      }
-    }
-  }
-  return best;
+function at(element, x, y) {
+  element.style.transform = `translate3d(${x}px,${y}px,0)`;
 }
 
 export class Board {
   constructor(view, move) {
     this.map = view.map;
     this.move = move;
-    this.cells = new Map();
+    this.camera = new BoardCamera(this.map);
+    this.motion = matchMedia('(prefers-reduced-motion: reduce)');
     this.markers = new Map();
-    this.doors = [];
     this.pointers = new Map();
-    this.scale = 1;
-    this.x = 0;
-    this.y = 0;
-    this.world = el('div', { class: 'world' });
-    this.world.style.width = this.map.width * TILE + 'px';
-    this.world.style.height = this.map.height * TILE_HEIGHT + 'px';
-    this.stage = el('div', { class: 'stage', 'aria-label': 'Navigable Headquarters board' }, this.world);
+    this.route = [];
+
+    const canvas = el('canvas', { class: 'tabletop-surface', 'aria-hidden': 'true' });
+    this.hits = el('div', { class: 'hit-plane', 'aria-hidden': 'true' });
+    this.sprites = el('div', { class: 'tabletop-layer', 'aria-hidden': 'true' });
+    this.stage = el('div', { class: 'stage', 'aria-label': 'Navigable Headquarters board' }, canvas, this.hits, this.sprites);
+    this.scene = new BoardScene(this.map, canvas, () => {
+      this.sceneDirty = true;
+      this.invalidate();
+    });
+    this.rooms = Object.entries(this.map.rooms).map(([room, [x, y, w, h]]) => {
+      const label = el('span', { class: 'room-name' }, el('span', {}, roomNames[room]));
+      this.sprites.append(label);
+      return { label, x: x - 1 + w / 2, y: y - 1 + h / 2, reach: Math.min(w, h) * 0.30 };
+    });
+
     this.status = el('span', { class: 'board-summary' });
     this.zoom = el('span', { class: 'zoom-value' });
+    const rotate = direction => {
+      this.camera.turn(direction, performance.now(), this.motion.matches);
+      this.invalidate();
+    };
     this.root = el('section', { class: 'board-panel', 'aria-label': 'Full Tilt Headquarters' },
-      el('header', { class: 'board-header' },
-        el('div', {}, el('span', { class: 'kicker' }, 'THE BOARD'), el('h2', {}, 'Full Tilt HQ')),
-        this.status),
+      el('header', { class: 'board-header' }, el('div', {},
+        el('span', { class: 'kicker' }, 'THE BOARD'), el('h2', {}, 'Full Tilt HQ')), this.status),
       this.stage,
       el('footer', { class: 'board-footer' },
         el('div', { class: 'legend' }, el('span', { class: 'legend-dot legal' }), 'Legal destination',
           el('span', { class: 'legend-dot self' }), 'You'),
-        el('div', { class: 'zoom-tools' }, button('−', () => this.zoomAt(0.8), 'icon-button'),
-          this.zoom, button('+', () => this.zoomAt(1.25), 'icon-button'),
-          button('Fit', () => this.fit(), 'icon-button wide'))));
-    this.renderGeometry();
+        el('div', { class: 'board-tools', role: 'group', 'aria-label': 'Board camera' },
+          el('div', { class: 'camera-turn' },
+            cameraButton('↶', 'Rotate left', () => rotate(-1)),
+            cameraButton('↷', 'Rotate right', () => rotate(1))),
+          el('div', { class: 'zoom-tools' },
+            cameraButton('−', 'Zoom out', () => this.zoomBy(0.8)),
+            this.zoom, cameraButton('+', 'Zoom in', () => this.zoomBy(1.25))),
+          el('div', { class: 'camera-turn' },
+            cameraButton('You', 'Center on your piece', () => {
+              this.camera.center(this.view.me.position);
+              this.invalidate();
+            }, 'icon-button wide'),
+            cameraButton('Fit', 'Fit', () => {
+              this.camera.fit();
+              this.invalidate();
+            }, 'icon-button wide')))));
+
     this.bindCamera();
-    this.resize = new ResizeObserver(() => {
-      if (!this.fitted) this.fit();
-      else this.paintCamera();
+    this.resize = new ResizeObserver(entries => {
+      const { width, height } = entries[0].contentRect;
+      if (!width || !height) return;
+      this.camera.resize(width, height);
+      this.scene.resize(width, height);
+      this.sceneDirty = true;
+      this.invalidate();
     });
     this.resize.observe(this.stage);
     this.update(view);
   }
 
-  disconnect() { this.resize.disconnect(); }
-
-  renderGeometry() {
-    const footprint = new Map();
-    for (const [room, [x, y, width, height]] of Object.entries(this.map.rooms)) {
-      const overlay = el('div', { class: 'overlay ' + room });
-      place(overlay, x, y);
-      overlay.style.width = width * TILE + 'px';
-      overlay.style.height = height * TILE_HEIGHT + 'px';
-      const [folder, file] = props[room];
-      const furnishing = el('img', {
-        src: '/assets/board-ui/rooms/' + folder + '/' + file, alt: '', draggable: 'false', decoding: 'async',
-      });
-      const reserved = Object.values(this.map.doors[room]).flat().flatMap(([dx, dy, tx, ty]) =>
-        [[dx - x, dy - y], [2 * dx - tx - x, 2 * dy - ty - y]]);
-      const bounds = artworkBounds(width, height, reserved);
-      furnishing.style.left = (bounds.x + 0.12) * TILE + 'px';
-      furnishing.style.top = (bounds.y + 0.12) * TILE_HEIGHT + 'px';
-      furnishing.style.width = (bounds.w - 0.24) * TILE + 'px';
-      furnishing.style.height = (bounds.h - 0.24) * TILE_HEIGHT + 'px';
-      furnishing.style.setProperty('--rotation', (this.map.rotations[room] ?? 0) + 'deg');
-      overlay.append(furnishing, el('span', { class: 'room-name' }, roomNames[room]));
-      this.world.append(overlay);
-      for (let ty = y; ty < y + height; ty++) {
-        for (let tx = x; tx < x + width; tx++) footprint.set(tx + ',' + ty, room);
-      }
-    }
-    for (let y = 1; y <= this.map.height; y++) {
-      for (let x = 1; x <= this.map.width; x++) {
-        const key = x + ',' + y;
-        const perimeter = x === 1 || y === 1 || x === this.map.width || y === this.map.height;
-        const room = footprint.get(key);
-        const tile = el('div', { class: 'tile' + (perimeter ? ' perimeter' : '') + (room ? ' interior' : ''),
-          'data-tile': key });
-        if ((x + y) % 2 === 0) tile.classList.add('even');
-        place(tile, x, y);
-        this.cells.set(key, tile);
-        this.world.append(tile);
-      }
-    }
-    for (const [x, y, tx, ty] of this.map.walls) this.drawEdge(x, y, tx, ty, 'wall');
-    for (const doors of Object.values(this.map.doors)) {
-      for (const [side, entries] of Object.entries(doors)) {
-        for (const [x, y, tx, ty] of entries) {
-          this.doors.push({ side, node: this.drawEdge(x, y, tx, ty, 'door') });
-        }
-      }
-    }
-  }
-
-  drawEdge(x, y, tx, ty, type) {
-    const vertical = x !== tx;
-    const line = el('span', { class: type + (vertical ? ' vertical' : ' horizontal') });
-    line.style.left = (vertical ? Math.min(x, tx) : x - 0.5) * TILE + 'px';
-    line.style.top = (vertical ? y - 0.5 : Math.min(y, ty)) * TILE_HEIGHT + 'px';
-    this.world.append(line);
-    return line;
+  disconnect() {
+    this.disconnected = true;
+    this.resize.disconnect();
+    cancelAnimationFrame(this.frame);
+    this.finishWalk();
   }
 
   update(view) {
     this.view = view;
-    this.status.textContent = 'Doors ' + SIDE_NAMES[view.routing] + ' · Passages ' + (view.passageOpen ? 'open' : 'locked');
+    this.status.textContent = 'Doors ' + view.routing + ' · Passages ' + (view.passageOpen ? 'open' : 'locked');
     if (view.lights) this.status.textContent += ' · ' + view.lights.wing + ' lit';
     this.status.title = this.status.textContent;
-    for (const { node, side } of this.doors) node.classList.toggle('open', side === 'both' || side === view.routing);
-    const lights = new Set(view.lights?.tiles);
-    for (const [key, tile] of this.cells) {
-      const path = view.me.routes[key];
-      tile.classList.remove('route');
-      tile.classList.toggle('target', Boolean(path));
-      tile.classList.toggle('lit', lights.has(key));
-      if (path) tile.title = (this.roomAt(key) ?? 'Tile ' + key) + ' · ' + path.length + ' spaces';
-      else tile.removeAttribute('title');
+    const keys = Object.keys(view.me.routes);
+    const signature = JSON.stringify(view.me.routes);
+    if (signature !== this.routeSignature) {
+      this.routeSignature = signature;
+      this.stage.classList.remove('walking');
+      this.route = [];
+      this.hotTile = null;
+      this.hits.replaceChildren(...keys.map(key => {
+        const [x, y] = cellCenter(key);
+        const target = el('span', { class: 'tile target', 'data-tile': key,
+          title: (this.roomAt(key) ?? 'Corridor') + ' · ' + view.me.routes[key].length + ' spaces' });
+        target.style.left = (x - 0.5) * HIT_SIZE + 'px';
+        target.style.top = (y - 0.5) * HIT_SIZE + 'px';
+        return target;
+      }));
     }
-    for (const [key, marker] of this.markers) {
-      if (!view.players.some(p => p.id === key && p.position)) {
-        marker.remove();
-        this.markers.delete(key);
+
+    const visible = view.players.filter(player => player.position);
+    for (const [id, marker] of this.markers) {
+      if (!visible.some(player => player.id === id)) {
+        marker.node.remove();
+        this.markers.delete(id);
       }
     }
     const stacks = new Map();
-    for (const player of view.players.filter(p => p.position)) {
+    for (const player of visible) {
+      const mine = player.id === view.me.id;
       let marker = this.markers.get(player.id);
       if (!marker) {
-        const isMe = player.id === view.me.id;
-        const piece = player.piece;
-        marker = el('div', { class: 'piece' + (isMe ? ' mine' : ''), 'data-player': player.id },
-          piece ? el('img', { src: piece, alt: '', draggable: 'false' })
+        const node = el('div', { class: 'piece' + (mine ? ' mine' : ''), 'data-player': player.id },
+          el('span', { class: 'piece-shadow' }),
+          player.piece ? el('img', { src: player.piece, alt: '', draggable: 'false' })
             : el('span', { class: 'piece-letter' }, player.character.slice(0, 1)),
-          el('span', { class: 'piece-label' }, isMe ? 'You' : player.character));
+          el('span', { class: 'piece-label' }, mine ? 'You' : player.character));
+        marker = { node, mine };
         this.markers.set(player.id, marker);
-        this.world.append(marker);
+        this.sprites.append(node);
       }
-      if (this.traveling && player.id === view.me.id) continue;
       const index = stacks.get(player.position) ?? 0;
       stacks.set(player.position, index + 1);
-      const [x, y] = player.position.split(',').map(Number);
-      place(marker, x + index * 0.28, y - index * 0.15);
+      const [x, y] = cellCenter(player.position);
+      marker.point = [x + index * 0.23, y - index * 0.15];
     }
+    this.invalidate();
   }
 
   roomAt(key) {
-    const [tx, ty] = key.split(',').map(Number);
+    const [tx, ty] = cellCenter(key);
     for (const [id, [x, y, w, h]] of Object.entries(this.map.rooms)) {
-      if (tx >= x && tx < x + w && ty >= y && ty < y + h) return roomNames[id];
+      if (tx >= x - 1 && tx < x - 1 + w && ty >= y - 1 && ty < y - 1 + h) return roomNames[id];
     }
     return null;
   }
 
-  showRoute(key) {
-    for (const tile of this.world.querySelectorAll('.route')) tile.classList.remove('route');
-    for (const step of this.view.me.routes[key] ?? []) this.cells.get(step).classList.add('route');
-  }
-
-  async animate(travel) {
-    const marker = this.markers.get(this.view.me.id);
-    if (!marker || !travel || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    this.traveling = true;
-    try {
-      for (const step of travel.path) {
-        if (!marker.isConnected) break;
-        const [x, y] = step.split(',').map(Number);
-        place(marker, x, y);
-        await new Promise(resolve => setTimeout(resolve, 115));
-      }
-    } finally {
-      this.traveling = false;
+  invalidate() {
+    if (!this.disconnected && !this.frame) {
+      this.frame = requestAnimationFrame(now => {
+        this.frame = null;
+        if (!this.scene.width) return;
+        const rotating = this.camera.step(now);
+        const pose = this.walkPose(now);
+        this.paint(this.camera.transform, pose);
+        if (rotating || this.walk) this.invalidate();
+      });
     }
   }
 
-  fit() {
-    if (!this.stage.clientWidth) return;
-    this.fitted = true;
-    this.scale = Math.min((this.stage.clientWidth - 24) / this.world.offsetWidth,
-      (this.stage.clientHeight - 24) / this.world.offsetHeight);
-    this.x = (this.stage.clientWidth - this.world.offsetWidth * this.scale) / 2;
-    this.y = (this.stage.clientHeight - this.world.offsetHeight * this.scale) / 2;
-    this.paintCamera();
+  paint(camera, pose) {
+    const changed = camera.matrix.some((value, i) => value !== this.renderedCamera?.matrix[i]);
+    this.renderedCamera = camera;
+    if (changed) {
+      const [a, b, c, d, e, f] = camera.matrix;
+      this.hits.style.transform = `matrix(${a / HIT_SIZE},${b / HIT_SIZE},${c / HIT_SIZE},${d / HIT_SIZE},${e},${f})`;
+      for (const { label, x, y, reach } of this.rooms) {
+        at(label, ...camera.point(x + camera.sin * reach, y + camera.cos * reach, 0.08));
+      }
+      const size = Math.max(15, Math.min(47, camera.scale * 0.91));
+      this.sprites.style.setProperty('--piece-size', size + 'px');
+      this.sprites.toggleAttribute('data-compact', camera.scale < 14);
+    }
+    const zoom = Math.round(this.camera.zoom * 100) + '%';
+    if (this.zoom.textContent !== zoom) this.zoom.textContent = zoom;
+    const walking = this.stage.classList.contains('walking');
+    if (changed || this.sceneDirty || this.drawnView !== this.view ||
+        this.drawnRoute !== this.route || this.drawnWalking !== walking) {
+      this.scene.draw(camera, this.view, this.route, walking);
+      this.sceneDirty = false;
+      this.drawnView = this.view;
+      this.drawnRoute = this.route;
+      this.drawnWalking = walking;
+    }
+    for (const marker of this.markers.values()) {
+      const moving = marker.mine && pose;
+      const [x, y] = moving ? pose.point : marker.point;
+      marker.node.style.opacity = moving ? pose.opacity : '1';
+      at(marker.node, ...camera.point(x, y, 0.08 + (moving ? pose.lift : 0)));
+    }
   }
 
-  paintCamera() {
-    this.world.style.transform = `translate(${this.x}px,${this.y}px) scale(${this.scale})`;
-    this.world.style.setProperty('--room-label-size', Math.max(15, 8.5 / this.scale) + 'px');
-    this.zoom.textContent = Math.round(this.scale * 100) + '%';
+  showRoute(key) {
+    if (key === this.hotTile) return;
+    this.hotTile = key;
+    this.route = this.view.me.routes[key] ?? [];
+    this.invalidate();
   }
 
-  zoomAt(factor, x = this.stage.clientWidth / 2, y = this.stage.clientHeight / 2) {
-    const next = Math.min(2, Math.max(0.24, this.scale * factor));
-    this.x = x - (x - this.x) * next / this.scale;
-    this.y = y - (y - this.y) * next / this.scale;
-    this.scale = next;
-    this.paintCamera();
+  animate(travel) {
+    if (!travel?.path.length || this.motion.matches || this.disconnected) return;
+    this.showRoute(null);
+    return new Promise(resolve => {
+      this.walk = {
+        resolve, started: performance.now(),
+        steps: [travel.from, ...travel.path].map(cellCenter),
+      };
+      this.stage.classList.add('walking');
+      this.invalidate();
+    });
+  }
+
+  finishWalk() {
+    if (!this.walk) return;
+    const { resolve, steps } = this.walk;
+    const own = [...this.markers.values()].find(marker => marker.mine);
+    if (own) own.point = steps.at(-1);
+    this.walk = null;
+    resolve();
+  }
+
+  walkPose(now) {
+    if (!this.walk) return null;
+    const { steps, started } = this.walk;
+    const frame = Math.max(0, (now - started) / STEP_MS);
+    const index = Math.floor(frame);
+    if (index >= steps.length - 1) {
+      this.finishWalk();
+      return null;
+    }
+    const progress = frame - index;
+    const from = steps[index];
+    const to = steps[index + 1];
+    if (Math.abs(to[0] - from[0]) + Math.abs(to[1] - from[1]) > 1) {
+      return { point: progress < 0.5 ? from : to, opacity: Math.abs(1 - progress * 2), lift: 0 };
+    }
+    return {
+      point: from.map((value, axis) => value + (to[axis] - value) * progress),
+      opacity: 1, lift: Math.sin(progress * Math.PI) * 0.09,
+    };
+  }
+
+  zoomBy(factor, anchor = [this.camera.width / 2, this.camera.height / 2]) {
+    this.camera.moveAnchor(anchor, anchor, factor);
+    this.showRoute(null);
+    this.invalidate();
+  }
+
+  localPoint(event) {
+    const rect = this.stage.getBoundingClientRect();
+    return [event.clientX - rect.left - this.stage.clientLeft, event.clientY - rect.top - this.stage.clientTop];
+  }
+
+  tileAt(point) {
+    if (!this.renderedCamera || this.stage.classList.contains('walking') ||
+        point[0] < 0 || point[1] < 0 || point[0] >= this.camera.width || point[1] >= this.camera.height) return null;
+    const [x, y] = this.renderedCamera.ground(...point);
+    const key = `${Math.floor(x) + 1},${Math.floor(y) + 1}`;
+    return Object.hasOwn(this.view.me.routes, key) ? key : null;
   }
 
   bindCamera() {
-    let dragged = false;
-    let pinchDistance = 0;
-    const distance = () => {
-      const [a, b] = this.pointers.values();
-      return Math.hypot(a.x - b.x, a.y - b.y);
-    };
+    const midpoint = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
     this.stage.addEventListener('pointerdown', event => {
-      if (event.button !== 0) return;
-      if (!this.pointers.size) dragged = false;
-      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (this.pointers.size === 2) {
-        pinchDistance = distance();
-        dragged = true;
-      }
+      if (event.button !== 0 || this.pointers.size === 2) return;
+      if (!this.pointers.size) this.dragged = false;
+      this.pointers.set(event.pointerId, this.localPoint(event));
+      if (this.pointers.size === 2) this.dragged = true;
+      this.stage.setPointerCapture(event.pointerId);
     });
     this.stage.addEventListener('pointermove', event => {
-      const pointer = this.pointers.get(event.pointerId);
-      if (!pointer) {
-        this.showRoute(event.target.dataset.tile);
+      const point = this.localPoint(event);
+      const before = this.pointers.get(event.pointerId);
+      if (!before) {
+        if (!this.pointers.size && event.pointerType === 'mouse') this.showRoute(this.tileAt(point));
         return;
       }
-      const dx = event.clientX - pointer.x;
-      const dy = event.clientY - pointer.y;
-      if (!dragged && Math.hypot(dx, dy) <= 5) return;
-      dragged = true;
-      this.stage.setPointerCapture(event.pointerId);
-      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (!this.dragged && distance(before, point) < DRAG_THRESHOLD) return;
+      this.dragged = true;
+      this.pointers.set(event.pointerId, point);
       if (this.pointers.size === 2) {
-        const next = distance();
-        const [a, b] = this.pointers.values();
-        const rect = this.stage.getBoundingClientRect();
-        if (pinchDistance > 0) this.zoomAt(next / pinchDistance, (a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top);
-        pinchDistance = next;
+        const other = [...this.pointers].find(([id]) => id !== event.pointerId)[1];
+        this.camera.moveAnchor(midpoint(before, other), midpoint(point, other),
+          distance(point, other) / Math.max(1, distance(before, other)));
       } else {
-        this.x += dx;
-        this.y += dy;
-        this.paintCamera();
+        this.camera.moveAnchor(before, point);
       }
+      this.showRoute(null);
+      this.invalidate();
     });
     this.stage.addEventListener('pointerup', event => {
-      if (!dragged && this.pointers.has(event.pointerId)) {
-        const key = document.elementFromPoint(event.clientX, event.clientY)?.dataset.tile;
-        if (Object.hasOwn(this.view.me.routes, key)) this.move(key);
-      }
-      this.pointers.delete(event.pointerId);
+      if (!this.pointers.delete(event.pointerId) || this.dragged) return;
+      const key = this.tileAt(this.localPoint(event));
+      if (key) this.move(key);
     });
     this.stage.addEventListener('pointercancel', event => this.pointers.delete(event.pointerId));
-    this.stage.addEventListener('pointerleave', event => {
-      this.showRoute();
-      if (!this.stage.hasPointerCapture(event.pointerId)) this.pointers.delete(event.pointerId);
-    });
+    this.stage.addEventListener('lostpointercapture', event => this.pointers.delete(event.pointerId));
+    this.stage.addEventListener('pointerleave', () => this.showRoute(null));
     this.stage.addEventListener('wheel', event => {
       event.preventDefault();
-      const rect = this.stage.getBoundingClientRect();
-      this.zoomAt(event.deltaY < 0 ? 1.12 : 0.89, event.clientX - rect.left, event.clientY - rect.top);
+      const multiplier = event.deltaMode === 1 ? 16 : 1;
+      const strength = Math.min(160, Math.max(-160, event.deltaY * multiplier));
+      this.zoomBy(Math.exp(-strength * 0.0025), this.localPoint(event));
     }, { passive: false });
   }
 }

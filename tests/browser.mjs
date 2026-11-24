@@ -120,7 +120,7 @@ test('six Chromium identities play a full match and recover the same seat after 
   await host.getByRole('button', { name: 'Roll movement die' }).click();
   await host.getByLabel('Destination').waitFor();
   await host.screenshot({ path: screenshots + '/desktop-movement.png' });
-  await mobile.getByRole('button', { name: '+', exact: true }).click();
+  await mobile.getByRole('button', { name: 'Zoom in', exact: true }).click();
   await mobile.getByRole('button', { name: 'Fit' }).click();
   await mobile.getByRole('button', { name: 'My hand', exact: true }).click();
   await mobile.screenshot({ path: screenshots + '/mobile-casebook.png', fullPage: true });
@@ -363,4 +363,120 @@ test('piece redemption is bound to the recipient account and equips only that se
   assert.equal(match.players.filter(p => p.piece).length, 1);
   await player.waitForFunction(() => document.querySelector('.piece.mine img')?.naturalWidth > 0);
   assert.deepEqual(errors, []);
+});
+
+test('tabletop camera keeps a real doorway selectable after pan, zoom, and rotation', { timeout: 60_000 }, async t => {
+  await mkdir(screenshots, { recursive: true });
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const matrix = page => page.locator('.hit-plane').evaluate(node => {
+    const m = new DOMMatrix(getComputedStyle(node).transform);
+    return [m.a, m.b, m.c, m.d];
+  });
+
+  for (const mobile of [false, true]) {
+    const device = mobile ? 'mobile' : 'desktop';
+    const context = await browser.newContext(mobile
+      ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+      : { viewport: { width: 1440, height: 1040 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const use = async name => page.getByRole('button', { name, exact: true })[mobile ? 'tap' : 'click']();
+    await page.goto(origin);
+    for (const name of ['Enter local playtest', 'Create lobby', 'Fill with bots', 'Ready up', 'Start match']) await use(name);
+    const code = new URL(page.url()).searchParams.get('lobby');
+    const base = '/api/lobbies/' + code;
+    const stage = page.locator('.stage');
+    const piece = page.locator('.piece.mine');
+    await piece.waitFor({ state: 'attached' });
+    await page.waitForFunction(() => document.querySelector('.tabletop-surface')?.width > 350);
+    await stage.scrollIntoViewIfNeeded();
+    await stage.screenshot({ path: screenshots + '/tabletop-' + device + '.png', animations: 'disabled' });
+    await use('Roll movement die');
+    const state = await api(context, base);
+    const doorway = '16,12';
+    const target = page.locator(`[data-tile="${doorway}"].target`);
+    assert.deepEqual(state.me.routes[doorway], [doorway]);
+    await target.waitFor();
+    await use('Center on your piece');
+    await stage.scrollIntoViewIfNeeded();
+
+    if (mobile) {
+      const cdp = await context.newCDPSession(page);
+      const box = await stage.boundingBox();
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      const pinch = async (type, span) => cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: span ? [{ x: x - span, y, id: 1 }, { x: x + span, y, id: 2 }] : [],
+      });
+      const before = await matrix(page);
+      await pinch('touchStart', 42);
+      await pinch('touchMove', 58);
+      await pinch('touchEnd', 0);
+      await page.waitForFunction(m => {
+        const next = new DOMMatrix(getComputedStyle(document.querySelector('.hit-plane')).transform);
+        return next.a > m[0] * 1.12;
+      }, before);
+      const origin = await piece.evaluate(node => {
+        const { x, y } = node.getBoundingClientRect();
+        return { x, y };
+      });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 3 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 27, y: y + 17, id: 3 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForFunction(({ x, y }) => {
+        const b = document.querySelector('.piece.mine').getBoundingClientRect();
+        return Math.abs(b.x - x - 27) < 1.1 && Math.abs(b.y - y - 17) < 1.1;
+      }, origin);
+    } else {
+      const box = await stage.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      const [a] = await matrix(page);
+      await page.mouse.wheel(0, -128);
+      await page.waitForFunction(a => {
+        const m = new DOMMatrix(getComputedStyle(document.querySelector('.hit-plane')).transform);
+        return m.a > a * 1.12;
+      }, a);
+    }
+    const [a, b, c, d] = await matrix(page);
+    const worldCenter = () => stage.evaluate(node => {
+      const plane = node.querySelector('.hit-plane');
+      const projection = new DOMMatrix(getComputedStyle(plane).transform);
+      const rect = node.getBoundingClientRect();
+      const point = projection.inverse().transformPoint(new DOMPoint(rect.width / 2 - node.clientLeft, rect.height / 2 - node.clientTop));
+      return [point.x, point.y];
+    });
+    const focus = await worldCenter();
+    await use('Rotate right');
+    await page.waitForFunction(expected => {
+      const m = new DOMMatrix(getComputedStyle(document.querySelector('.hit-plane')).transform);
+      return [m.a, m.b, m.c, m.d].every((n, i) => Math.abs(n - expected[i]) < 0.00001);
+    }, [c, d, -a, -b]);
+    const afterTurn = await worldCenter();
+    assert.ok(afterTurn.every((value, i) => Math.abs(value - focus[i]) < 0.12),
+      `Board focus moved from ${focus} to ${afterTurn}`);
+    assert.equal((await api(context, base)).me.position, '16,11');
+    await stage.screenshot({ path: screenshots + '/tabletop-' + device + '-rotated.png', animations: 'disabled' });
+
+    await page.evaluate(() => {
+      const node = document.querySelector('.piece.mine');
+      window.walkPoses = [];
+      new MutationObserver(() => window.walkPoses.push(node.style.transform))
+        .observe(node, { attributes: true, attributeFilter: ['style'] });
+    });
+    const move = page.waitForResponse(response => response.request().method() === 'POST'
+      && response.url().endsWith('/action') && response.request().postDataJSON()?.action === 'move');
+    await target[mobile ? 'tap' : 'click']();
+    const result = await move;
+    assert.equal(result.request().postDataJSON().to, doorway);
+    assert.equal(result.ok(), true);
+    assert.deepEqual((await result.json()).me.travel.path, [doorway]);
+    await target.waitFor({ state: 'detached' });
+    assert.equal((await api(context, base)).me.position, doorway);
+    assert.ok(await page.evaluate(() => new Set(window.walkPoses).size >= 3), 'piece traverses intermediate poses');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
 });
