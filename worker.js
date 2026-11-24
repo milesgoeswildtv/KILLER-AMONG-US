@@ -8,6 +8,12 @@ import { randomInt } from './server/random.js';
 
 export { GameIdentity } from './server/identity.js';
 
+// Preserve the deployed v1 namespace and its data during the cutover. The new
+// HTTP API only binds GameRoom and does not open or modify legacy match records.
+export class MatchLobby extends DurableObject {
+  alarm() {}
+}
+
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const code = () => Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
 const route = /^\/api\/lobbies\/([A-HJ-NP-Z2-9]{6})(?:\/(join|action))?$/i;

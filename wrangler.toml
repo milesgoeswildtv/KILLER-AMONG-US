@@ -1,4 +1,4 @@
-name = "killer-among-us-v03-staging"
+name = "killer-among-us"
 main = "worker.js"
 compatibility_date = "2026-09-05"
 workers_dev = true
@@ -16,6 +16,10 @@ bindings = [
 
 [[migrations]]
 tag = "v1"
+new_sqlite_classes = ["MatchLobby"]
+
+[[migrations]]
+tag = "v2"
 new_sqlite_classes = ["GameRoom", "GameIdentity"]
 
 [observability]
