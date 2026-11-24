@@ -86,8 +86,8 @@ function renderAccount() {
 }
 
 function home() {
-  const localNotice = session?.local ? el('p', { class: 'local-notice' },
-    'Local playtest · layout and filing rules await approval.') : null;
+  const localNotice = session?.provisional ? el('p', { class: 'local-notice' },
+    session.local ? 'Local playtest · provisional layout and filing rules.' : 'Hosted playtest · provisional layout and filing rules.') : null;
   let actions;
   if (!session) {
     actions = el('div', { class: 'entry-actions' }, button('Retry connection', initialize, 'button primary'));
@@ -163,7 +163,7 @@ function renderLobby() {
   const readyToStart = view.players.length >= 6 && view.players.every(p => p.ready);
   app.replaceChildren(el('div', { class: 'lobby-layout' },
     el('section', { class: 'panel lobby' },
-      el('span', { class: 'kicker' }, view.preview ? 'LOCAL PLAYTEST' : 'FULL TILT HEADQUARTERS'),
+      el('span', { class: 'kicker' }, view.preview ? 'PLAYTEST' : 'FULL TILT HEADQUARTERS'),
       el('h1', {}, 'Case lobby'),
       el('div', { class: 'lobby-code' }, el('div', {}, el('span', { class: 'kicker' }, 'LOBBY CODE'),
         el('strong', {}, view.code)), button('Copy code', () => copyCode(view.code))),
@@ -195,7 +195,7 @@ function setupDesk() {
 function renderDesk() {
   if (desk?.matchId !== view.matchId) setupDesk();
   desk.header.replaceChildren(el('div', {},
-    el('span', { class: 'kicker' }, view.preview ? 'LOCAL PLAYTEST' : 'CURRENT MATCH'),
+    el('span', { class: 'kicker' }, view.preview ? 'PLAYTEST' : 'CURRENT MATCH'),
     el('h1', {}, 'The investigation')),
     el('div', { class: 'desk-meta' },
       button(view.code, () => copyCode(view.code), 'button compact code'),

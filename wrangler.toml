@@ -3,6 +3,10 @@ main = "worker.js"
 compatibility_date = "2026-09-05"
 workers_dev = true
 
+[vars]
+HOSTED_PLAYTEST = "true"
+CRASHOUT_OIDC_REDIRECT_URI = "https://killer-among-us.afterdarklabs.workers.dev/api/auth/network/callback"
+
 [assets]
 directory = "./public"
 binding = "ASSETS"

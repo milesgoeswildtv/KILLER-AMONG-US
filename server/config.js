@@ -12,7 +12,7 @@ export const FOG_RADIUS = 6;
 export const CLUE_THRESHOLD = 3;
 export const success = die => die === 1 || die === 6;
 
-// Existing repository pools and lab geometry, available only for local play.
+// Existing repository pools and lab geometry for provisional play.
 export const LAB = {
   approved: false,
   suspects: ['Sam', 'Kass', 'Michael', 'Ruby', 'Seal', 'Kate', 'REM', 'Tweeky'],
@@ -47,6 +47,8 @@ export const LAB = {
 // Replace this value with the reviewed release data when the manifesto inputs are supplied.
 export const RELEASE = null;
 
-export function gameConfig(local) {
-  return local ? LAB : RELEASE?.approved ? RELEASE : null;
+export function gameConfig(local, hostedPlaytest = false) {
+  if (local) return LAB;
+  if (RELEASE?.approved) return RELEASE;
+  return hostedPlaytest ? LAB : null;
 }

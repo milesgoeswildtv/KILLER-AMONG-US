@@ -52,14 +52,15 @@ async function commandBody(req) {
 
 async function handleAPI(req, env, url) {
   const local = isLocal(url, env);
+  const config = gameConfig(local, env.HOSTED_PLAYTEST === 'true');
   if (req.method === 'POST') requireOrigin(req, url);
   if (url.pathname === '/api/health' && req.method === 'GET') {
-    return json({ ok: true, approvedRules: Boolean(gameConfig(false)) });
+    return json({ ok: true, approvedRules: Boolean(config?.approved), hostedPlaytest: !local && Boolean(config && !config.approved) });
   }
   if (url.pathname === '/api/auth/session' && req.method === 'GET') {
     const player = await authenticate(req, env);
     return json({
-      player: player ? { name: player.name } : null, local, playable: Boolean(gameConfig(local)),
+      player: player ? { name: player.name } : null, local, playable: Boolean(config), provisional: Boolean(config && !config.approved),
       networkAvailable: oauthAvailable(env, url.origin),
     });
   }
@@ -74,7 +75,7 @@ async function handleAPI(req, env, url) {
   if (!match && !create) return json({ error: 'Unknown route.' }, 404);
   const identity = await authenticate(req, env);
   if (!identity) return json({ error: 'Sign in to access the game.' }, 401);
-  if (!gameConfig(local)) return json({ error: 'The release match configuration is awaiting approval.' }, 503);
+  if (!config) return json({ error: 'The release match configuration is awaiting approval.' }, 503);
   if (create) {
     for (let attempts = 0; attempts < 4; attempts++) {
       const candidate = code();
@@ -129,7 +130,7 @@ export class GameRoom extends DurableObject {
   async create(lobbyCode, identity, local) {
     if (this.read()) return null;
     const state = createMatch(lobbyCode, identity);
-    const config = gameConfig(local);
+    const config = gameConfig(local, this.env.HOSTED_PLAYTEST === 'true');
     await this.save({ local, state });
     return viewMatch(state, identity, config, makeBoard(config.map));
   }
@@ -138,7 +139,7 @@ export class GameRoom extends DurableObject {
     const record = this.read();
     if (!record) return { data: { error: 'Lobby code not found.' }, status: 404 };
     const { state, local } = record;
-    const config = gameConfig(local);
+    const config = gameConfig(local, this.env.HOSTED_PLAYTEST === 'true');
     if (!config) return { data: { error: 'Match configuration unavailable.' }, status: 503 };
     this.board ??= makeBoard(config.map);
     const now = Date.now();

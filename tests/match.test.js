@@ -36,6 +36,8 @@ function grantClues(state, seat, size = 3) {
 
 test('release is gated; 6–8 ready players get exactly one private Killer', () => {
   assert.equal(gameConfig(false), null);
+  assert.equal(gameConfig(false, true), LAB);
+  assert.equal(gameConfig(false, true).approved, false);
   assert.throws(() => fixture(5).start(), /Six to eight/);
   assert.throws(() => fixture(9), /full/);
   for (const size of [6, 7, 8]) {
