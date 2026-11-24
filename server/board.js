@@ -1,0 +1,115 @@
+import { DOMAINS, FOG_RADIUS, ROOMS } from './config.js';
+
+export const cell = (x, y) => `${x},${y}`;
+const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const passages = { vault: 'back', back: 'vault', high: 'workshop', workshop: 'high' };
+const edge = (a, b) => a < b ? `${a}/${b}` : `${b}/${a}`;
+
+export function makeBoard(map) {
+  const { width, height } = map;
+  if (width !== 29 || height !== 27) throw new Error('Invalid Headquarters dimensions');
+  const rooms = new Map();
+  const anchors = {};
+  for (const [id, [x, y, w, h]] of Object.entries(map.rooms)) {
+    anchors[id] = cell(x + Math.floor(w / 2), y + Math.floor(h / 2));
+    for (let row = y; row < y + h; row++) {
+      for (let col = x; col < x + w; col++) {
+        const key = cell(col, row);
+        if (rooms.has(key) || col <= 1 || row <= 1 || col >= width || row >= height) {
+          throw new Error('Invalid room footprint');
+        }
+        rooms.set(key, id);
+      }
+    }
+  }
+  const tiles = new Map();
+  for (let y = 2; y < height; y++) {
+    for (let x = 2; x < width; x++) tiles.set(cell(x, y), { x, y, room: rooms.get(cell(x, y)) ?? null });
+  }
+  const doorEdges = new Map();
+  for (const id of Object.keys(ROOMS)) {
+    const doors = map.doors[id];
+    const expected = id === 'casino' ? 4 : ['vault', 'high', 'workshop', 'back'].includes(id) ? 2 : 3;
+    if (!anchors[id] || !doors || Object.values(doors).flat().length !== expected) {
+      throw new Error('Invalid door clearance map');
+    }
+    for (const [side, entries] of Object.entries(doors)) {
+      for (const [x, y, outsideX, outsideY] of entries) {
+        const from = cell(x, y);
+        const to = cell(outsideX, outsideY);
+        const key = edge(from, to);
+        if (rooms.get(from) !== id || !tiles.has(to) || rooms.has(to) ||
+            Math.abs(x - outsideX) + Math.abs(y - outsideY) !== 1 || doorEdges.has(key) ||
+            !(id === 'casino' ? side === 'both' : ['A', 'B'].includes(side))) {
+          throw new Error('Invalid door geometry');
+        }
+        doorEdges.set(key, side);
+      }
+    }
+  }
+  if (!map.starts.every(([x, y]) => tiles.has(cell(x, y))) || map.starts.length < 8 ||
+      new Set(map.starts.map(([x, y]) => cell(x, y))).size !== map.starts.length) {
+    throw new Error('Invalid starting cells');
+  }
+  const walls = new Set((map.walls ?? []).map(([x, y, tx, ty]) => edge(cell(x, y), cell(tx, ty))));
+  const spotlight = {};
+  if (map.spotlights) {
+    for (const wing of ['WEST', 'EAST']) {
+      const corridors = map.spotlights[wing];
+      if (corridors?.length !== 2 || corridors.some(c => !c.length)) throw new Error('Invalid spotlight corridors');
+      spotlight[wing] = new Set(corridors.flat().map(([x, y]) => cell(x, y)));
+      if ([...spotlight[wing]].some(t => !tiles.has(t) || rooms.has(t))) throw new Error('Invalid spotlight tile');
+    }
+  }
+
+  function neighbors(position, side, passageOpen) {
+    const tile = tiles.get(position);
+    if (!tile) return [];
+    const result = [];
+    for (const [dx, dy] of directions) {
+      const next = cell(tile.x + dx, tile.y + dy);
+      if (!tiles.has(next) || walls.has(edge(position, next))) continue;
+      const door = doorEdges.get(edge(position, next));
+      if (rooms.get(position) === rooms.get(next) || door === 'both' || door === side) result.push(next);
+    }
+    if (passageOpen && passages[tile.room]) result.push(anchors[passages[tile.room]]);
+    return result;
+  }
+
+  function routes(start, max, side, passageOpen, occupied = new Set()) {
+    const frontier = [{ position: start, path: [] }];
+    const visited = new Set([start]);
+    const result = {};
+    const startRoom = rooms.get(start);
+    for (const { position, path } of frontier) {
+      if (path.length >= max) continue;
+      for (const next of neighbors(position, side, passageOpen)) {
+        if (visited.has(next)) continue;
+        const nextPath = [...path, next];
+        const nextRoom = rooms.get(next);
+        if (!Object.hasOwn(result, next) && (!occupied.has(next) || nextRoom)) result[next] = nextPath;
+        if (!nextRoom || (nextRoom === startRoom && rooms.get(position) === startRoom)) {
+          visited.add(next);
+          frontier.push({ position: next, path: nextPath });
+        }
+      }
+    }
+    return result;
+  }
+
+  function visible(viewer, target, side, litWing) {
+    if (viewer === target || spotlight[litWing]?.has(target)) return true;
+    const a = rooms.get(viewer);
+    const b = rooms.get(target);
+    if (a && b) return a === b;
+    // Room boundaries terminate awareness. Passages are shortcuts, not sightlines.
+    return Object.hasOwn(routes(viewer, FOG_RADIUS, side, false), target);
+  }
+
+  return {
+    routes, visible, spotlight,
+    roomAt: position => rooms.get(position) ?? null,
+    canSearch: position => DOMAINS.includes(rooms.get(position)),
+    publicMap: { width, height, rooms: map.rooms, doors: map.doors, walls: map.walls ?? [], rotations: map.rotations ?? {} },
+  };
+}

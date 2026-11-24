@@ -1,131 +1,165 @@
-import { handleNetworkAuth, networkPlayer } from './network-auth.js';
-const SUSPECTS=['Sam','Kass','Michael','Ruby','Seal','Kate','REM','Tweeky'];
-const WEAPONS=['Casino Chips','Ban Hammer','Broken Bottle','Pool Cue','Ethernet Cable','Trophy','Wrench','Heavy Ashtray','Letter Opener'];
-const ROOM_IDS=['vault','control','high','office','casino','after','workshop','kitchen','back'];
-const SEARCH_ROOM_IDS=ROOM_IDS.filter(x=>x!=='casino');
-const ROOM_NAMES={vault:'THE VAULT',control:'CONTROL ROOM',high:'HIGH ROLLER ROOM',office:'BACK OFFICE',casino:'CASINO FLOOR',after:'AFTERHOURS',workshop:'WORKSHOP',kitchen:'KITCHEN',back:'BACK ROOM'};
-const ROOMS=SEARCH_ROOM_IDS.map(x=>ROOM_NAMES[x]);
-const BOT_NAMES=['Tony [BOT]','Vanta [BOT]','House Bot','Dealer Bot'];
-const TURN_MS=45000,DISCUSSION_MS=60000,VOTE_MS=30000,TESTIMONY_MS=25000,BOARD_SIZE=31,FOG_RADIUS=6;
-const json=(d,s=200)=>new Response(JSON.stringify(d),{status:s,headers:{'content-type':'application/json;charset=UTF-8','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'content-type,authorization,x-host-token','access-control-allow-methods':'GET,POST,OPTIONS'}});
-const shuffle=a=>{const b=[...a];for(let i=b.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[b[i],b[j]]=[b[j],b[i]]}return b};
-const d6=()=>Math.floor(Math.random()*6)+1;
-const id=(n=24)=>{const b=new Uint8Array(n);crypto.getRandomValues(b);return[...b].map(x=>x.toString(16).padStart(2,'0')).join('')};
-const code=()=>{const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',b=new Uint8Array(6);crypto.getRandomValues(b);return[...b].map(x=>a[x%a.length]).join('')};
-async function getBody(r){try{return await r.json()}catch{return{}}}
-const clean=v=>String(v||'Player').replace(/[<>]/g,'').trim().slice(0,24)||'Player';
-const floorId=(r,c)=>`floor:${r}:${c}`;
-const ROOM_LAYOUT={vault:{r1:3,r2:7,c1:3,c2:7},control:{r1:3,r2:7,c1:14,c2:18},high:{r1:3,r2:7,c1:25,c2:29},office:{r1:14,r2:18,c1:3,c2:7},casino:{r1:14,r2:18,c1:14,c2:18},after:{r1:14,r2:18,c1:25,c2:29},workshop:{r1:25,r2:29,c1:3,c2:7},kitchen:{r1:25,r2:29,c1:14,c2:18},back:{r1:25,r2:29,c1:25,c2:29}};
-// A/B are the two usable interior-facing entrances for each peripheral room.
-// Control Room flips which side is live building-wide. The central lobby is always open.
-const ROOM_DOORS={
- vault:{A:[5,8],B:[8,5]},
- control:{A:[5,19],B:[8,16]},
- high:{A:[5,24],B:[8,27]},
- office:{A:[13,5],B:[19,5]},
- after:{A:[16,24],B:[19,27]},
- workshop:{A:[27,8],B:[24,5]},
- kitchen:{A:[24,16],B:[27,13]},
- back:{A:[24,27],B:[27,24]}
-};
-const CASINO_DOORS=[[13,16],[16,13],[16,19],[19,16]];
-// Emergency floodlights cover the four choke corridors marked on the master HQ art.
-// One wing can be active at a time. Rectangles are inclusive grid coordinates: r1,r2,c1,c2.
-const LIGHT_ZONES={WEST:[[8,13,8,13],[19,24,8,13]],EAST:[[8,13,19,24],[19,24,19,24]]};
-function tileInLightSide(pos,side){if(!side||!isFloor(pos))return false;const t=BOARD.tiles[pos];return (LIGHT_ZONES[side]||[]).some(([r1,r2,c1,c2])=>t.row>=r1&&t.row<=r2&&t.col>=c1&&t.col<=c2)}
-function insideRoom(r,c){for(const[id,x]of Object.entries(ROOM_LAYOUT))if(r>=x.r1&&r<=x.r2&&c>=x.c1&&c<=x.c2)return id;return null}
-function makeBoard(){const graph=Object.fromEntries(ROOM_IDS.map(r=>[r,[]])),tiles={};for(let r=1;r<=BOARD_SIZE;r++)for(let c=1;c<=BOARD_SIZE;c++){if(insideRoom(r,c))continue;const t=floorId(r,c);tiles[t]={id:t,row:r,col:c};graph[t]=[]}for(const t of Object.keys(tiles)){const{row:r,col:c}=tiles[t];for(const[dr,dc]of[[1,0],[-1,0],[0,1],[0,-1]]){const n=floorId(r+dr,c+dc);if(tiles[n])graph[t].push(n)}}for(const[room,sides]of Object.entries(ROOM_DOORS))for(const[r,c]of Object.values(sides)){const t=floorId(r,c);if(!tiles[t])continue;graph[room].push(t);graph[t].push(room)}for(const[r,c]of CASINO_DOORS){const t=floorId(r,c);if(!tiles[t])continue;graph.casino.push(t);graph[t].push('casino')}return{graph,tiles,size:BOARD_SIZE,rooms:ROOM_LAYOUT,doors:{...ROOM_DOORS,casino:{}}}}
-const BOARD=makeBoard(),isRoom=x=>ROOM_IDS.includes(x),isFloor=x=>!!BOARD.tiles[x];
-const START_POSITIONS=[[10,16],[10,22],[16,22],[22,22],[22,16],[22,10],[16,10],[10,10]].map(([r,c])=>floorId(r,c));
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname === '/api/health') return json({ ok: true, game: 'KILLER AMONG US', multiplayer: 'fog-door-routing' });
-    const auth = await handleNetworkAuth(request, env);
-    if (auth) return auth;
+import { DurableObject } from 'cloudflare:workers';
+import { makeBoard } from './server/board.js';
+import { gameConfig } from './server/config.js';
+import { authenticate, authStorage, isLocal, localLogin, logout } from './server/identity.js';
+import { handleNetworkOAuth, json, oauthAvailable } from './server/network-oauth.js';
+import { advanceClock, applyAction, createMatch, GameError, joinMatch, viewMatch } from './server/match.js';
+import { randomInt } from './server/random.js';
 
-    const create = url.pathname === '/api/lobby/create' && request.method === 'POST';
-    const match = url.pathname.match(/^\/api\/lobby\/([A-Z0-9]{6})(?:\/(join|state|start|leave|roll|move|search|switch|lights|end|accuse|vote|testify))?$/i);
-    if (create || match) {
-      const subject = await networkPlayer(request, env);
-      if (!subject) return json({ error: 'Sign in with CrashØut Network to play.' }, 401);
-      if (!['GET', 'HEAD'].includes(request.method) && request.headers.get('origin') !== url.origin) {
-        return json({ error: 'Use the game site to make this request.' }, 403);
+export { GameIdentity } from './server/identity.js';
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const code = () => Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
+const route = /^\/api\/lobbies\/([A-HJ-NP-Z2-9]{6})(?:\/(join|action))?$/i;
+
+function requireOrigin(req, url) {
+  if (req.headers.get('origin') !== url.origin) throw new GameError('Use the game to submit this request.', 403);
+}
+
+async function commandBody(req) {
+  if (!req.headers.get('content-type')?.startsWith('application/json') || !req.body) {
+    throw new GameError('Invalid command.', 400);
+  }
+  const reader = req.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let size = 0;
+  let text = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 4096) {
+        await reader.cancel();
+        throw new GameError('Command is too large.', 413);
       }
-      // A lobby may trust this header only on requests forwarded by its Worker.
-      const headers = new Headers(request.headers);
-      headers.set('x-network-subject', subject);
-      headers.delete('cookie');
-      const lobbyCode = create ? code() : match[1].toUpperCase();
-      const room = env.MATCHES.get(env.MATCHES.idFromName(lobbyCode));
-      if (create) {
-        const body = await getBody(request);
-        headers.set('content-type', 'application/json');
-        return room.fetch(new Request(`${url.origin}/create`, {
-          method: 'POST', headers, body: JSON.stringify({ code: lobbyCode, name: body.name }),
-        }));
-      }
-      return room.fetch(new Request(`${url.origin}/${match[2] || 'state'}`, {
-        method: request.method, headers, duplex: 'half', body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body,
-      }));
+      text += decoder.decode(value, { stream: true });
     }
-    if (['/game', '/game.html'].includes(url.pathname) && !await networkPlayer(request, env)) {
-      return new Response(null, { status: 302, headers: { location: '/lobby.html', 'cache-control': 'no-store' } });
+    return JSON.parse(text + decoder.decode());
+  } catch (error) {
+    if (error instanceof GameError) throw error;
+    throw new GameError('Invalid command.', 400);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function handleAPI(req, env, url) {
+  const local = isLocal(url, env);
+  if (req.method === 'POST') requireOrigin(req, url);
+  if (url.pathname === '/api/health' && req.method === 'GET') {
+    return json({ ok: true, approvedRules: Boolean(gameConfig(false)) });
+  }
+  if (url.pathname === '/api/auth/session' && req.method === 'GET') {
+    const player = await authenticate(req, env);
+    return json({
+      player: player ? { name: player.name } : null, local, playable: Boolean(gameConfig(local)),
+      networkAvailable: oauthAvailable(env, url.origin),
+    });
+  }
+  if (url.pathname === '/api/auth/local' && req.method === 'POST') return localLogin(req, env);
+  if (url.pathname === '/api/auth/logout' && req.method === 'POST') return logout(req, env);
+  if (url.pathname.startsWith('/api/auth/network/')) {
+    return await handleNetworkOAuth(req, env, authStorage(env)) ?? json({ error: 'Unknown route.' }, 404);
+  }
+
+  const match = url.pathname.match(route);
+  const create = url.pathname === '/api/lobbies' && req.method === 'POST';
+  if (!match && !create) return json({ error: 'Unknown route.' }, 404);
+  const identity = await authenticate(req, env);
+  if (!identity) return json({ error: 'Sign in to access the game.' }, 401);
+  if (!gameConfig(local)) return json({ error: 'The release match configuration is awaiting approval.' }, 503);
+  if (create) {
+    for (let attempts = 0; attempts < 4; attempts++) {
+      const candidate = code();
+      const lobby = env.MATCHES.getByName(`${local ? 'local' : 'release'}:${candidate}`);
+      const created = await lobby.create(candidate, identity, local);
+      if (created) return json(created, 201);
     }
-    if (url.pathname.startsWith('/api/')) return json({ error: 'Not found.' }, 404);
-    return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 });
+    return json({ error: 'Could not reserve a lobby code. Try again.' }, 503);
+  }
+  const lobby = env.MATCHES.getByName(`${local ? 'local' : 'release'}:${match[1].toUpperCase()}`);
+  const action = match[2] ?? 'state';
+  if (req.method !== (action === 'state' ? 'GET' : 'POST')) return json({ error: 'Method not allowed.' }, 405);
+  const result = await lobby.request(identity, action, action === 'action' ? await commandBody(req) : null);
+  return json(result.data, result.status);
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
+    try {
+      return await handleAPI(req, env, url);
+    } catch (error) {
+      if (error instanceof GameError) return json({ error: error.message }, error.status);
+      console.error('Game API operation failed');
+      return json({ error: 'The game service is temporarily unavailable.' }, 503);
+    }
   },
 };
-export class MatchLobby{
-constructor(state,env){this.state=state;this.env=env;this.data=null}
-async load(){if(!this.data)this.data=await this.state.storage.get('match')||null;if(this.data){if(!this.data.doorSide)this.data.doorSide='A';if(this.data.passages==null)this.data.passages=true;if(!this.data.lights)this.data.lights={side:null,turnsRemaining:0};if(!this.data.lightPulse)this.data.lightPulse=null;if(!this.data.pendingAccusations)this.data.pendingAccusations=[];for(const p of this.data.players||[]){if(!p.evidenceVariants)p.evidenceVariants={};if(p.pendingAccusation==null)p.pendingAccusation=false}}return this.data}
-async save(){await this.state.storage.put('match',this.data)}
-token(r){const x=r.headers.get('authorization')||'';return x.toLowerCase().startsWith('bearer ')?x.slice(7).trim():''}
-player(t){return this.data?.players.find(p=>p.token===t)}
-normalizePlayer(p){if(!p.position||(!isRoom(p.position)&&!isFloor(p.position)))p.position=p.room&&isRoom(p.room)?p.room:START_POSITIONS[p.seat%START_POSITIONS.length];p.room=isRoom(p.position)?p.position:null}
-conferenceActive(){return['DISCUSSION','VOTING','TESTIMONY'].includes(this.data?.phase)}
-activeDoor(room){if(room==='casino')return null;const d=ROOM_DOORS[room]?.[this.data.doorSide||'A'];return d?floorId(d[0],d[1]):null}
-physicalNeighbors(pos){return[...(BOARD.graph[pos]||[])]}
-neighbors(pos){let out=this.physicalNeighbors(pos);if(isRoom(pos)){if(pos!=='casino'){const door=this.activeDoor(pos);out=out.filter(x=>x===door)}}else if(isFloor(pos)){out=out.filter(next=>!isRoom(next)||next==='casino'||this.activeDoor(next)===pos)}if(this.data.passages){if(pos==='vault')out.push('back');if(pos==='back')out.push('vault');if(pos==='high')out.push('workshop');if(pos==='workshop')out.push('high')}return[...new Set(out)]}
-visibilityDistance(start,target,max=FOG_RADIUS){if(start===target)return 0;const q=[[start,0]],seen=new Set([start]);while(q.length){const[n,d]=q.shift();if(d>=max)continue;for(const x of this.neighbors(n)){if(isRoom(n)&&isRoom(x)&&n!==x)continue;if(x===target)return d+1;if(seen.has(x))continue;seen.add(x);q.push([x,d+1])}}return 999}
-canSee(viewer,target){this.normalizePlayer(viewer);this.normalizePlayer(target);if(viewer.id===target.id)return true;if(this.conferenceActive())return true;if(viewer.room&&target.room===viewer.room)return true;if(tileInLightSide(target.position,this.data.lights?.side))return true;if(viewer.room&&target.room&&viewer.room!==target.room)return false;return this.visibilityDistance(viewer.position,target.position,FOG_RADIUS)<=FOG_RADIUS}
-pubFor(viewer,target){this.normalizePlayer(target);const visible=this.canSee(viewer,target);return{id:target.id,name:target.name,seat:target.seat,character:target.character||null,room:visible?target.room:null,position:visible?target.position:null,visible,connected:target.bot?true:Date.now()-(target.lastSeen||0)<15000,revealedHand:!!target.revealedHand,bot:!!target.bot}}
-event(text,type='PUBLIC'){this.data.events=this.data.events||[];this.data.events.unshift({id:id(5),at:Date.now(),text,type});this.data.events=this.data.events.slice(0,60);this.data.version++}
-touch(){this.data.version=(this.data.version||0)+1}
-reachable(start,max,moverId){const out={},q=[[start,[]]],best={[start]:0},occupied=new Set(this.data.players.filter(p=>p.id!==moverId&&isFloor(p.position)).map(p=>p.position));while(q.length){const[n,p]=q.shift();if(p.length>=max)continue;for(const x of this.neighbors(n)){const np=[...p,x],d=np.length;if(best[x]!=null&&best[x]<=d)continue;best[x]=d;if(x!==start&&(!occupied.has(x)||isRoom(x)))out[x]=np;if(isRoom(x)&&x!==start)continue;q.push([x,np])}}return out}
-knowledge(p){return new Set([...Object.values(p.found||{}).map(x=>typeof x==='string'?x:x?.text).filter(Boolean),...(this.data.publicClues||[])]).size}
-allFound(p){return[...new Set(Object.values(p.found||{}).map(x=>typeof x==='string'?x:x?.text).filter(Boolean))]}
-testimonyChoices(p){const choices=this.allFound(p);return{mode:choices.length?'EVIDENCE':'NONE',choices}}
-addTestBots(){while(this.data.players.length<3){const i=this.data.players.length-1,name=BOT_NAMES[i%BOT_NAMES.length];this.data.players.push({id:id(8),name,seat:this.data.players.length,token:`bot-${id(6)}`,lastSeen:Date.now(),hand:[],found:{},bot:true})}this.event('🤖 Temporary test bots joined the lobby. They take automated turns and participate in Case Conferences.','SYSTEM')}
-allCases(){const out=[];for(const killer of SUSPECTS)for(const weapon of WEAPONS)for(const room of ROOMS)out.push({killer,weapon,room});return out}
-makeEvidence(){const sol=this.data.solution,sBad=shuffle(SUSPECTS.filter(x=>x!==sol.killer)),wBad=shuffle(WEAPONS.filter(x=>x!==sol.weapon)),rBad=shuffle(ROOMS.filter(x=>x!==sol.room));const defs=[{text:`The Killer is NOT ${sBad.slice(0,4).join(', ')}.`,test:c=>!sBad.slice(0,4).includes(c.killer)},{text:`The Killer is one of: ${shuffle([sol.killer,...sBad.slice(4,7)]).join(', ')}.`,test:c=>[sol.killer,...sBad.slice(4,7)].includes(c.killer)},{text:`The Killer is NOT ${sBad.slice(4,7).join(', ')}.`,test:c=>!sBad.slice(4,7).includes(c.killer)},{text:`The murder weapon was NOT ${wBad.slice(0,4).join(', ')}.`,test:c=>!wBad.slice(0,4).includes(c.weapon)},{text:`The weapon is one of: ${shuffle([sol.weapon,...wBad.slice(4,7)]).join(', ')}.`,test:c=>[sol.weapon,...wBad.slice(4,7)].includes(c.weapon)},{text:`The murder weapon was NOT ${wBad.slice(4,8).join(', ')}.`,test:c=>!wBad.slice(4,8).includes(c.weapon)},{text:`The crime did NOT happen in ${rBad.slice(0,4).join(', ')}.`,test:c=>!rBad.slice(0,4).includes(c.room)},{text:`The crime did NOT happen in ${rBad.slice(4,7).join(', ')}.`,test:c=>!rBad.slice(4,7).includes(c.room)}];const left=this.allCases().filter(c=>defs.every(d=>d.test(c)));if(left.length!==1||left[0].killer!==sol.killer||left[0].weapon!==sol.weapon||left[0].room!==sol.room)throw new Error('Evidence validation failed');return Object.fromEntries(SEARCH_ROOM_IDS.map((r,i)=>{const base=defs[i].text;return[r,{domain:i+1,A:{id:`D${i+1}A`,text:base},B:{id:`D${i+1}B`,text:base}}]}))}
-caseMatchesClue(text,c){let m;if((m=text.match(/^The Killer is NOT (.+)\.$/)))return!m[1].split(', ').includes(c.killer);if((m=text.match(/^The Killer is one of: (.+)\.$/)))return m[1].split(', ').includes(c.killer);if((m=text.match(/^The murder weapon was NOT (.+)\.$/)))return!m[1].split(', ').includes(c.weapon);if((m=text.match(/^The weapon is one of: (.+)\.$/)))return m[1].split(', ').includes(c.weapon);if((m=text.match(/^The crime did NOT happen in (.+)\.$/)))return!m[1].split(', ').includes(c.room);return true}
-botCandidates(p){const clues=[...new Set([...Object.values(p.found||{}).map(x=>typeof x==='string'?x:x?.text).filter(Boolean),...(this.data.publicClues||[])])],hand=p.role==='KILLER'?[]:(p.hand||[]);return this.allCases().filter(c=>{if(p.role==='KILLER'&&c.killer!==p.character)return false;if(hand.some(h=>(h.type==='SUSPECT'&&c.killer===h.name)||(h.type==='WEAPON'&&c.weapon===h.name)||(h.type==='ROOM'&&c.room===h.name)))return false;return clues.every(x=>this.caseMatchesClue(x,c))})}
-distance(start,target){if(start===target)return 0;const q=[[start,0]],seen=new Set([start]);while(q.length){const[n,d]=q.shift();for(const x of this.neighbors(n)){if(x===target)return d+1;if(seen.has(x))continue;seen.add(x);q.push([x,d+1])}}return 999}
-botDestination(p,reachable){const entries=Object.entries(reachable);if(!entries.length)return null;const wanted=SEARCH_ROOM_IDS.filter(r=>!p.found?.[r]);const rooms=entries.filter(([x])=>isRoom(x));const freshRooms=rooms.filter(([x])=>wanted.includes(x));if(freshRooms.length)return freshRooms.sort((a,b)=>a[1].length-b[1].length)[0][0];if(rooms.length&&Math.random()<.35)return rooms.sort((a,b)=>a[1].length-b[1].length)[0][0];const targets=wanted.length?wanted:SEARCH_ROOM_IDS;let best=null,bestScore=1e9;for(const[x,path]of entries){if(isRoom(x)&&p.found?.[x])continue;const score=Math.min(...targets.map(t=>this.distance(x,t)))-path.length*.02;if(score<bestScore){bestScore=score;best=x}}return best||entries[Math.floor(Math.random()*entries.length)][0]}
-botSearch(p){if(!p.room||p.room==='casino'||p.found?.[p.room])return;const n=d6();if(n===1||n===6){const variant=Math.random()<.5?'A':'B',clue=this.data.clueMap[p.room][variant];p.evidenceVariants=p.evidenceVariants||{};p.evidenceVariants[p.room]=variant;p.found[p.room]=clue}this.touch()}
-botAccuseIfCertain(p){if(this.knowledge(p)<3||p.accuseLocked||!p.room)return false;const candidates=this.botCandidates(p);if(candidates.length!==1)return false;const c=candidates[0],correct=c.killer===this.data.solution.killer&&c.weapon===this.data.solution.weapon&&c.room===this.data.solution.room;if(!correct)return false;this.data.status='FINISHED';this.data.deadline=null;this.data.finalSolution=this.data.solution;this.event(p.role==='KILLER'?`🤖 ${p.name} reconstructed the crime, covered their tracks, and won.`:`🤖 ${p.name} solved the case — Investigators win.`,'SYSTEM');return true}
-botTurn(p){const n=d6(),reachable=this.reachable(p.position,n,p.id),target=this.botDestination(p,reachable);if(target){p.position=target;p.room=isRoom(target)?target:null}this.touch();if(p.room&&p.room!=='casino')this.botSearch(p)}
-advanceOne(){if(this.data.lights?.side){this.data.lights.turnsRemaining=Math.max(0,(this.data.lights.turnsRemaining||0)-1);if(this.data.lights.turnsRemaining===0){const side=this.data.lights.side;this.data.lights={side:null,turnsRemaining:0};this.event(`💡 ${side} WING EMERGENCY LIGHTS SHUT OFF.`,'SYSTEM')}}this.data.turn=(this.data.turn+1)%this.data.players.length;const wrapped=this.data.turn===0;this.data.phase='START';this.data.reachable={};this.data.acted=false;if(wrapped){this.data.round++;if((this.data.round-1)%6===0){this.startConference();return'CONFERENCE'}}return wrapped?'WRAPPED':'NEXT'}
-runBots(){let guard=0;while(this.data.status==='ACTIVE'&&!this.conferenceActive()&&this.data.players[this.data.turn]?.bot&&guard<this.data.players.length){const p=this.data.players[this.data.turn];this.botTurn(p);if(this.data.status!=='ACTIVE')return;const r=this.advanceOne();if(r==='CONFERENCE')return;guard++}if(this.data.status==='ACTIVE'&&!this.conferenceActive()){this.data.deadline=Date.now()+TURN_MS;this.event(`${this.data.players[this.data.turn].name}'s turn.`,'SYSTEM')}}
-botConferenceVotes(){if(this.data.phase!=='VOTING'||!this.data.conference)return;for(const bot of this.data.players.filter(x=>x.bot)){if(this.data.conference.votes[bot.id])continue;const candidates=this.data.players.filter(x=>x.id!==bot.id);if(!candidates.length)continue;const pool=candidates;const target=pool[Math.floor(Math.random()*pool.length)];this.data.conference.votes[bot.id]=target.id;bot.voteTarget=target.id;this.event(`🤖 ${bot.name} cast a Case Conference vote.`,'SYSTEM')}}
-async openVoting(){if(this.data.phase!=='DISCUSSION')return;this.data.phase='VOTING';this.data.conference.stage='VOTING';this.data.deadline=Date.now()+VOTE_MS;this.data.conference.deadline=this.data.deadline;this.event('🗳️ DISCUSSION OVER — vote for one player to testify.','SYSTEM');this.botConferenceVotes();const humans=this.data.players.filter(x=>!x.bot).length;if(!humans)await this.resolveVote()}
-async deadline(){if(this.data?.status!=='ACTIVE'||!this.data.deadline||Date.now()<this.data.deadline)return;if(this.data.phase==='DISCUSSION'){await this.openVoting();await this.save();return}if(this.data.phase==='VOTING'){await this.resolveVote();return}if(this.data.phase==='TESTIMONY'){await this.autoTestify();return}const p=this.data.players[this.data.turn];this.event(`${p.name} ran out of time. Turn auto-ended.`,'SYSTEM');const r=this.advanceOne();if(r!=='CONFERENCE')this.runBots();await this.save()}
-async fetch(r){const u=new URL(r.url),a=u.pathname.slice(1);const networkSubject=r.headers.get('x-network-subject');if(!networkSubject)return json({error:'Network session required'},401);if(a==='create'&&r.method==='POST'){if(await this.load())return json({error:'Lobby exists'},409);const b=await getBody(r),now=Date.now(),hostToken=id(),playerToken=id();this.data={code:b.code,status:'LOBBY',hostToken,hostNetworkSubject:networkSubject,version:1,players:[{id:id(8),name:clean(b.name||'Host'),seat:0,token:playerToken,networkSubject,lastSeen:now,hand:[],found:{}}],turn:0,round:1,publicClues:[],publicHands:[],doorSide:'A',passages:true,phase:'START',reachable:{},acted:false,events:[],deadline:null,conference:null,lights:{side:null,turnsRemaining:0},lightPulse:null};this.event('Lobby created.','SYSTEM');await this.save();return json({ok:true,code:b.code,hostToken,playerToken,playerId:this.data.players[0].id})}if(!await this.load())return json({error:'Lobby not found'},404);this.data.players.forEach(p=>this.normalizePlayer(p));if(a==='join'&&r.method==='POST'){const existing=this.data.players.find(p=>p.networkSubject===networkSubject);if(existing){const hostToken=this.data.hostNetworkSubject===networkSubject?this.data.hostToken:undefined;return json({ok:true,code:this.data.code,playerToken:existing.token,playerId:existing.id,hostToken})}if(this.data.status!=='LOBBY')return json({error:'Match already started'},409);if(this.data.players.length>=8)return json({error:'Lobby full'},409);const b=await getBody(r),name=clean(b.name);if(this.data.players.some(p=>p.name.toLowerCase()===name.toLowerCase()))return json({error:'Name already used'},409);const p={id:id(8),name,seat:this.data.players.length,token:id(),networkSubject,lastSeen:Date.now(),hand:[],found:{}};this.data.players.push(p);this.event(`${name} joined.`);await this.save();return json({ok:true,code:this.data.code,playerToken:p.token,playerId:p.id})}const p=this.player(this.token(r));if(!p||p.networkSubject!==networkSubject)return json({error:'Invalid player session'},401);p.lastSeen=Date.now();await this.deadline();if(a==='state'&&r.method==='GET'){await this.save();return json(this.view(p))}if(a==='leave'&&r.method==='POST'){if(this.data.status!=='LOBBY')return json({error:'Cannot leave after start'},409);this.data.players=this.data.players.filter(x=>x.id!==p.id);this.data.players.forEach((x,i)=>x.seat=i);this.event(`${p.name} left.`);await this.save();return json({ok:true})}if(a==='start'&&r.method==='POST'){if(r.headers.get('x-host-token')!==this.data.hostToken)return json({error:'Host required'},403);if(this.data.status!=='LOBBY')return json({ok:true,alreadyStarted:true,state:this.view(p)});if(this.data.players.length<3)this.addTestBots();this.start();await this.save();return json({ok:true,state:this.view(p)})}if(this.data.status!=='ACTIVE')return json({error:'Match is not active'},409);if(a==='vote')return this.vote(p,await getBody(r));if(a==='testify')return this.testify(p,await getBody(r));if(this.conferenceActive())return json({error:'Case Conference is in progress'},409);if(this.data.players[this.data.turn]?.id!==p.id)return json({error:'It is not your turn'},409);if(a==='roll')return this.roll(p);if(a==='move')return this.move(p,await getBody(r));if(a==='search')return this.search(p);if(a==='switch')return this.flip(p,await getBody(r));if(a==='lights')return this.lights(p,await getBody(r));if(a==='accuse')return this.accuse(p,await getBody(r));if(a==='end')return this.end(p);return json({error:'Not found'},404)}
-start(){const chars=shuffle(SUSPECTS).slice(0,this.data.players.length),ki=Math.floor(Math.random()*this.data.players.length),killer=chars[ki],weapon=WEAPONS[Math.floor(Math.random()*WEAPONS.length)],room=ROOMS[Math.floor(Math.random()*ROOMS.length)],deck=shuffle([...chars.filter(x=>x!==killer).map(name=>({type:'SUSPECT',name})),...WEAPONS.filter(x=>x!==weapon).map(name=>({type:'WEAPON',name})),...ROOMS.filter(x=>x!==room).map(name=>({type:'ROOM',name}))]);this.data.players.forEach((p,i)=>{p.character=chars[i];p.role=i===ki?'KILLER':'INVESTIGATOR';p.position=START_POSITIONS[i%START_POSITIONS.length];p.room=null;p.hand=[];p.found={};p.evidenceVariants={};p.pendingAccusation=false;p.revealedHand=false;p.voteTarget=null});this.data.players.forEach(p=>{p.hand=deck.splice(0,3)});this.data.pendingAccusations=[];this.data.solution={killer,weapon,room};this.data.clueMap=this.makeEvidence();this.data.status='ACTIVE';this.data.turn=this.data.players.findIndex(p=>!p.bot);if(this.data.turn<0)this.data.turn=0;this.data.round=1;this.data.phase='START';this.data.reachable={};this.data.acted=false;this.data.publicClues=[];this.data.publicHands=[];this.data.lights={side:null,turnsRemaining:0};this.data.lightPulse=null;this.data.doorSide='A';this.data.passages=true;this.data.deadline=Date.now()+TURN_MS;this.event(`Investigation begins in the central Headquarters concourse. ${this.data.players[this.data.turn].name}'s turn.`,'SYSTEM')}
-async roll(p){if(this.data.phase!=='START')return json({error:'Already rolled'},409);const n=d6();this.data.reachable=this.reachable(p.position,n,p.id);this.data.phase=Object.keys(this.data.reachable).length?'MOVE':'ROOM';this.touch();await this.save();return json({ok:true,roll:n,reachable:this.data.reachable,state:this.view(p)})}
-async move(p,b){const target=String(b.position||b.room||'');if(this.data.phase!=='MOVE'||!this.data.reachable[target])return json({error:'Space not reachable'},409);if(isFloor(target)&&this.data.players.some(x=>x.id!==p.id&&x.position===target))return json({error:'That floor tile is occupied'},409);const path=this.data.reachable[target],lit=(this.data.lights?.side?path.filter(x=>tileInLightSide(x,this.data.lights.side)):[]);p.position=target;p.room=isRoom(target)?target:null;if(lit.length)this.data.lightPulse={playerId:p.id,name:p.name,side:this.data.lights.side,tiles:lit,at:Date.now()};this.data.phase='ROOM';this.data.reachable={};this.touch();await this.save();return json({ok:true,path,position:target,lightExposure:lit,state:this.view(p)})}
-async search(p){if(this.data.phase==='MOVE'||this.data.acted)return json({error:'Cannot search now'},409);if(!p.room)return json({error:'You must be inside a room to search'},409);if(p.room==='casino')return json({error:'Casino Floor has no evidence'},409);if(p.found?.[p.room])return json({error:'You already recovered this room evidence'},409);const n=d6();this.data.acted=true;let clue=null,variant=null;if(n===1||n===6){variant=Math.random()<.5?'A':'B';clue=this.data.clueMap[p.room][variant];p.evidenceVariants=p.evidenceVariants||{};p.evidenceVariants[p.room]=variant;p.found[p.room]=clue}this.touch();await this.save();return json({ok:true,roll:n,success:!!clue,isNew:!!clue,clue:clue?.text||null,variant,state:this.view(p)})}
-async flip(p,b){if(p.room!=='control'||this.data.phase==='MOVE'||this.data.acted)return json({error:'Cannot use Control Room now'},409);const type=b.type==='passages'?'passages':'doors',n=d6(),success=n===1||n===6;this.data.acted=true;if(success){if(type==='passages')this.data.passages=!this.data.passages;else this.data.doorSide=this.data.doorSide==='A'?'B':'A';this.event(type==='passages'?`⚠ HIDDEN PASSAGES ${this.data.passages?'OPENED':'LOCKED'}.`:`⚠ HEADQUARTERS DOOR ROUTING FLIPPED — ${this.data.doorSide}-SIDE IS NOW OPEN.`,'SYSTEM')}else this.touch();await this.save();return json({ok:true,roll:n,success,privateMessage:success?'SUCCESS. Headquarters changed.':'FAILED. Nobody else knows you tried.',state:this.view(p)})}
-async lights(p,b){if(p.room!=='office'||this.data.phase==='MOVE'||this.data.acted)return json({error:'Cannot use emergency lighting now'},409);const side=String(b.side||'').toUpperCase();if(!['WEST','EAST'].includes(side))return json({error:'Choose WEST or EAST wing'},400);const n=d6(),success=n===1||n===6;this.data.acted=true;if(success){this.data.lights={side,turnsRemaining:this.data.players.length+1};this.event(`💡 ${side} WING EMERGENCY LIGHTS ACTIVATED.`,'SYSTEM')}else this.touch();await this.save();return json({ok:true,roll:n,success,side:success?side:null,privateMessage:success?`${side} WING FLOODLIGHTS ONLINE — one full round.`:'FAILED. Nobody else knows you tried.',state:this.view(p)})}
-async accuse(p,b){if(p.room!=='casino')return json({error:'Accusations must be filed from the Casino Floor'},409);if(this.data.phase==='MOVE'||this.data.acted)return json({error:'Cannot file an accusation now'},409);if(p.pendingAccusation)return json({error:'You already have an accusation pending for the next Case Conference'},409);const suspect=p.role==='KILLER'?p.character:String(b.suspect||''),weapon=String(b.weapon||''),room=String(b.room||'');if(!SUSPECTS.includes(suspect)||!WEAPONS.includes(weapon)||!ROOMS.includes(room))return json({error:'Invalid accusation'},400);const filing={id:id(8),playerId:p.id,suspect,weapon,room,submittedAt:Date.now(),order:(this.data.pendingAccusations?.length||0)+1};this.data.pendingAccusations=this.data.pendingAccusations||[];this.data.pendingAccusations.push(filing);p.pendingAccusation=true;this.data.acted=true;this.touch();await this.save();return json({ok:true,filed:true,privateMessage:'ACCUSATION FILED. It will resolve at the next Case Conference.',state:this.view(p)})}
-resolveQueuedAccusations(){const q=[...(this.data.pendingAccusations||[])].sort((a,b)=>a.submittedAt-b.submittedAt);this.data.pendingAccusations=[];for(const filing of q){const p=this.data.players.find(x=>x.id===filing.playerId);if(!p)continue;p.pendingAccusation=false;const correct=filing.suspect===this.data.solution.killer&&filing.weapon===this.data.solution.weapon&&filing.room===this.data.solution.room;if(correct){this.data.status='FINISHED';this.data.deadline=null;this.data.finalSolution=this.data.solution;this.event(p.role==='KILLER'?`${p.name} reconstructed the crime, covered their tracks, and won.`:`${p.name} solved the case and won.`,'SYSTEM');return p}p.revealedHand=true;const x=`${p.name}: ${(p.hand||[]).map(c=>`${c.type}: ${c.name}`).join(' · ')||'EMPTY HAND'}`;if(!this.data.publicHands.includes(x))this.data.publicHands.push(x);this.event(`${p.name}'s accusation was WRONG. Their entire Case Hand is now public.`,'SYSTEM')}return null}
-async end(p){const r=this.advanceOne();if(r!=='CONFERENCE')this.runBots();await this.save();return json({ok:true,state:this.view(p)})}
-startConference(){this.data.phase='DISCUSSION';this.data.conference={stage:'DISCUSSION',votes:{},startedAt:Date.now(),deadline:Date.now()+DISCUSSION_MS,witnessId:null};this.data.deadline=this.data.conference.deadline;this.data.players.forEach(p=>p.voteTarget=null);this.event('🚨 CASE CONFERENCE — ONE MINUTE. Everyone state your case together.','SYSTEM')}
-async vote(p,b){if(this.data.phase!=='VOTING')return json({error:'Voting opens after the one-minute discussion'},409);if(p.bot)return json({error:'Bot votes are automatic'},409);const target=this.data.players.find(x=>x.id===String(b.target||''));if(!target)return json({error:'Invalid target'},400);this.data.conference.votes[p.id]=target.id;p.voteTarget=target.id;this.event(`${p.name} voted.`,'SYSTEM');this.botConferenceVotes();const humans=this.data.players.filter(x=>!x.bot).length,humanVotes=Object.keys(this.data.conference.votes).filter(id=>!this.data.players.find(x=>x.id===id)?.bot).length;if(humanVotes>=humans){await this.resolveVote();return json({ok:true,resolved:true,state:this.view(p)})}await this.save();return json({ok:true,resolved:false,state:this.view(p)})}
-async resolveVote(){if(this.data.phase!=='VOTING')return;this.botConferenceVotes();const counts={};for(const x of Object.values(this.data.conference.votes||{}))counts[x]=(counts[x]||0)+1;let ids=Object.keys(counts),witness=null;if(ids.length){const top=Math.max(...ids.map(x=>counts[x])),tied=ids.filter(x=>counts[x]===top);witness=this.data.players.find(p=>p.id===tied[Math.floor(Math.random()*tied.length)])}if(!witness)witness=this.data.players[Math.floor(Math.random()*this.data.players.length)];this.data.conference.witnessId=witness.id;const winner=this.resolveQueuedAccusations();if(winner){await this.save();return}const t=this.testimonyChoices(witness);if(t.mode==='NONE'){this.event(`🔎 ${witness.name} TESTIFIES — NO EVIDENCE RECOVERED.`,'SYSTEM');this.endConference();await this.save();return}this.data.phase='TESTIMONY';this.data.conference.stage='TESTIMONY';this.data.conference.witnessId=witness.id;this.data.conference.testimonyMode=t.mode;this.data.deadline=Date.now()+TESTIMONY_MS;this.data.conference.deadline=this.data.deadline;this.event(`🔎 ${witness.name} must reveal ONE piece of evidence.`,'SYSTEM');if(witness.bot)await this.autoTestify();else await this.save()}
-async testify(p,b){if(this.data.phase!=='TESTIMONY'||this.data.conference?.witnessId!==p.id)return json({error:'You are not the witness'},409);const clue=String(b.clue||''),t=this.testimonyChoices(p);if(!t.choices.includes(clue))return json({error:'Choose one of your evidence clues'},400);this.publishTestimony(p,clue);this.endConference();await this.save();return json({ok:true,state:this.view(p)})}
-publishTestimony(p,clue){if(!this.data.publicClues.includes(clue))this.data.publicClues.push(clue);this.event(`📌 ${p.name} revealed verified evidence.`,'SYSTEM')}
-async autoTestify(){if(this.data.phase!=='TESTIMONY')return;const witness=this.data.players.find(p=>p.id===this.data.conference?.witnessId),t=witness?this.testimonyChoices(witness):{mode:'NONE',choices:[]};if(witness&&t.choices.length){const clue=t.choices[Math.floor(Math.random()*t.choices.length)];this.publishTestimony(witness,clue);if(witness.bot)this.event(`🤖 ${witness.name} automatically completed testimony.`,'SYSTEM')}else if(witness)this.event(`🔎 ${witness.name} TESTIFIES — NO EVIDENCE RECOVERED.`,'SYSTEM');this.endConference();await this.save()}
-endConference(){this.data.conference=null;this.data.turn=this.data.players.findIndex(p=>!p.bot);if(this.data.turn<0)this.data.turn=0;this.data.phase='START';this.data.reachable={};this.data.acted=false;this.data.deadline=Date.now()+TURN_MS;this.touch();this.event(`${this.data.players[this.data.turn].name}'s turn.`,'SYSTEM')}
-view(p){this.normalizePlayer(p);const total=this.data.players.length,t=this.testimonyChoices(p),c=this.data.conference?{stage:this.data.conference.stage,deadline:this.data.conference.deadline,voteCount:Object.keys(this.data.conference.votes||{}).length,total,voted:!!this.data.conference.votes?.[p.id],witnessId:this.data.conference.witnessId||null,testimonyMode:this.data.phase==='TESTIMONY'&&this.data.conference.witnessId===p.id?t.mode:null,myTestimony:this.data.phase==='TESTIMONY'&&this.data.conference.witnessId===p.id?t.choices:[]}:null;return{ok:true,version:this.data.version,code:this.data.code,status:this.data.status,round:this.data.round,phase:this.data.phase,deadline:this.data.deadline,turnPlayerId:this.data.players[this.data.turn]?.id||null,securityName:`${this.data.doorSide}-SIDE OPEN`,doorSide:this.data.doorSide,passages:this.data.passages,lights:this.data.lights||{side:null,turnsRemaining:0},lightPulse:this.data.lightPulse&&Date.now()-this.data.lightPulse.at<6000?this.data.lightPulse:null,reachable:this.data.reachable,acted:this.data.acted,players:this.data.players.map(x=>this.pubFor(p,x)),publicClues:this.data.publicClues,publicHands:this.data.publicHands,events:this.data.events,conference:c,board:{size:BOARD.size,tiles:BOARD.tiles,rooms:BOARD.rooms,doors:BOARD.doors,lightZones:LIGHT_ZONES,startPositions:START_POSITIONS},finalSolution:this.data.status==='FINISHED'?this.data.solution:null,private:{id:p.id,name:p.name,character:p.character||null,role:p.role||null,room:p.room||null,position:p.position,hand:p.role==='KILLER'&&!p.revealedHand?(p.hand||[]).map(()=>({type:'HIDDEN',name:'FACE DOWN'})):(p.hand||[]),found:Object.fromEntries(Object.entries(p.found||{}).map(([room,x])=>[x?.id||room,{id:x?.id||room,text:typeof x==='string'?x:x?.text}])),evidenceCount:Object.keys(p.found||{}).length,knowledge:this.knowledge(p),pendingAccusation:!!p.pendingAccusation,killerKnowledge:p.role==='KILLER'?{killer:p.character}:null}}}}
+
+export class GameRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.storage = ctx.storage;
+    this.sql = ctx.storage.sql;
+    this.sql.exec('CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
+  }
+
+  read() {
+    const row = this.sql.exec('SELECT data FROM room WHERE id = 1').toArray()[0];
+    return row ? JSON.parse(row.data) : null;
+  }
+
+  async save(record, previousDeadline) {
+    this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)', JSON.stringify(record));
+    const deadline = record.state.deadline;
+    // Alarm operations are enqueued before another RPC can enter this object.
+    if (deadline && deadline !== previousDeadline) await this.storage.setAlarm(deadline);
+    else if (!deadline && previousDeadline) await this.storage.deleteAlarm();
+  }
+
+  async create(lobbyCode, identity, local) {
+    if (this.read()) return null;
+    const state = createMatch(lobbyCode, identity);
+    const config = gameConfig(local);
+    await this.save({ local, state });
+    return viewMatch(state, identity, config, makeBoard(config.map));
+  }
+
+  async request(identity, action, command) {
+    const record = this.read();
+    if (!record) return { data: { error: 'Lobby code not found.' }, status: 404 };
+    const { state, local } = record;
+    const config = gameConfig(local);
+    if (!config) return { data: { error: 'Match configuration unavailable.' }, status: 503 };
+    this.board ??= makeBoard(config.map);
+    const now = Date.now();
+    const previousDeadline = state.deadline;
+    let changed = advanceClock(state, now);
+    try {
+      if (action === 'join') changed = joinMatch(state, identity) || changed;
+      if (action === 'action') {
+        applyAction(state, identity.subject, command, config, this.board, now);
+        changed = true;
+      }
+      const left = action === 'action' && command.action === 'leave';
+      const data = left ? { left: true } : viewMatch(state, identity, config, this.board);
+      if (changed) await this.save(record, previousDeadline);
+      return { data, status: 200 };
+    } catch (error) {
+      if (!(error instanceof GameError)) throw error;
+      if (changed) await this.save(record, previousDeadline);
+      return { data: { error: error.message }, status: error.status };
+    }
+  }
+
+  async alarm() {
+    const record = this.read();
+    if (!record) return;
+    const previousDeadline = record.state.deadline;
+    if (advanceClock(record.state, Date.now())) await this.save(record, previousDeadline);
+    else if (previousDeadline) await this.storage.setAlarm(previousDeadline);
+  }
+}

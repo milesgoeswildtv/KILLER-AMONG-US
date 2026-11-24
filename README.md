@@ -1,55 +1,53 @@
 # KILLER AMONG US
 
-A Full Tilt social-deduction murder mystery inside **Full Tilt Headquarters**.
+A multiplayer investigation game set inside Full Tilt Headquarters. Six to eight players investigate the same case. One is secretly the Killer and must reconstruct their own crime before an Investigator solves it.
 
-**MOVE → SEARCH → FIND EVIDENCE → LIE → CASE CONFERENCE → FORCED TRUTH → DEDUCE → ACCUSE**
+## Play the local build
 
-## Canon gameplay
+```sh
+npm ci
+npm run dev -- --port 8787
+```
 
-This is not an Among Us clone and it does not use suggestion/disproval turns. Its deduction bones are Clue: a hidden **Killer + Weapon + Room** solution, a physical board, movement, private information, evidence, and a final theory that has to be exactly right.
+Open `http://127.0.0.1:8787` in six independent browser profiles. Choose **Enter local playtest** in each. Create a lobby, share the code, and ready up. A private, loopback-only identity cookie lets each profile recover its own seat after signing out or reopening the game. The local identities and lobbies use separate namespaces from release matches.
 
-- Exactly 9 Headquarters rooms: The Vault, Control Room, High Roller Room, Back Office, Casino Floor, Afterhours, Workshop, Kitchen, Back Room.
-- Casino Floor is the central hub and contains no evidence.
-- The other 8 rooms each hold one fixed verified clue for that match.
-- Search is private: roll 1 or 6 to recover that room's evidence.
-- Every player can independently discover every clue; evidence is never consumed by another player's search.
-- Your notebook remembers the clue's true room. Public evidence never reveals its room origin.
-- One player is secretly the Killer. Investigators must identify Killer + Weapon + Room.
-- The Killer knows WHO because it is them, but does not know WHERE or WITH WHAT. They are reconstructing their own crime while trying not to get caught.
-- Investigators are competing with the Killer and with one another. A correct solution wins the game; there is one winner.
+Roll the movement die, then select any legal tile on the board or use the destination control. Use the casebook to review private clues, mark deductions, and read the public case. During a conference players discuss and vote. Eligible players on the Casino Floor can file a sealed theory during discussion or voting. Queued theories resolve before testimony.
 
-## Case Conferences
+## Architecture
 
-A Case Conference happens **after every 6 completed rounds**.
+The standalone browser app and same-origin Worker deploy together. The Worker authenticates each request and sends it to a lobby-specific Durable Object. A separate Durable Object namespace holds single-use OAuth transactions and opaque server sessions. Seat ownership is keyed to the verified CrashØut subject. The game has no dependency on the Network website's frontend or persistence schema.
 
-1. Normal play stops.
-2. Everyone gets **one shared minute** to state their case together. There is deliberately no speaking order; the chaos is part of the social game.
-3. When the minute ends, everyone votes for one player to testify.
-4. The selected player must reveal a **NEW** piece of evidence they personally found. It cannot be evidence already shown publicly.
-5. The clue becomes permanent public information, but its room origin stays hidden.
+- `server/match.js` owns lobby and match transitions, private and public records, room actions, deadlines, testimony, and ordered filing.
+- `server/board.js` builds tile routes and visibility from one room, door, wall, and optional spotlight configuration.
+- `server/evidence.js` constructs equivalent A/B constraints and verifies all 256 selections before the match starts.
+- `server/network-oauth.js` and `server/identity.js` implement CrashØut OIDC and session management.
+- `worker.js` is the same-origin API. Each room stores its match as a SQLite record. Server alarms advance deadlines, and an action checks the current phase and the player's command sequence before committing. The browser polls that player's authorized snapshot and receives movement paths only for its own active move.
 
-That creates the bluffing layer: a player can tell everyone where they *claim* the evidence came from, but the server never confirms that origin publicly.
+The implementation retains Cloudflare Workers, per-match Durable Objects, lobby codes, the repository's assets, and the CrashØut OAuth contract from PR #1. The 31×31 board, bearer-token seat flow, legacy rules engine, and layered browser clients were replaced. Earlier board studies and scripts remain available in Git history.
 
-## Headquarters systems
+## CrashØut sign-in and staging
 
-- d6 movement with server-calculated legal routes.
-- Secret passages: **Vault ↔ Back Room** and **High Roller ↔ Workshop**.
-- Control Room players can privately choose Security Doors or Hidden Passages and roll. Only 1 or 6 succeeds.
-- Failed Control Room attempts remain private.
-- Hidden passages remain open/closed until another successful Control Room action changes them.
-- Security configurations can alter legal routes through Headquarters.
-- Wrong accusations trigger the hand penalty system and lock another accusation until the player personally recovers a new private clue.
-- Killer's final action is **COVER YOUR TRACKS**: correctly identify the Weapon + Room of their own murder.
+The hosted issuer is `https://qcmfnkuyinhfdxnuvneb.supabase.co/auth/v1`. Its discovery document advertises authorization-code and refresh grants, S256 PKCE, and asymmetric OIDC verification keys. The adapter uses the same confidential client flow as the existing Network integrations. Game sign-out clears the server session and leaves the central CrashØut account signed in.
 
-## Browser multiplayer
+The hosted project has clients for Poker and SHYST. KILLER AMONG US needs its own confidential `client_secret_basic` client with the exact HTTPS callback on the approved staging origin, ending in `/api/auth/network/callback`. Supply its client ID, secret and callback through Worker configuration as `CRASHOUT_OIDC_CLIENT_ID`, `CRASHOUT_OIDC_CLIENT_SECRET`, and `CRASHOUT_OIDC_REDIRECT_URI`. Use platform secret storage for the secret. A real Network browser round trip requires that registration and a disposable account.
 
-The game is being built as a mobile-first browser game: no download, cross-device multiplayer, private player sessions, shared authoritative match state, and eventually an illustrated Headquarters board with **zoom + pan** so it feels like exploring a real tabletop/building rather than tapping flat menu squares.
+`wrangler.toml` targets a separately named staging Worker, `killer-among-us-v03-staging`. CI runs verification and has no deploy step. The checked-in release configuration leaves hosted match creation gated. The project version and lockfile are independent of CrashØut Network.
 
-`worker.js` owns the authoritative match inside a per-lobby Cloudflare Durable Object. Browsers receive public state plus only their own private role, hand, evidence origins, and Killer knowledge.
+## Remaining manifesto inputs
 
-Current flow:
-- `lobby.html` / `lobby.js` — create/join lobby and receive a private session.
-- `game.html` / `game.js` — live multiplayer match.
-- Cloudflare Worker + Durable Object — roles, solution, rolls, evidence, movement, conferences, votes, accusations, timers and persistence.
+The local configuration is a playtest using existing board-lab coordinates adapted to the v0.3 room order. Repository studies disagree about some room sizes and positions, and the illustrated master board has a different room order. Supply the authoritative 29×27 navigation map with exact room bounds and rotations, wall edges, doors and their A/B assignments, and starting cells.
 
-The server's evidence is always truthful. **The players absolutely do not have to be.**
+- **Back Office lighting.** The engine and UI accept two mapped corridors per wing. Release needs the exact tile lists and the turn boundary for expiry. Local ordinary play has no spotlight coordinates. Automated fixtures verify activation, visibility, replacement, and expiry.
+- **Roster, artwork, and deck.** The repository has seven standalone game pieces. Supply the authoritative character sheets, the name-to-piece and standard/Killer art mapping for the final roster, and any missing approved piece. The local board uses the known Sam/FIRESTARTER asset and letter markers for other seats. The historical suspect and weapon catalog offers 22 non-solution cards at eight seats for 24 hand slots. Local dealing fills from that catalog with distinct cards within each hand and can reuse cards between hands when the catalog is too small. Confirm the final pools and eight-player distribution. The procedural clue text is for validation and playtest pending the finalized narrative library.
+- **Accusation follow-up.** Confirm which evidence counts toward the three-clue threshold and whether failed accusers can file again, rebuild eligibility, or recover a discarded hand. The playtest uses personal discoveries and supports the first filing and both penalties. Repeat filing after a failure remains disabled in that configuration. The carried-forward six-round cadence is in effect.
+- **Bots and presentation.** The match flow uses 6–8 human identities. A development bot mode, final animation and sound, player statistics or match-history screens, and Discord launch remain outside this build pending their final specifications.
+
+## Verification
+
+```sh
+npm test
+npm run build
+CHROMIUM_PATH=/usr/bin/chromium npm run test:browser
+```
+
+Run the browser suite against a live local Worker. Use `KAU_BASE_URL` if the server runs on a different loopback port. It plays across six independent authenticated Chromium contexts, driving the main desktop and mobile interfaces and using those contexts' own authenticated APIs for supporting turns. Tests use actual server dice and real conference clocks, so the full match can take several minutes. Screenshots default to the untracked `artifacts/` directory. Set `KAU_ARTIFACTS` to choose another output path.

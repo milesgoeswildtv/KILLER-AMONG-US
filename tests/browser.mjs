@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { makeBoard } from '../server/board.js';
+import { ROOMS } from '../server/config.js';
+
+const origin = process.env.KAU_BASE_URL || 'http://127.0.0.1:8787';
+const screenshots = process.env.KAU_ARTIFACTS || 'artifacts';
+const executablePath = process.env.CHROMIUM_PATH;
+const coverage = [
+  ['control', 'high', 'workshop'], ['after', 'vault'], ['kitchen', 'back'], ['office'],
+  ['vault', 'after', 'back'], ['back', 'office', 'kitchen'],
+];
+const phase = (page, title) => page.getByRole('heading', { name: title, exact: true }).waitFor();
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function api(context, path, data) {
+  const args = data === undefined ? {} : { data, headers: { origin } };
+  const response = await context.request[data === undefined ? 'get' : 'post'](origin + path, args);
+  if (response.status() === 204) return null;
+  const body = await response.json();
+  assert.ok(response.ok(), JSON.stringify({ path, status: response.status(), body }));
+  return body;
+}
+
+function infer(view, clues) {
+  const subjects = { who: 'The person responsible', weapon: 'The weapon used', room: 'The crime scene' };
+  return Object.fromEntries(Object.entries(view.pools).map(([type, pool]) => {
+    const patterns = clues.flatMap(({ text }) => {
+      const match = text.match(new RegExp('^' + subjects[type] + ' (matches none of the following|is restricted to this list): (.+)\\.$'));
+      return match ? [[match[1].startsWith('is'), match[2].split(', ')]] : [];
+    });
+    const values = pool.filter(value => patterns.every(([include, list]) => include === list.includes(value)));
+    return [type, values.length === 1 ? values[0] : null];
+  }));
+}
+
+function strategicDistance(graph, from, room, view) {
+  const visited = new Set([from]);
+  const queue = [[from, 0]];
+  for (const [cell, d] of queue) {
+    if (graph.roomAt(cell) === room) return d;
+    for (const next of Object.keys(graph.routes(cell, 1, view.routing, view.passageOpen))) {
+      if (visited.has(next)) continue;
+      visited.add(next);
+      queue.push([next, d + 1]);
+    }
+  }
+  return Infinity;
+}
+
+function destination(graph, view, target) {
+  const current = strategicDistance(graph, view.me.position, target, view);
+  let best = null;
+  let score = current;
+  for (const candidate of Object.keys(view.me.routes)) {
+    const next = strategicDistance(graph, candidate, target, view);
+    if (next < score) { best = candidate; score = next; }
+  }
+  return best;
+}
+
+test('six Chromium identities play a full match and recover the same seat after sign-out', { timeout: 1_500_000 }, async t => {
+  await mkdir(screenshots, { recursive: true });
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const contexts = await Promise.all(Array.from({ length: 6 }, (_, index) => browser.newContext(index === 1
+    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+    : { viewport: { width: 1440, height: 1000 } })));
+  const host = await contexts[0].newPage();
+  const mobile = await contexts[1].newPage();
+  const errors = [];
+  for (const page of [host, mobile]) page.on('pageerror', error => errors.push(error.message));
+  await host.goto(origin);
+  await host.getByRole('button', { name: 'Enter local playtest' }).waitFor();
+  await host.screenshot({ path: screenshots + '/desktop-entry.png' });
+  await host.getByRole('button', { name: 'Enter local playtest' }).click();
+  await host.getByRole('button', { name: 'Create lobby' }).click();
+  await phase(host, 'Case lobby');
+  const code = new URL(host.url()).searchParams.get('lobby');
+  const base = '/api/lobbies/' + code;
+  const read = index => api(contexts[index], base);
+  const act = async (index, action, params = {}) => {
+    const state = await read(index);
+    return api(contexts[index], base + '/action', { action, ...params, epoch: state.epoch, seq: state.me.seq });
+  };
+
+  await mobile.goto(origin);
+  await mobile.getByRole('button', { name: 'Enter local playtest' }).click();
+  await mobile.getByLabel('Lobby code').fill(code.toLowerCase());
+  await mobile.getByRole('button', { name: 'Join lobby' }).click();
+  await phase(mobile, 'Case lobby');
+  await mobile.screenshot({ path: screenshots + '/mobile-lobby.png' });
+
+  for (let index = 2; index < contexts.length; index++) {
+    await api(contexts[index], '/api/auth/local', {});
+    await api(contexts[index], base + '/join', {});
+    await act(index, 'ready', { ready: true });
+  }
+  const firstSeat = (await read(1)).me.id;
+  await mobile.getByRole('button', { name: 'Sign out' }).click();
+  const rejected = await contexts[1].request.get(origin + base);
+  assert.equal(rejected.status(), 401);
+  await mobile.getByRole('button', { name: 'Enter local playtest' }).click();
+  await phase(mobile, 'Case lobby');
+  assert.equal((await read(1)).me.id, firstSeat);
+  await host.getByRole('button', { name: 'Ready up' }).click();
+  await mobile.getByRole('button', { name: 'Ready up' }).click();
+  await host.getByRole('button', { name: 'Start match' }).click();
+  await phase(host, 'The investigation');
+  await phase(mobile, 'The investigation');
+  const initial = await Promise.all(contexts.map((_, i) => read(i)));
+  assert.equal(initial.filter(v => v.me.role === 'Killer').length, 1);
+  for (const state of initial) {
+    assert.equal(state.players.some(p => 'role' in p || 'hand' in p || 'subject' in p), false);
+    assert.equal(state.result, null);
+  }
+  const indexOf = id => initial.findIndex(p => p.me.id === id);
+  await host.getByRole('button', { name: 'Roll movement die' }).click();
+  await host.getByLabel('Destination').waitFor();
+  await host.screenshot({ path: screenshots + '/desktop-movement.png' });
+  await mobile.getByRole('button', { name: '+', exact: true }).click();
+  await mobile.getByRole('button', { name: 'Fit' }).click();
+  await mobile.getByRole('button', { name: 'My hand', exact: true }).click();
+  await mobile.screenshot({ path: screenshots + '/mobile-casebook.png', fullPage: true });
+  assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth === window.innerWidth));
+
+  const graph = makeBoard({ ...initial[0].map, starts: initial.map(view => view.me.position.split(',').map(Number))
+    .concat([[19, 15], [15, 17]]) });
+  const found = contexts.map(() => new Set());
+  let claimedCase;
+  let filedBy;
+  const started = Date.now();
+  let witnessed = false;
+  let touchMoved = false;
+  let checkedForeignSeat = false;
+  while (Date.now() - started < 1_400_000) {
+    const snapshot = await read(0);
+    if (snapshot.phase === 'finished') break;
+    if (snapshot.phase === 'turn') {
+      const index = indexOf(snapshot.active);
+      let current = index === 0 ? snapshot : await read(index);
+      const assigned = coverage[index].find(room => !found[index].has(room));
+      const target = assigned ?? (index === 0 ? 'casino' : null);
+      if (target && graph.roomAt(current.me.position) !== target) {
+        if (!current.me.die) current = await act(index, 'roll');
+        const next = destination(graph, current, target);
+        if (next) {
+          if ((index === 0 && current.round === 1) || (index === 1 && !touchMoved)) {
+            const page = index === 0 ? host : mobile;
+            const tile = page.locator(`[data-tile="${next}"].target`);
+            await tile.waitFor();
+            await tile[index === 0 ? 'click' : 'tap']();
+            const limit = Date.now() + 5000;
+            do { await wait(100); current = await read(index); }
+            while (current.me.position !== next && Date.now() < limit);
+            assert.equal(current.me.position, next);
+            if (index === 1) touchMoved = true;
+          } else current = await act(index, 'move', { to: next });
+        }
+      }
+      if (assigned && graph.roomAt(current.me.position) === assigned) {
+        if (!current.me.die) current = await act(index, 'roll');
+        if (current.me.actions.includes('search')) {
+          const next = await act(index, 'room', { option: 'search' });
+          if (next.me.evidence.length > current.me.evidence.length) found[index].add(assigned);
+        }
+      }
+      await act(index, 'end');
+      if (!checkedForeignSeat) {
+        const outsider = await browser.newContext();
+        await api(outsider, '/api/auth/local', {});
+        assert.equal((await outsider.request.get(origin + base)).status(), 403);
+        assert.equal((await outsider.request.post(origin + base + '/join', { data: {}, headers: { origin } })).status(), 409);
+        await outsider.close();
+        checkedForeignSeat = true;
+      }
+      continue;
+    }
+    if (snapshot.phase === 'discussion') {
+      const privateViews = await Promise.all(contexts.map((_, i) => read(i)));
+      const clueTexts = [...new Set(privateViews.flatMap(v => v.me.evidence.map(c => c.text)))];
+      console.log(`Round ${snapshot.round} conference · ${clueTexts.length} variant texts shared · lead has ${snapshot.me.evidence.length} clues`);
+      // Each simulated player may voluntarily share verified clues in discussion.
+      for (let index = 0; index < contexts.length; index++) {
+        for (const clue of privateViews[index].me.evidence) await act(index, 'chat', { text: clue.text });
+      }
+      const discussed = await read(0);
+      claimedCase = infer(discussed, discussed.conference.chat);
+      if (Object.values(claimedCase).every(Boolean) && discussed.me.canAccuse && witnessed) {
+        await host.getByRole('heading', { name: /Secure filing|Cover your tracks/ }).waitFor();
+        if (discussed.me.role !== 'Killer') await host.getByLabel('Suspect', { exact: true }).selectOption(claimedCase.who);
+        await host.getByLabel('Weapon', { exact: true }).selectOption(claimedCase.weapon);
+        await host.getByLabel('Room', { exact: true }).selectOption(claimedCase.room);
+        await host.screenshot({ path: screenshots + '/desktop-sealed-filing.png' });
+        await host.getByRole('button', { name: /File accusation|Cover your tracks/, exact: true }).click();
+        await host.getByText('Your sealed filing was recorded.').waitFor();
+        filedBy = discussed.me.id;
+        assert.equal((await read(1)).me.filed, false);
+        assert.equal('queue' in await read(1), false);
+      }
+      await wait(Math.max(snapshot.deadline - Date.now() + 150, 200));
+      continue;
+    }
+    if (snapshot.phase === 'voting') {
+      const target = initial[1].me.id;
+      await mobile.getByLabel('Witness').selectOption(target);
+      await mobile.getByRole('button', { name: 'Cast vote' }).click();
+      await mobile.getByText('Your vote is recorded.').waitFor();
+      await wait(Math.max(snapshot.deadline - Date.now() + 150, 200));
+      continue;
+    }
+    if (snapshot.phase === 'testimony') {
+      await phase(mobile, 'Testimony');
+      const witness = indexOf(snapshot.conference.witness);
+      const evidence = (await read(witness)).me.testimonyChoices;
+      if (evidence.length && witness === 1) {
+        await mobile.getByRole('button', { name: evidence[0].text, exact: true }).click();
+        await phase(mobile, 'The investigation');
+        const limit = Date.now() + 5000;
+        while ((await read(0)).phase === 'testimony' && Date.now() < limit) await wait(100);
+        assert.ok((await read(0)).publicCase.testimony.some(c => c.text === evidence[0].text));
+        witnessed = true;
+      } else await act(witness, 'testify', { text: evidence[0]?.text });
+    }
+  }
+  const result = await read(0);
+  assert.equal(result.phase, 'finished');
+  assert.equal(result.result.player, filedBy);
+  assert.deepEqual(result.result.solution, claimedCase);
+  assert.ok(witnessed && touchMoved);
+  await phase(host, 'You won');
+  await host.screenshot({ path: screenshots + '/desktop-case-closed.png' });
+  await mobile.getByText('CASE CLOSED').waitFor();
+  await mobile.screenshot({ path: screenshots + '/mobile-case-closed.png', fullPage: true });
+  await host.getByRole('button', { name: 'Reopen lobby' }).click();
+  await phase(host, 'Case lobby');
+  assert.equal((await read(1)).phase, 'lobby');
+  assert.deepEqual(errors, []);
+});

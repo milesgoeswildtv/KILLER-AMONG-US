@@ -1,0 +1,403 @@
+import { Board } from './board.js';
+import { Casebook } from './casebook.js';
+import { $, button, el, labeledSelect, submit } from './ui.js';
+
+const app = $('#app');
+const notice = $('#notice');
+const account = $('#account');
+const messages = {
+  expired: 'That sign-in link expired. Start a new sign-in.',
+  cancelled: 'Network sign-in was cancelled.',
+  failed: 'CrashØut Network could not verify your sign-in. Try again.',
+};
+const phaseNames = { discussion: 'Discussion', voting: 'Voting', testimony: 'Testimony' };
+const actionLabels = {
+  search: 'Search room', routing: 'Flip switch · doors', passages: 'Flip switch · passages',
+  WEST: 'Spotlight · West Wing', EAST: 'Spotlight · East Wing',
+};
+let session;
+let view;
+let desk;
+let board;
+let casebook;
+let currentCode = new URL(location.href).searchParams.get('lobby')?.toUpperCase() ?? '';
+let pending = false;
+let viewGeneration = 0;
+let noticeTimer;
+let controlsKey = '';
+const displayedUser = id => {
+  const found = view?.players.find(p => p.id === id);
+  return found?.character ?? found?.name ?? 'Player';
+};
+
+async function request(path, body) {
+  const options = { cache: 'no-store' };
+  if (body !== undefined) Object.assign(options, {
+    method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
+  });
+  const response = await fetch(path, options);
+  if (response.status === 204) return null;
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(new Error(data.error || 'Request failed.'), { status: response.status });
+  return data;
+}
+
+function notify(message) {
+  clearTimeout(noticeTimer);
+  notice.textContent = message;
+  noticeTimer = setTimeout(() => { notice.textContent = ''; }, 5500);
+}
+
+function clearBoard() {
+  board?.disconnect();
+  board = null;
+  casebook = null;
+  desk = null;
+}
+
+function setCode(code) {
+  currentCode = code;
+  const url = new URL(location.href);
+  url.searchParams.delete('network');
+  if (code) url.searchParams.set('lobby', code);
+  else url.searchParams.delete('lobby');
+  history.replaceState(null, '', url);
+}
+
+function returnHome(keepCode = false) {
+  viewGeneration++;
+  view = null;
+  if (!keepCode) setCode('');
+  clearBoard();
+  home();
+}
+
+function renderAccount() {
+  account.replaceChildren(session?.player ? el('div', { class: 'account' },
+    el('span', { class: 'account-name' }, session.player.name || 'Network player'),
+    button('Sign out', async () => {
+      try {
+        await request('/api/auth/logout', {});
+        session.player = null;
+        renderAccount();
+        returnHome(true);
+      } catch (error) { notify(error.message); }
+    }, 'text-button')) : el('span', { class: 'network-label' }, 'CRASHØUT NETWORK'));
+}
+
+function home() {
+  const localNotice = session?.local ? el('p', { class: 'local-notice' },
+    'Local playtest · layout and filing rules await approval.') : null;
+  let actions;
+  if (!session) {
+    actions = el('div', { class: 'entry-actions' }, button('Retry connection', initialize, 'button primary'));
+  } else if (!session.player) {
+    const login = session.networkAvailable
+      ? el('a', { class: 'button primary', href: '/api/auth/network/start' + (currentCode ? '?lobby=' + encodeURIComponent(currentCode) : '') }, 'Log in with CrashØut Network')
+      : el('button', { class: 'button primary', disabled: true }, 'Log in with CrashØut Network');
+    actions = el('div', { class: 'entry-actions' }, login,
+      !session.networkAvailable ? el('span', { class: 'muted' }, 'Network sign-in is unavailable on this origin.') : null,
+      session.local ? button('Enter local playtest', async () => {
+        try {
+          await request('/api/auth/local', {});
+          await initialize();
+        } catch (error) { notify(error.message); }
+      }) : null);
+  } else if (!session.playable) {
+    actions = el('p', { class: 'local-notice' }, 'Signed in. Release matches are awaiting approved game data.');
+  } else {
+    const input = el('input', { name: 'lobby', value: currentCode, required: true, minlength: 6, maxlength: 6,
+      pattern: '[A-HJ-NP-Za-hj-np-z2-9]{6}', placeholder: 'Lobby code', autocomplete: 'off', spellcheck: 'false' });
+    actions = el('div', { class: 'entry-actions' },
+      button('Create lobby', () => enter(''), 'button primary'),
+      el('form', { class: 'join', onsubmit: event => {
+        event.preventDefault();
+        enter(input.value.trim().toUpperCase());
+      } }, el('label', { class: 'sr-only', for: 'lobby-code' }, 'Lobby code'), input, submit('Join lobby')));
+    input.id = 'lobby-code';
+  }
+  app.replaceChildren(el('div', { class: 'opening' },
+    el('div', { class: 'opening-copy' },
+      el('div', { class: 'kicker' }, el('span', { class: 'rule' }), 'FULL TILT PRESENTS'),
+      el('h1', {}, 'KILLER', el('br'), el('em', {}, 'AMONG US')),
+      el('p', { class: 'intro' }, 'Search the headquarters, build your case, and expose the killer before they cover their tracks.'),
+      actions, localNotice,
+      el('div', { class: 'opening-meta' }, el('span', {}, '6–8 PLAYERS'), el('span', {}, 'ONE HIDDEN KILLER'))),
+    el('div', { class: 'opening-art', 'aria-hidden': 'true' })));
+}
+
+async function enter(code) {
+  if (pending) return;
+  pending = true;
+  try {
+    const next = await request(code ? `/api/lobbies/${code}/join` : '/api/lobbies', {});
+    setCode(next.code);
+    accept(next);
+  } catch (error) { processError(error); }
+  finally { pending = false; }
+}
+
+async function copyCode(code) {
+  try {
+    await navigator.clipboard.writeText(code);
+    notify('Lobby code copied.');
+  } catch { notify('Lobby code · ' + code); }
+}
+
+function roster(players) {
+  return el('div', { class: 'roster' }, players.map(player => {
+    const active = view.active === player.id;
+    const name = player.character || player.name;
+    return el('div', { class: 'person' + (active ? ' active' : '') },
+      el('span', { class: 'avatar', 'aria-hidden': 'true' }, name.slice(0, 1).toUpperCase()),
+      el('div', {}, el('b', {}, name + (player.id === view.me.id ? ' · You' : '')),
+        el('small', {}, view.phase === 'lobby'
+          ? [player.host ? 'Host' : null, player.ready ? 'Ready' : 'Waiting'].filter(Boolean).join(' · ')
+          : active ? 'Active turn' : player.name)));
+  }));
+}
+
+function renderLobby() {
+  clearBoard();
+  const ready = view.players.find(player => player.id === view.me.id).ready;
+  const readyToStart = view.players.length >= 6 && view.players.every(p => p.ready);
+  app.replaceChildren(el('div', { class: 'lobby-layout' },
+    el('section', { class: 'panel lobby' },
+      el('span', { class: 'kicker' }, view.preview ? 'LOCAL PLAYTEST' : 'FULL TILT HEADQUARTERS'),
+      el('h1', {}, 'Case lobby'),
+      el('div', { class: 'lobby-code' }, el('div', {}, el('span', { class: 'kicker' }, 'LOBBY CODE'),
+        el('strong', {}, view.code)), button('Copy code', () => copyCode(view.code))),
+      el('h2', {}, 'Players ', el('small', {}, view.players.length + ' / 8')),
+      roster(view.players),
+      el('p', { class: 'muted' }, 'Share the lobby code. The host can start once six to eight players are ready.'),
+      el('div', { class: 'actions' }, button(ready ? 'Unready' : 'Ready up', () => send('ready', { ready: !ready }), 'button'),
+        view.me.host ? button('Start match', () => send('start'), 'button primary', !readyToStart) : null,
+        button('Leave lobby', () => send('leave'), 'text-button'))),
+    el('div', { class: 'lobby-art', 'aria-hidden': 'true' })));
+}
+
+function setupDesk() {
+  clearBoard();
+  board = new Board(view, to => send('move', { to }));
+  casebook = new Casebook();
+  desk = {
+    matchId: view.matchId,
+    header: el('div', { class: 'desk-status' }),
+    roster: el('div', { class: 'desk-roster' }),
+    controls: el('section', { class: 'panel controls', 'aria-label': 'Match actions' }),
+  };
+  controlsKey = '';
+  app.replaceChildren(el('div', { class: 'desk' }, desk.header, desk.roster,
+    el('div', { class: 'desk-grid' }, board.root,
+      el('aside', { class: 'sidebar' }, desk.controls, casebook.root))));
+}
+
+function renderDesk() {
+  if (desk?.matchId !== view.matchId) setupDesk();
+  desk.header.replaceChildren(el('div', {},
+    el('span', { class: 'kicker' }, view.preview ? 'LOCAL PLAYTEST' : 'CURRENT MATCH'),
+    el('h1', {}, 'The investigation')),
+    el('div', { class: 'desk-meta' },
+      button(view.code, () => copyCode(view.code), 'button compact code'),
+      el('span', { class: 'round' }, 'Round ' + view.round)));
+  const rosterKey = JSON.stringify([view.active, view.players.map(({ position, ...p }) => p)]);
+  if (desk.rosterKey !== rosterKey) {
+    desk.rosterKey = rosterKey;
+    desk.roster.replaceChildren(roster(view.players));
+  }
+  board.update(view);
+  casebook.update(view, displayedUser);
+  renderControls();
+  updateTimer();
+}
+
+function heading(kicker, title, timer = true) {
+  return el('header', { class: 'panel-heading' }, el('div', {},
+    el('span', { class: 'kicker' }, kicker), el('h2', {}, title)),
+  timer ? el('time', { class: 'timer', 'data-countdown': true }) : null);
+}
+
+function turnControls() {
+  const mine = view.active === view.me.id;
+  const location = board.roomAt(view.me.position) ?? 'Corridor';
+  const output = [heading('TURN IN PROGRESS', mine ? 'Your turn' : displayedUser(view.active) + '’s turn'),
+    el('div', { class: 'role-strip' }, el('span', { class: 'role ' + view.me.role.toLowerCase() }, view.me.role),
+      el('span', {}, location))];
+  if (mine) {
+    const destinations = Object.entries(view.me.routes);
+    const die = view.me.die;
+    output.push(el('div', { class: 'turn-actions' },
+      die ? el('p', { class: 'die-result' }, el('b', {}, String(die)),
+        destinations.length ? 'Choose a highlighted tile or a destination below.' : 'Movement roll')
+        : button('Roll movement die', () => send('roll'), 'button primary'),
+      destinations.length ? movementForm(destinations) : null,
+      ...view.me.actions.map(option => button(actionLabels[option], () => send('room', { option }), 'button')),
+      button('End turn', () => send('end'), 'button')));
+  } else {
+    output.push(el('p', { class: 'muted' }, 'Review your casebook while you wait for your turn.'));
+  }
+  if (view.me.feedback) output.push(el('p', { class: 'private-feedback' }, view.me.feedback));
+  return output;
+}
+
+function movementForm(destinations) {
+  const options = destinations.map(([key, path]) =>
+    [key, (board.roomAt(key) ?? 'Corridor') + ' · ' + key + ' · ' + path.length + ' spaces']);
+  return el('form', { class: 'move-form', onsubmit: event => {
+    event.preventDefault();
+    send('move', { to: new FormData(event.currentTarget).get('to') });
+  } }, labeledSelect('Destination', 'to', options), submit('Move'));
+}
+
+function conferenceControls() {
+  const context = view.conference;
+  const output = [heading('CASE CONFERENCE', phaseNames[view.phase])];
+  if (context.chat.length) output.push(el('ul', { class: 'chat', 'aria-label': 'Conference messages' },
+    context.chat.map(message => el('li', {}, el('b', {}, displayedUser(message.player)), ' ' + message.text))));
+  if (view.phase === 'discussion') output.push(el('form', { class: 'chat-form', onsubmit: async event => {
+    event.preventDefault();
+    const input = event.currentTarget.elements.message;
+    if (await send('chat', { text: input.value })) {
+      const currentInput = desk?.controls.querySelector('[name=message]');
+      if (currentInput) currentInput.value = '';
+    }
+  } }, el('label', { class: 'field' }, 'Message',
+    el('input', { name: 'message', maxlength: 500, required: true, autocomplete: 'off' })), submit('Send')));
+  if (view.phase === 'voting') {
+    output.push(context.voted ? el('p', { class: 'muted' }, 'Your vote is recorded.') :
+      el('form', { class: 'form-stack', onsubmit: event => {
+        event.preventDefault();
+        send('vote', { target: new FormData(event.currentTarget).get('target') });
+      } }, labeledSelect('Witness', 'target', view.players.map(p => [p.id, displayedUser(p.id)])),
+      submit('Cast vote')));
+  }
+  if (view.phase === 'testimony') {
+    output.push(el('p', {}, displayedUser(context.witness) + ' was selected to testify.'));
+    if (context.witness === view.me.id) {
+      output.push(view.me.testimonyChoices.length
+        ? el('div', { class: 'form-stack' }, view.me.testimonyChoices.map(clue =>
+          button(clue.text, () => send('testify', { text: clue.text }))))
+        : button('No evidence to give', () => send('testify'), 'button'));
+    }
+  } else if (view.me.canAccuse) output.push(accusationForm());
+  else if (view.me.filed) output.push(el('p', { class: 'private-feedback' }, 'Your sealed filing was recorded.'));
+  else output.push(el('p', { class: 'muted' }, 'To file a first accusation, be on the Casino Floor with three verified clues.'));
+  if (view.me.feedback) output.push(el('p', { class: 'private-feedback' }, view.me.feedback));
+  return output;
+}
+
+function accusationForm() {
+  const killer = view.me.role === 'Killer';
+  const options = values => values.map(value => [value, value]);
+  return el('form', { class: 'form-stack accusation', onsubmit: event => {
+    event.preventDefault();
+    send('accuse', Object.fromEntries(new FormData(event.currentTarget)));
+  } }, el('h3', {}, killer ? 'Cover your tracks' : 'Secure filing'),
+  killer ? el('p', {}, 'Suspect locked to ' + displayedUser(view.me.id)) :
+    labeledSelect('Suspect', 'who', options(view.pools.who)),
+  labeledSelect('Weapon', 'weapon', options(view.pools.weapon)),
+  labeledSelect('Room', 'room', options(view.pools.room)),
+  submit(killer ? 'Cover your tracks' : 'File accusation'));
+}
+
+function resultControls() {
+  const { result } = view;
+  return [heading('CASE CLOSED', result.player === view.me.id ? 'You won' : displayedUser(result.player) + ' wins', false),
+    el('p', { class: 'muted' }, result.role === 'Killer' ? 'The Killer covered their tracks.' : 'An Investigator solved the case.'),
+    el('dl', { class: 'solution' }, ['who', 'weapon', 'room'].map((key, index) =>
+      el('div', {}, el('dt', {}, ['Killer', 'Weapon', 'Murder room'][index]), el('dd', {}, result.solution[key])))),
+    el('div', { class: 'actions' }, view.me.host ? button('Reopen lobby', () => send('rematch'), 'button primary') : null,
+      button('Return home', () => returnHome(), 'button'))];
+}
+
+function renderControls() {
+  const next = JSON.stringify([view.epoch, view.me, view.conference, view.result]);
+  if (next === controlsKey) return;
+  controlsKey = next;
+  const current = document.activeElement;
+  const restore = desk.controls.contains(current) && current.name;
+  const draft = Object.fromEntries([...desk.controls.querySelectorAll('input[name], select[name]')].map(node => [node.name, node.value]));
+  desk.controls.replaceChildren(...(view.phase === 'turn' ? turnControls()
+    : view.phase === 'finished' ? resultControls() : conferenceControls()));
+  for (const node of desk.controls.querySelectorAll('input[name], select[name]')) {
+    if (Object.hasOwn(draft, node.name)) node.value = draft[node.name];
+    if (restore === node.name) node.focus();
+  }
+  const chat = desk.controls.querySelector('.chat');
+  if (chat) chat.scrollTop = chat.scrollHeight;
+}
+
+function updateTimer() {
+  const timer = $('[data-countdown]');
+  if (timer && view?.deadline) {
+    const seconds = Math.max(0, Math.ceil((view.deadline - Date.now()) / 1000));
+    timer.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  }
+}
+
+function accept(next) {
+  if (JSON.stringify(next) === JSON.stringify(view)) return;
+  view = next;
+  if (view.phase === 'lobby') renderLobby();
+  else renderDesk();
+}
+
+function processError(error) {
+  if (error.status === 401 && session?.player) {
+    session.player = null;
+    renderAccount();
+    returnHome(true);
+    notify('Your session expired. Sign in to recover your seat.');
+  } else notify(error.message || 'The connection was interrupted.');
+}
+
+async function send(action, params = {}) {
+  if (!view || pending) return false;
+  pending = true;
+  const generation = ++viewGeneration;
+  try {
+    const next = await request(`/api/lobbies/${currentCode}/action`, { ...params, action, epoch: view.epoch, seq: view.me.seq });
+    if (viewGeneration !== generation) return false;
+    if (next.left) returnHome();
+    else {
+      if (action === 'move') await board.animate(next.me.travel);
+      if (viewGeneration === generation) accept(next);
+    }
+    return true;
+  } catch (error) {
+    processError(error);
+    return false;
+  } finally { pending = false; }
+}
+
+async function poll() {
+  try {
+    if (session?.player && currentCode && view && !pending) {
+      const generation = viewGeneration;
+      const next = await request(`/api/lobbies/${currentCode}`);
+      if (generation === viewGeneration) accept(next);
+    }
+  } catch (error) { processError(error); }
+  finally { setTimeout(poll, 1100); }
+}
+
+async function initialize() {
+  try {
+    session = await request('/api/auth/session');
+    renderAccount();
+    home();
+    const error = messages[new URL(location.href).searchParams.get('network')];
+    if (error) {
+      notify(error);
+      setCode(currentCode);
+    }
+    if (session.player && currentCode && session.playable) await enter(currentCode);
+  } catch (error) {
+    home();
+    notify('Could not connect to Headquarters. Try again.');
+  } finally { app.setAttribute('aria-busy', 'false'); }
+}
+
+await initialize();
+setInterval(updateTimer, 250);
+setTimeout(poll, 1100);

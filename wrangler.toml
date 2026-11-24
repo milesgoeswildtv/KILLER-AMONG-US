@@ -1,17 +1,25 @@
-name = "killer-among-us"
+name = "killer-among-us-v03-staging"
 main = "worker.js"
 compatibility_date = "2026-09-05"
+workers_dev = true
 
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/game", "/game.html"]
+run_worker_first = ["/api/*"]
 
 [durable_objects]
 bindings = [
-  { name = "MATCHES", class_name = "MatchLobby" }
+  { name = "MATCHES", class_name = "GameRoom" },
+  { name = "IDENTITY", class_name = "GameIdentity" }
 ]
 
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["MatchLobby"]
+new_sqlite_classes = ["GameRoom", "GameIdentity"]
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
