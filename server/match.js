@@ -352,7 +352,7 @@ export function viewMatch(state, identity, config, board) {
     travel: turn ? state.travel : null,
   });
   Object.assign(view, {
-    round: state.rounds + (isConference(state) ? 0 : 1),
+    round: state.rounds + (state.phase === 'turn' ? 1 : 0),
     active: state.phase === 'turn' ? activePlayer(state).id : null,
     map: board.publicMap, routing: state.routing, passageOpen: state.passageOpen,
     lights: state.lighting ? { wing: state.lighting.wing, tiles: [...board.spotlight[state.lighting.wing]] } : null,

@@ -273,6 +273,7 @@ test('filings require three clues and Casino Floor, resolve secretly in order, a
   f.countdown({ die: () => rolls.shift(), random: zero });
   assert.equal(state.phase, 'finished');
   assert.equal(state.result.player, state.players[2].id);
+  assert.equal(f.view(4).round, CONFERENCE.rounds);
   assert.equal(state.players[0].hand.length, 0);
   assert.equal(state.players[3].failed, false);
   assert.deepEqual(state.testimony, []);
