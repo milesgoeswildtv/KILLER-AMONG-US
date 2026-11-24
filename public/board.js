@@ -12,14 +12,14 @@ function cameraButton(text, label, action, className = 'icon-button') {
   const control = button(text, event => {
     // Keep native click for mouse and keyboard. Some touch browsers suppress
     // the click following a board drag, so a valid touch ends on pointerup.
-    if (event.detail && (event.pointerType === 'touch' ||
-        (!event.pointerType && event.timeStamp - lastTouch < 500))) return;
+    if (event.detail && (event.pointerType === 'touch' || event.timeStamp - lastTouch < 500)) return;
     action();
   }, className);
   control.setAttribute('aria-label', label);
   control.title = label;
   control.addEventListener('pointerdown', event => {
     if (event.pointerType === 'touch') press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    else lastTouch = -Infinity;
   });
   control.addEventListener('pointercancel', () => { press = null; });
   control.addEventListener('pointerup', event => {
