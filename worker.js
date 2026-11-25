@@ -3,6 +3,7 @@ import { suspects } from './public/characters.js';
 import { makeBoard } from './server/board.js';
 import { advanceMatch, matchAlarmAt } from './server/bots.js';
 import { gameConfig } from './server/config.js';
+import { mapForMatch } from './server/maps.js';
 import { authenticate, authStorage, isLocal, localLogin, logout } from './server/identity.js';
 import { handleNetworkOAuth, json, oauthAvailable } from './server/network-oauth.js';
 import { applyAction, createMatch, GameError, joinMatch, viewMatch } from './server/match.js';
@@ -119,6 +120,7 @@ export class GameRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.storage = ctx.storage;
+    this.boards = new Map();
     this.sql = ctx.storage.sql;
     this.sql.exec('CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
   }
@@ -136,12 +138,18 @@ export class GameRoom extends DurableObject {
     else if (!deadline && previousAlarm) await this.storage.deleteAlarm();
   }
 
+  boardFor(state, config) {
+    const map = mapForMatch(state, config.map);
+    if (!this.boards.has(map.id)) this.boards.set(map.id, makeBoard(map));
+    return this.boards.get(map.id);
+  }
+
   async create(lobbyCode, identity, local) {
     if (this.read()) return null;
     const state = createMatch(lobbyCode, identity);
     const config = gameConfig(local, this.env.HOSTED_PLAYTEST === 'true');
     await this.save({ local, state });
-    return viewMatch(state, identity, config, makeBoard(config.map));
+    return viewMatch(state, identity, config, this.boardFor(state, config));
   }
 
   async request(identity, action, command) {
@@ -166,18 +174,18 @@ export class GameRoom extends DurableObject {
     const { state } = record;
     const config = gameConfig(local, this.env.HOSTED_PLAYTEST === 'true');
     if (!config) return { data: { error: 'Match configuration unavailable.' }, status: 503 };
-    this.board ??= makeBoard(config.map);
+    const board = this.boardFor(state, config);
     const now = Date.now();
     const previousAlarm = matchAlarmAt(state);
-    let changed = advanceMatch(state, config, this.board, now);
+    let changed = advanceMatch(state, config, board, now);
     try {
       if (action === 'join') changed = joinMatch(state, identity) || changed;
       if (action === 'action') {
-        applyAction(state, identity.subject, command, config, this.board, now, { equipped });
+        applyAction(state, identity.subject, command, config, board, now, { equipped });
         changed = true;
       }
       const left = action === 'action' && command.action === 'leave';
-      const data = left ? { left: true } : viewMatch(state, identity, config, this.board);
+      const data = left ? { left: true } : viewMatch(state, identity, config, board);
       if (changed) await this.save(record, previousAlarm);
       return { data, status: 200 };
     } catch (error) {
@@ -192,9 +200,9 @@ export class GameRoom extends DurableObject {
     if (!record) return;
     const config = gameConfig(record.local, this.env.HOSTED_PLAYTEST === 'true');
     if (!config) return;
-    this.board ??= makeBoard(config.map);
+    const board = this.boardFor(record.state, config);
     const previousAlarm = matchAlarmAt(record.state);
-    if (advanceMatch(record.state, config, this.board, Date.now())) await this.save(record, previousAlarm);
+    if (advanceMatch(record.state, config, board, Date.now())) await this.save(record, previousAlarm);
     else if (previousAlarm) await this.storage.setAlarm(previousAlarm);
   }
 }

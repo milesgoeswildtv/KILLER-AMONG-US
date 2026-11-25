@@ -18,7 +18,7 @@ Roll the movement die, then select any legal tile on the board or use the destin
 The standalone browser app and same-origin Worker deploy together. The Worker authenticates each request and sends it to a lobby-specific Durable Object. A separate Durable Object namespace holds single-use OAuth transactions and opaque server sessions. Seat ownership is keyed to the verified CrashØut subject. The game has no dependency on the Network website's frontend or persistence schema.
 
 - `server/match.js` owns lobby and match transitions, private and public records, room actions, deadlines, testimony, and ordered filing.
-- `server/board.js` builds tile routes and visibility from one room, door, wall, and optional spotlight configuration.
+- `server/board.js` builds tile routes and per-player visibility from the room, door, wall, and spotlight configuration in `server/maps.js`.
 - `server/evidence.js` constructs equivalent A/B constraints and verifies all 256 selections before the match starts.
 - `server/network-oauth.js` and `server/identity.js` implement CrashØut OIDC and session management.
 - `worker.js` is the same-origin API. Each room stores its match as a SQLite record. Server alarms advance deadlines, and an action checks the current phase and the player's command sequence before committing. The browser polls that player's authorized snapshot and receives movement paths only for its own active move.
@@ -35,9 +35,12 @@ The hosted project has clients for Poker and SHYST. KILLER AMONG US needs its ow
 
 ## Remaining manifesto inputs
 
-The local configuration is a playtest using existing board-lab coordinates adapted to the v0.3 room order. Repository studies disagree about some room sizes and positions, and the illustrated master board has a different room order. Supply the authoritative 29×27 navigation map with exact room bounds and rotations, wall edges, doors and their A/B assignments, and starting cells.
+New matches use the expanded 35×33 Headquarters. Each active doorway has at least seven walkable steps between its exterior tile and the exterior tile of any other room’s active entrance on A and B, with passages excluded. Both settings connect all 1,023 playable tiles. Existing matches retain their original 29×27 map until the next match begins.
 
-- **Back Office lighting.** The engine and UI accept two mapped corridors per wing. Release needs the exact tile lists and the turn boundary for expiry. Local ordinary play has no spotlight coordinates. Automated fixtures verify activation, visibility, replacement, and expiry.
+The server sends positions only for the viewing player and opponents they can see. Awareness reaches six legal spaces through active doors and stops between room interiors. Secret passages are movement shortcuts. Conferences temporarily show all positions. Back Office lighting lights two floor chokepoints on a wing until the current player’s next turn. The board shows a short pulse on an authorized token when it enters the lights. A failed lighting attempt stays private.
+
+The D6 and turn timer stay in use. The shortest normal corridor increases from four to seven steps, which raises the expected crossing from about 1.59 to 2.52 rolls on an unobstructed route.
+
 - **Roster and evidence.** The Dropbox artwork supplies the 12-suspect pool, 12 gold and Killer card pairs, 12 game pieces, and 11 infographics. Highsmokezz’s dossier displays the card and piece while its infographic is pending. The procedural clue text is for validation and playtest pending the finalized narrative library.
 - **Accusation follow-up.** Confirm which evidence counts toward the three-clue threshold and whether failed accusers can file again, rebuild eligibility, or recover a discarded hand. The playtest uses personal discoveries and supports the first filing and both penalties. Repeat filing after a failure remains disabled in that configuration. The carried-forward six-round cadence is in effect.
 - **Presentation.** Final animation and sound, player statistics or match-history screens, and Discord launch remain outside this build pending their final specifications.

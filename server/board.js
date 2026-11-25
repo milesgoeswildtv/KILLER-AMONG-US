@@ -7,7 +7,9 @@ const edge = (a, b) => a < b ? `${a}/${b}` : `${b}/${a}`;
 
 export function makeBoard(map) {
   const { width, height } = map;
-  if (width !== 29 || height !== 27) throw new Error('Invalid Headquarters dimensions');
+  if (![width, height].every(size => Number.isInteger(size) && size > 2)) {
+    throw new Error('Invalid Headquarters dimensions');
+  }
   const rooms = new Map();
   const anchors = {};
   for (const [id, [x, y, w, h]] of Object.entries(map.rooms)) {
@@ -51,7 +53,15 @@ export function makeBoard(map) {
       new Set(map.starts.map(([x, y]) => cell(x, y))).size !== map.starts.length) {
     throw new Error('Invalid starting cells');
   }
-  const walls = new Set((map.walls ?? []).map(([x, y, tx, ty]) => edge(cell(x, y), cell(tx, ty))));
+  const walls = new Set((map.walls ?? []).map(([x, y, tx, ty]) => {
+    const a = cell(x, y);
+    const b = cell(tx, ty);
+    const key = edge(a, b);
+    if (!tiles.has(a) || !tiles.has(b) || Math.abs(x - tx) + Math.abs(y - ty) !== 1 || doorEdges.has(key)) {
+      throw new Error('Invalid wall geometry');
+    }
+    return key;
+  }));
   const spotlight = {};
   if (map.spotlights) {
     for (const wing of ['WEST', 'EAST']) {
@@ -121,17 +131,33 @@ export function makeBoard(map) {
     return distances;
   }
 
-  function visible(viewer, target, side, litWing) {
-    if (viewer === target || spotlight[litWing]?.has(target)) return true;
-    const a = rooms.get(viewer);
-    const b = rooms.get(target);
-    if (a && b) return a === b;
-    // Room boundaries terminate awareness. Passages are shortcuts, not sightlines.
-    return Object.hasOwn(routes(viewer, FOG_RADIUS, side, false), target);
+  function awareness(viewer, side, passageOpen, litWing) {
+    const originRoom = rooms.get(viewer);
+    const seen = new Set([viewer]);
+    const queue = [[viewer, 0]];
+    for (const [position, distance] of queue) {
+      if (distance === FOG_RADIUS) continue;
+      const currentRoom = rooms.get(position);
+      for (const next of neighbors(position, side, passageOpen)) {
+        if (seen.has(next)) continue;
+        const nextRoom = rooms.get(next);
+        // A room can be the starting point or a sightline endpoint. A path
+        // cannot use a room as a window onto another space beyond it.
+        if (originRoom && nextRoom && nextRoom !== originRoom) continue;
+        if (!originRoom && currentRoom && nextRoom !== currentRoom) continue;
+        seen.add(next);
+        queue.push([next, distance + 1]);
+      }
+    }
+    if (originRoom) for (const [position, room] of rooms) {
+      if (room === originRoom) seen.add(position);
+    }
+    for (const position of spotlight[litWing] ?? []) seen.add(position);
+    return seen;
   }
 
   return {
-    routes, visible, spotlight, distancesToRooms,
+    routes, awareness, neighbors, spotlight, distancesToRooms,
     roomAt: position => rooms.get(position) ?? null,
     canSearch: position => DOMAINS.includes(rooms.get(position)),
     publicMap: { width, height, rooms: map.rooms, doors: map.doors, walls: map.walls ?? [], rotations: map.rotations ?? {} },

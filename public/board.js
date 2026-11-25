@@ -123,7 +123,6 @@ export class Board {
     const signature = JSON.stringify(view.me.routes);
     if (signature !== this.routeSignature) {
       this.routeSignature = signature;
-      this.stage.classList.remove('walking');
       this.route = [];
       this.hotTile = null;
       this.hits.replaceChildren(...keys.map(key => {
@@ -137,6 +136,7 @@ export class Board {
     }
 
     const visible = view.players.filter(player => player.position);
+    const litTiles = new Set(view.lights?.tiles);
     for (const [id, marker] of this.markers) {
       if (!visible.some(player => player.id === id)) {
         marker.node.remove();
@@ -157,6 +157,7 @@ export class Board {
         this.markers.set(player.id, marker);
         this.sprites.append(node);
       }
+      marker.node.classList.toggle('exposed', litTiles.has(player.position));
       const index = stacks.get(player.position) ?? 0;
       stacks.set(player.position, index + 1);
       const [x, y] = cellCenter(player.position);
@@ -244,6 +245,7 @@ export class Board {
     const own = [...this.markers.values()].find(marker => marker.mine);
     if (own) own.point = steps.at(-1);
     this.walk = null;
+    this.stage.classList.remove('walking');
     resolve();
   }
 

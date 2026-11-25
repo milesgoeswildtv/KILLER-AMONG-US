@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { makeBoard } from '../server/board.js';
+import { cell, makeBoard } from '../server/board.js';
+import { EXPANDED_MAP } from '../server/maps.js';
 import { ROOMS } from '../server/config.js';
 
 const origin = process.env.KAU_BASE_URL || 'http://127.0.0.1:8787';
@@ -126,8 +127,8 @@ test('six Chromium identities play a full match and recover the same seat after 
   await mobile.screenshot({ path: screenshots + '/mobile-casebook.png', fullPage: true });
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth === window.innerWidth));
 
-  const graph = makeBoard({ ...initial[0].map, starts: initial.map(view => view.me.position.split(',').map(Number))
-    .concat([[19, 15], [15, 17]]) });
+  assert.equal(initial[0].map.width, EXPANDED_MAP.width);
+  const graph = makeBoard(EXPANDED_MAP);
   const found = contexts.map(() => new Set());
   let claimedCase;
   let filedBy;
@@ -395,7 +396,8 @@ test('tabletop camera keeps a real doorway selectable after pan, zoom, and rotat
     await stage.screenshot({ path: screenshots + '/tabletop-' + device + '.png', animations: 'disabled' });
     await use('Roll movement die');
     const state = await api(context, base);
-    const doorway = '16,12';
+    const [dx, dy, sx, sy] = EXPANDED_MAP.doors.casino.both[0];
+    const doorway = cell(dx, dy);
     const target = page.locator(`[data-tile="${doorway}"].target`);
     assert.deepEqual(state.me.routes[doorway], [doorway]);
     await target.waitFor();
@@ -456,7 +458,7 @@ test('tabletop camera keeps a real doorway selectable after pan, zoom, and rotat
     const afterTurn = await worldCenter();
     assert.ok(afterTurn.every((value, i) => Math.abs(value - focus[i]) < 0.12),
       `Board focus moved from ${focus} to ${afterTurn}`);
-    assert.equal((await api(context, base)).me.position, '16,11');
+    assert.equal((await api(context, base)).me.position, cell(sx, sy));
     await stage.screenshot({ path: screenshots + '/tabletop-' + device + '-rotated.png', animations: 'disabled' });
 
     await page.evaluate(() => {
@@ -473,10 +475,114 @@ test('tabletop camera keeps a real doorway selectable after pan, zoom, and rotat
     assert.equal(result.ok(), true);
     assert.deepEqual((await result.json()).me.travel.path, [doorway]);
     await target.waitFor({ state: 'detached' });
+    await page.locator('.stage.walking').waitFor({ state: 'hidden' });
     assert.equal((await api(context, base)).me.position, doorway);
     assert.ok(await page.evaluate(() => new Set(window.walkPoses).size >= 3), 'piece traverses intermediate poses');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
     assert.deepEqual(errors, []);
     await context.close();
   }
+});
+
+test('mobile Fog of War strips coordinates and markers, including after refresh and a conference', { timeout: 155_000 }, async t => {
+  await mkdir(screenshots, { recursive: true });
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const contexts = await Promise.all(Array.from({ length: 6 }, (_, i) => browser.newContext(i === 0
+    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+    : {})));
+  await Promise.all(contexts.map(context => api(context, '/api/auth/local', {})));
+  const created = await api(contexts[0], '/api/lobbies', {});
+  const path = '/api/lobbies/' + created.code;
+  const read = seat => api(contexts[seat], path);
+  const act = async (seat, action, params = {}) => {
+    const state = await read(seat);
+    return api(contexts[seat], path + '/action', { ...params, action, epoch: state.epoch, seq: state.me.seq });
+  };
+  for (let seat = 0; seat < contexts.length; seat++) {
+    if (seat) await api(contexts[seat], path + '/join', {});
+    await act(seat, 'ready', { ready: true });
+  }
+  const started = await act(0, 'start');
+  assert.deepEqual([started.map.width, started.map.height], [35, 33]);
+  const viewer = await contexts[0].newPage();
+  const errors = [];
+  viewer.on('pageerror', error => errors.push(error.message));
+  const open = origin + '/?lobby=' + created.code;
+  await viewer.goto(open);
+  await viewer.locator('.stage').waitFor();
+  const runnerSeat = 4;
+  const runner = started.players[runnerSeat].id;
+  const token = viewer.locator(`.piece[data-player="${runner}"]`);
+  const self = viewer.locator('.piece.mine');
+  const graph = makeBoard(EXPANDED_MAP);
+  assert.ok(started.players[runnerSeat].position);
+  await token.waitFor({ state: 'attached' });
+  await self.waitFor({ state: 'attached' });
+  await contexts[0].setOffline(true);
+  await token.waitFor({ state: 'detached' });
+  await self.waitFor({ state: 'attached' });
+  await contexts[0].setOffline(false);
+  await token.waitFor({ state: 'attached' });
+
+  const advance = async state => {
+    await act(state.players.findIndex(p => p.id === state.active), 'end');
+    return read(0);
+  };
+  let observed = started;
+  for (let turn = 0; turn < 35 && Object.hasOwn(observed.players[runnerSeat], 'position'); turn++) {
+    assert.equal(observed.phase, 'turn');
+    if (observed.active === runner) {
+      const rolled = await act(runnerSeat, 'roll');
+      const viewerSight = graph.awareness(observed.me.position, observed.routing, observed.passageOpen);
+      const [sx, sy] = observed.me.position.split(',').map(Number);
+      const distance = to => {
+        const [x, y] = to.split(',').map(Number);
+        return Math.abs(x - sx) + Math.abs(y - sy);
+      };
+      const destinations = Object.keys(rolled.me.routes).filter(to => !graph.roomAt(to));
+      const hidden = destinations.find(to => !viewerSight.has(to));
+      const best = hidden ?? destinations.sort((a, b) => distance(b) - distance(a))[0];
+      if (best) await act(runnerSeat, 'move', { to: best });
+    }
+    observed = await advance(observed);
+  }
+  const blind = await read(0);
+  assert.equal(Object.hasOwn(blind.players[runnerSeat], 'position'), false);
+  assert.equal(Object.hasOwn(blind.players[runnerSeat], 'piece'), false);
+  assert.equal(blind.me.travel, null);
+  const actualLocation = (await read(runnerSeat)).me.position;
+  assert.equal(typeof actualLocation, 'string');
+  assert.notEqual(actualLocation, started.players[runnerSeat].position);
+  await token.waitFor({ state: 'detached' });
+  await self.waitFor({ state: 'attached' });
+  await viewer.reload();
+  await self.waitFor({ state: 'attached' });
+  assert.equal(await token.count(), 0);
+  assert.equal(Object.hasOwn((await read(0)).players[runnerSeat], 'position'), false);
+  await viewer.locator('.stage').screenshot({ path: screenshots + '/expanded-hq-mobile.png' });
+
+  let status = await read(0);
+  while (status.phase === 'turn') status = await advance(status);
+  assert.equal(status.phase, 'discussion');
+  assert.equal(status.players[runnerSeat].position, actualLocation);
+  await token.waitFor({ state: 'attached' });
+  assert.equal((await read(0)).players.filter(p => p.position).length, 6);
+  await viewer.locator('.stage').screenshot({ path: screenshots + '/expanded-hq-conference.png' });
+  await wait(Math.max(status.deadline - Date.now() + 250, 50));
+  status = await read(0);
+  assert.equal(status.phase, 'voting');
+  status = await act(0, 'vote', { target: runner });
+  await wait(Math.max(status.deadline - Date.now() + 250, 50));
+  status = await read(0);
+  assert.equal(status.phase, 'testimony');
+  assert.equal(status.conference.witness, runner);
+  await act(runnerSeat, 'testify');
+  status = await read(0);
+  assert.equal(status.phase, 'turn');
+  assert.equal(Object.hasOwn(status.players[runnerSeat], 'position'), false);
+  await token.waitFor({ state: 'detached' });
+  await self.waitFor({ state: 'attached' });
+  assert.equal(await viewer.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+  assert.deepEqual(errors, []);
 });

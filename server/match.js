@@ -89,7 +89,7 @@ function start(state, player, config, now, random, equipped) {
     });
   }
   Object.assign(state, {
-    matchId: crypto.randomUUID(), turn: 0, rounds: 0, completedTurns: 0, routing: 'A', passageOpen: true,
+    matchId: crypto.randomUUID(), boardId: config.map.id, turn: 0, rounds: 0, completedTurns: 0, routing: 'A', passageOpen: true,
     lighting: null, library, solution, queue: [], testimony: [], exposedHands: [], conference: null,
     result: null,
   });
@@ -212,7 +212,7 @@ function roomActions(state, player, board) {
   return actions;
 }
 
-function performRoomAction(state, player, board, config, action, die, random) {
+function performRoomAction(state, player, board, action, die, random) {
   requireRule(roomActions(state, player, board).includes(action), 'That room action is unavailable.');
   const result = die();
   state.acted = true;
@@ -232,7 +232,7 @@ function performRoomAction(state, player, board, config, action, die, random) {
     state.passageOpen = !state.passageOpen;
     player.feedback += state.passageOpen ? 'Secret passages opened.' : 'Secret passages locked.';
   } else {
-    state.lighting = { wing: action, expiresAtTurn: state.completedTurns + config.spotlightTurns };
+    state.lighting = { wing: action, expiresAtTurn: state.completedTurns + state.players.length };
     player.feedback += `${action} wing illuminated.`;
   }
 }
@@ -283,7 +283,7 @@ export function applyAction(state, subject, command, config, board, now, { die =
         p.ready = Boolean(p.bot);
       }
       for (const key of ['result', 'solution', 'library', 'queue', 'testimony', 'exposedHands', 'travel',
-        'lighting', 'conference', 'matchId', 'rounds', 'routing', 'passageOpen', 'turn', 'die']) delete state[key];
+        'lighting', 'conference', 'matchId', 'boardId', 'rounds', 'routing', 'passageOpen', 'turn', 'die']) delete state[key];
       setPhase(state, 'lobby', null);
       break;
     case 'roll':
@@ -303,7 +303,7 @@ export function applyAction(state, subject, command, config, board, now, { die =
       break;
     }
     case 'room':
-      performRoomAction(state, player, board, config, command.option, die, random);
+      performRoomAction(state, player, board, command.option, die, random);
       break;
     case 'end':
       requireRule(state.phase === 'turn' && activePlayer(state) === player, 'It is not your turn.');
@@ -351,8 +351,12 @@ export function viewMatch(state, identity, config, board) {
   const me = findPlayer(state, identity.subject);
   requireRule(me, 'Join this lobby first.', 403);
   const lobby = state.phase === 'lobby';
+  const conference = isConference(state);
+  const authorized = !lobby && !conference
+    ? board.awareness(me.position, state.routing, state.passageOpen, state.lighting?.wing)
+    : null;
   const players = state.players.map(p => {
-    const visible = !lobby && (p === me || board.visible(me.position, p.position, state.routing, state.lighting?.wing));
+    const visible = !lobby && (conference || authorized.has(p.position));
     return {
       id: p.id, name: p.name, character: p.character, ready: p.ready, bot: Boolean(p.bot), host: p.subject === state.host,
       ...(visible && { position: p.position, ...(p.piece && { piece: p.piece }) }),
@@ -385,7 +389,7 @@ export function viewMatch(state, identity, config, board) {
     publicCase: { testimony: state.testimony.map(({ player, text }) => ({ player, text })), hands: state.exposedHands },
     result: state.result,
   });
-  if (isConference(state)) {
+  if (conference) {
     const { chat, votes, witness } = state.conference;
     view.conference = { chat, witness, voted: Object.hasOwn(votes, me.id) };
     if (witness === me.id) mine.testimonyChoices = testimonyChoices(state, me).map(publicClue);

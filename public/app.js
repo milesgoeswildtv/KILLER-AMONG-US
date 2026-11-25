@@ -350,13 +350,24 @@ function accept(next) {
   else renderDesk();
 }
 
+function clearUnconfirmedLocations() {
+  if (!view?.matchId || !view.players.some(p => p.id !== view.me.id && p.position)) return;
+  accept({ ...view, players: view.players.map(({ position, piece, ...player }) =>
+    player.id === view.me.id ? { ...player, position, ...(piece && { piece }) } : player) });
+}
+
+window.addEventListener('offline', clearUnconfirmedLocations);
+
 function processError(error) {
   if (error.status === 401 && session?.player) {
     session.player = null;
     renderAccount();
     returnHome(true);
     notify('Your session expired. Sign in to recover your seat.');
-  } else notify(error.message || 'The connection was interrupted.');
+  } else {
+    if (!error.status || error.status >= 500) clearUnconfirmedLocations();
+    notify(error.message || 'The connection was interrupted.');
+  }
 }
 
 async function send(action, params = {}) {
@@ -368,8 +379,9 @@ async function send(action, params = {}) {
     if (viewGeneration !== generation) return false;
     if (next.left) returnHome();
     else {
-      if (action === 'move') await board.animate(next.me.travel);
-      if (viewGeneration === generation) accept(next);
+      const travel = action === 'move' ? board.animate(next.me.travel) : null;
+      accept(next);
+      await travel;
     }
     return true;
   } catch (error) {
