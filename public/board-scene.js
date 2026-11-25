@@ -270,7 +270,7 @@ export class BoardScene {
     ctx.transform(...camera.matrix);
     this.floor ??= this.createFloor();
     ctx.drawImage(this.floor, 0, 0, width, height);
-    for (const key of view.lights?.tiles ?? []) floorTile(ctx, key, '#fbda7180', null, 0);
+    for (const key of view.lights?.tiles ?? []) floorTile(ctx, key, '#ffcf64bb', '#fff0b4bb', 0.025);
     for (const key of walking ? [] : Object.keys(view.me.routes)) floorTile(ctx, key, '#5cc79821', '#a3e8b47f', 0.07);
     for (const key of route) floorTile(ctx, key, '#9fe9b295', '#dbfbd9bb', 0.06);
     for (const edge of this.thresholds) threshold(ctx, edge, isOpen(edge, view.routing));

@@ -17,7 +17,6 @@ const messages = {
 const phaseNames = { discussion: 'Discussion', voting: 'Voting', testimony: 'Testimony' };
 const actionLabels = {
   search: 'Search room', routing: 'Flip switch · doors', passages: 'Flip switch · passages',
-  WEST: 'Spotlight · West Wing', EAST: 'Spotlight · East Wing',
 };
 let session;
 let view;
@@ -234,12 +233,18 @@ function turnControls() {
   if (mine) {
     const destinations = Object.entries(view.me.routes);
     const die = view.me.die;
+    const wings = view.me.actions.filter(option => option === 'WEST' || option === 'EAST');
     output.push(el('div', { class: 'turn-actions' },
       die ? el('p', { class: 'die-result' }, el('b', {}, String(die)),
         destinations.length ? 'Choose a highlighted tile or a destination below.' : 'Movement roll')
         : button('Roll movement die', () => send('roll'), 'button primary'),
       destinations.length ? movementForm(destinations) : null,
-      ...view.me.actions.map(option => button(actionLabels[option], () => send('room', { option }), 'button')),
+      ...view.me.actions.filter(option => Object.hasOwn(actionLabels, option))
+        .map(option => button(actionLabels[option], () => send('room', { option }), 'button')),
+      wings.length ? el('fieldset', { class: 'flood-controls' }, el('legend', {}, 'Flood Lights'),
+        el('p', { class: 'muted' }, 'Roll 1 or 6 to light a wing for one player cycle.'),
+        el('div', { class: 'flood-options' }, wings.map((option) =>
+          button(option === 'WEST' ? 'West Wing' : 'East Wing', () => send('room', { option }))))) : null,
       button('End turn', () => send('end'), 'button')));
   } else {
     output.push(el('p', { class: 'muted' }, 'Review your casebook while you wait for your turn.'));
@@ -351,8 +356,8 @@ function accept(next) {
 }
 
 function clearUnconfirmedLocations() {
-  if (!view?.matchId || !view.players.some(p => p.id !== view.me.id && p.position)) return;
-  accept({ ...view, players: view.players.map(({ position, piece, ...player }) =>
+  if (!view?.matchId || (!view.lights && !view.players.some(p => p.id !== view.me.id && p.position))) return;
+  accept({ ...view, lights: null, players: view.players.map(({ position, piece, ...player }) =>
     player.id === view.me.id ? { ...player, position, ...(piece && { piece }) } : player) });
 }
 

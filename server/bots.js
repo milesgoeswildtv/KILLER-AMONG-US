@@ -62,7 +62,7 @@ export function advanceMatch(state, config, board, now, rules = {}) {
   const next = nextBotAt(state);
   if (next === null || now < next) return false;
   const random = rules.random ?? randomInt;
-  const project = bot => viewMatch(state, bot, config, board);
+  const project = bot => viewMatch(state, bot, config, board, now);
   const act = (bot, action, fields = {}) => {
     applyAction(state, bot.subject, { action, seq: bot.seq, epoch: state.epoch, ...fields }, config, board, now, rules);
     return project(bot);

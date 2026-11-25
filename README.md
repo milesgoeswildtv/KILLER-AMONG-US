@@ -37,7 +37,9 @@ The hosted project has clients for Poker and SHYST. KILLER AMONG US needs its ow
 
 New matches use the expanded 35×33 Headquarters. Each active doorway has at least seven walkable steps between its exterior tile and the exterior tile of any other room’s active entrance on A and B, with passages excluded. Both settings connect all 1,023 playable tiles. Existing matches retain their original 29×27 map until the next match begins.
 
-The server sends positions only for the viewing player and opponents they can see. Awareness reaches six legal spaces through active doors and stops between room interiors. Secret passages are movement shortcuts. Conferences temporarily show all positions. Back Office lighting lights two floor chokepoints on a wing until the current player’s next turn. The board shows a short pulse on an authorized token when it enters the lights. A failed lighting attempt stays private.
+The server sends positions only for the viewing player and opponents they can see. Awareness reaches six legal spaces through active doors and stops between room interiors. Secret passages are movement shortcuts. Conferences temporarily show all positions.
+
+From the Back Office, choose **West Wing** or **East Wing** to roll a separate D6 for **Flood Lights**. A 1 or 6 lights the chosen wing’s two chokepoints and announces the activation to everyone. Other rolls return private feedback. Each success replaces the previous lighting and starts a full player cycle. The board displays how many completed turns remain, including the activating turn, and conference phases do not consume any turns. Standing on a lit tile reveals your token to everyone. A move into a light zone can show a brief **PLAYER EXPOSED** alert with no player ID or coordinates. Fog of War applies again as soon as you leave the lit tiles.
 
 The D6 and turn timer stay in use. The shortest normal corridor increases from four to seven steps, which raises the expected crossing from about 1.59 to 2.52 rolls on an unobstructed route.
 

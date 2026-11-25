@@ -40,6 +40,23 @@ function at(element, x, y) {
   element.style.transform = `translate3d(${x}px,${y}px,0)`;
 }
 
+function signal(className) {
+  const text = el('span', { class: className });
+  const node = el('div', { role: 'status', 'aria-atomic': 'true' }, text);
+  let id;
+  let timer;
+  return {
+    node,
+    update(notice, message) {
+      if (id === notice?.id) return;
+      id = notice?.id;
+      clearTimeout(timer);
+      text.textContent = notice ? message : '';
+      if (notice) timer = setTimeout(() => { text.textContent = ''; }, notice.remainingMs);
+    },
+  };
+}
+
 export class Board {
   constructor(view, move) {
     this.map = view.map;
@@ -53,7 +70,10 @@ export class Board {
     const canvas = el('canvas', { class: 'tabletop-surface', 'aria-hidden': 'true' });
     this.hits = el('div', { class: 'hit-plane', 'aria-hidden': 'true' });
     this.sprites = el('div', { class: 'tabletop-layer', 'aria-hidden': 'true' });
-    this.stage = el('div', { class: 'stage', 'aria-label': 'Navigable Headquarters board' }, canvas, this.hits, this.sprites);
+    this.lightActivation = signal('flood-announcement');
+    this.lightExposure = signal('flood-exposure');
+    this.stage = el('div', { class: 'stage', 'aria-label': 'Navigable Headquarters board' }, canvas, this.hits, this.sprites,
+      el('div', { class: 'flood-alerts' }, this.lightActivation.node, this.lightExposure.node));
     this.scene = new BoardScene(this.map, canvas, () => {
       this.sceneDirty = true;
       this.invalidate();
@@ -65,6 +85,7 @@ export class Board {
     });
 
     this.status = el('span', { class: 'board-summary' });
+    this.floodStatus = el('div', { class: 'flood-status' });
     this.zoom = el('span', { class: 'zoom-value' });
     const rotate = direction => {
       this.camera.turn(direction, performance.now(), this.motion.matches);
@@ -73,6 +94,7 @@ export class Board {
     this.root = el('section', { class: 'board-panel', 'aria-label': 'Full Tilt Headquarters' },
       el('header', { class: 'board-header' }, el('div', {},
         el('span', { class: 'kicker' }, 'THE BOARD'), el('h2', {}, 'Full Tilt HQ')), this.status),
+      this.floodStatus,
       this.stage,
       el('footer', { class: 'board-footer' },
         el('div', { class: 'legend' }, el('span', { class: 'legend-dot legal' }), 'Legal destination',
@@ -112,13 +134,22 @@ export class Board {
     this.resize.disconnect();
     cancelAnimationFrame(this.frame);
     this.finishWalk();
+    this.lightActivation.update(null);
+    this.lightExposure.update(null);
   }
 
   update(view) {
     this.view = view;
     this.status.textContent = 'Doors ' + view.routing + ' · Passages ' + (view.passageOpen ? 'open' : 'locked');
-    if (view.lights) this.status.textContent += ' · ' + view.lights.wing + ' lit';
     this.status.title = this.status.textContent;
+    const { lights } = view;
+    const wing = lights?.wing === 'WEST' ? 'West Wing' : 'East Wing';
+    const turns = lights?.turnsRemaining;
+    this.floodStatus.textContent = lights
+      ? `Flood Lights · ${wing} · ${turns} ${turns === 1 ? 'turn' : 'turns'} left`
+      : '';
+    this.lightActivation.update(lights?.activation, `FLOOD LIGHTS ACTIVATED · ${wing}`);
+    this.lightExposure.update(lights?.exposure, 'PLAYER EXPOSED');
     const keys = Object.keys(view.me.routes);
     const signature = JSON.stringify(view.me.routes);
     if (signature !== this.routeSignature) {
@@ -136,7 +167,7 @@ export class Board {
     }
 
     const visible = view.players.filter(player => player.position);
-    const litTiles = new Set(view.lights?.tiles);
+    const litTiles = new Set(lights?.tiles);
     for (const [id, marker] of this.markers) {
       if (!visible.some(player => player.id === id)) {
         marker.node.remove();
