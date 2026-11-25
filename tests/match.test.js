@@ -149,7 +149,7 @@ test('Control Room failures are private and both global switches work', () => {
   f.state.players[1].position = '10,4';
   f.state.players[2].position = '6,4';
   const outside = f.view(1);
-  assert.equal(outside.players[2].position, '6,4');
+  assert.equal(outside.players[2].position, undefined);
   f.act(0, 'room', { option: 'routing' }, { die: () => 2 });
   assert.deepEqual(f.view(1), outside);
   for (const option of ['routing', 'passages', 'passages']) {
@@ -227,7 +227,7 @@ test('hidden movement and searches leave the observer snapshot unchanged; confer
   assert.equal(Object.hasOwn(f.view(0).players[1], 'position'), false);
 });
 
-test('a secret passage changes a sighting only when the player emerges near the observer', () => {
+test('secret passages remain legal movement shortcuts without disclosing the destination', () => {
   const f = fixture();
   f.start();
   f.state.players[0].position = '5,4';
@@ -239,8 +239,49 @@ test('a secret passage changes a sighting only when the player emerges near the 
   f.state.passageOpen = true;
   assert.equal(f.view(1).players[0].position, undefined);
   f.act(0, 'move', { to: '32,30' });
-  assert.equal(f.view(1).players[0].position, '32,30');
+  assert.equal(f.view(0).me.position, '32,30');
+  assert.equal(f.view(1).players[0].position, undefined);
   assert.equal(f.view(1).me.travel, null);
+});
+
+test('ordinary tokens stay private in adjacent spaces, on the same tile, and in a shared room', () => {
+  const f = fixture();
+  f.start();
+  f.state.players[0].position = '10,10';
+  f.state.players[1].position = '11,10';
+  f.state.players[1].piece = '/private-piece.webp';
+  f.act(0, 'roll');
+  const privateView = f.view(0);
+  assert.ok(board.awareness('10,10', 'A', true).has('11,10'));
+  assert.deepEqual(privateView.me.routes['11,10'], ['11,10']);
+  assert.equal(Object.hasOwn(privateView.players[1], 'position'), false);
+  assert.equal(Object.hasOwn(privateView.players[1], 'piece'), false);
+  f.state.players[1].position = '12,10';
+  assert.deepEqual(f.view(0), privateView);
+  f.state.players[1].position = '11,10';
+  f.act(0, 'move', { to: '11,10' });
+  assert.equal(f.view(0).me.position, '11,10');
+  assert.equal(f.view(0).players[1].position, undefined);
+  assert.equal(f.view(1).players[0].position, undefined);
+  f.state.players[0].position = '19,16';
+  f.state.players[1].position = '19,17';
+  assert.ok(board.awareness('19,16', 'A', true).has('19,17'));
+  assert.equal(f.view(0).players[1].position, undefined);
+  assert.equal(f.view(1).players[0].position, undefined);
+});
+
+test('a visible Flood Light occupant still blocks ending a move on that corridor tile', () => {
+  const f = fixture();
+  f.start();
+  f.state.players[0].position = '5,13';
+  f.state.players[1].position = '5,12';
+  f.act(0, 'roll');
+  assert.ok(f.view(0).me.routes['5,12']);
+  f.state.lighting = { wing: 'WEST', expiresAtTurn: 6 };
+  assert.equal(f.view(0).players[1].position, '5,12');
+  assert.equal(f.view(0).me.routes['5,12'], undefined);
+  assert.deepEqual(f.view(0).me.routes['5,11'], ['5,12', '5,11']);
+  assert.throws(() => f.act(0, 'move', { to: '5,12' }), /legal destination/);
 });
 
 test('lighting is private on failure, reveals current occupants only, replaces the wing and expires in one player cycle', () => {
@@ -327,7 +368,8 @@ test('a lit corridor crossing gives each player the same anonymous pulse without
   const pulse = { id: 1, remainingMs: 2800 };
   for (let seat = 0; seat < 6; seat++) assert.deepEqual(f.view(seat).lights.exposure, pulse);
   assert.ok(f.view(1).me.travel.path.includes('5,10'));
-  assert.equal(f.view(2).players[1].position, '5,13'); // Still within ordinary awareness.
+  assert.ok(board.awareness('5,7', 'A', true).has('5,13'));
+  assert.equal(f.view(2).players[1].position, undefined);
   assert.equal(f.view(3).players[1].position, undefined);
   assert.equal(f.view(3).me.travel, null);
   assert.equal(f.view(3, 4800).lights.exposure, null);

@@ -485,7 +485,7 @@ test('tabletop camera keeps a real doorway selectable after pan, zoom, and rotat
   }
 });
 
-test('mobile Fog of War strips coordinates and markers, including after refresh and a conference', { timeout: 155_000 }, async t => {
+test('independent lanterns and server concealment persist through movement, refresh and a conference', { timeout: 165_000 }, async t => {
   await mkdir(screenshots, { recursive: true });
   const browser = await chromium.launch({ executablePath, headless: true });
   t.after(() => browser.close());
@@ -506,70 +506,110 @@ test('mobile Fog of War strips coordinates and markers, including after refresh 
   }
   const started = await act(0, 'start');
   assert.deepEqual([started.map.width, started.map.height], [35, 33]);
-  const viewer = await contexts[0].newPage();
-  const errors = [];
-  viewer.on('pageerror', error => errors.push(error.message));
-  const open = origin + '/?lobby=' + created.code;
-  await viewer.goto(open);
-  await viewer.locator('.stage').waitFor();
   const runnerSeat = 4;
+  const [viewer, second] = await Promise.all([contexts[0].newPage(), contexts[runnerSeat].newPage()]);
+  const errors = [];
+  const open = origin + '/?lobby=' + created.code;
+  await Promise.all([viewer, second].map(async page => {
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(open);
+    await page.locator('.stage').waitFor();
+    await page.waitForFunction(() => document.querySelector('.hit-plane').style.transform.startsWith('matrix'));
+    await page.waitForLoadState('networkidle');
+  }));
   const runner = started.players[runnerSeat].id;
   const token = viewer.locator(`.piece[data-player="${runner}"]`);
   const self = viewer.locator('.piece.mine');
   const graph = makeBoard(EXPANDED_MAP);
-  assert.ok(started.players[runnerSeat].position);
-  await token.waitFor({ state: 'attached' });
-  await self.waitFor({ state: 'attached' });
-  await contexts[0].setOffline(true);
-  await token.waitFor({ state: 'detached' });
-  await self.waitFor({ state: 'attached' });
-  await contexts[0].setOffline(false);
-  await token.waitFor({ state: 'attached' });
+  const peer = await read(runnerSeat);
+  assert.ok(graph.neighbors(started.me.position, started.routing, false).includes(peer.me.position));
+  assert.equal(Object.hasOwn(started.players[runnerSeat], 'position'), false);
+  assert.equal(Object.hasOwn(peer.players[0], 'position'), false);
+  assert.equal(await token.count(), 0);
+  for (const page of [viewer, second]) assert.equal(await page.locator('.piece').count(), 1);
+
+  const sample = (page, points) => page.evaluate(points => {
+    const canvas = document.querySelector('.tabletop-surface');
+    const matrix = new DOMMatrix(getComputedStyle(document.querySelector('.hit-plane')).transform);
+    const ctx = canvas.getContext('2d');
+    return points.map(([x, y]) => {
+      const point = matrix.transformPoint(new DOMPoint((x - 0.5) * 32, (y - 0.5) * 32));
+      const pixels = ctx.getImageData(Math.round(point.x * canvas.width / canvas.clientWidth),
+        Math.round(point.y * canvas.height / canvas.clientHeight), 1, 1).data;
+      return Math.round(0.21 * pixels[0] + 0.72 * pixels[1] + 0.07 * pixels[2]);
+    });
+  }, points);
+  const points = [[19, 14], [18, 14], [10, 10], [6, 4], [19, 12]];
+  const [hostLight, peerLight] = await Promise.all([sample(viewer, points), sample(second, points)]);
+  // Compare the same floor points between sessions. Nearby furniture and the
+  // original floor texture can be brighter than the tile under a token.
+  assert.ok(hostLight[0] - hostLight[1] > peerLight[0] - peerLight[1] + 8, JSON.stringify({ hostLight, peerLight }));
+  assert.ok(hostLight[2] < 23 && hostLight[3] > hostLight[2] + 4, JSON.stringify(hostLight));
+  assert.ok(hostLight[0] > hostLight[2] + 38, JSON.stringify(hostLight));
+  const shape = await viewer.evaluate(async () => {
+    const { BoardLighting } = await import('/board-lighting.js');
+    const floor = new BoardLighting({ width: 20, height: 20, rooms: {} }, []);
+    floor.update([10, 10], [1, 0], 'A', 0);
+    return [[13, 10], [7, 10], [10, 13], [10, 7]].map(([x, y]) => floor.sample(x, y));
+  });
+  assert.ok(new Set(shape).size >= 3 && shape[0] > shape[1] + 0.15, JSON.stringify(shape));
+  await Promise.all([viewer, second].map((page, i) =>
+    page.locator('.stage').screenshot({ path: screenshots + `/lantern-session-${i + 1}.png` })));
+
+  const movement = viewer.waitForResponse(response => response.url().endsWith('/action') &&
+    response.request().postDataJSON()?.action === 'move');
+  await viewer.getByRole('button', { name: 'Roll movement die' }).tap();
+  await viewer.locator('.movement-die.throwing .die-cube').waitFor();
+  const rolled = await read(0);
+  assert.equal(await viewer.locator('.die-cube').getAttribute('data-value'), String(rolled.me.die));
+  const destinationTile = '19,13';
+  const target = viewer.locator(`[data-tile="${destinationTile}"]`);
+  await target.tap();
+  assert.equal((await (await movement).json()).me.position, destinationTile);
+  await target.waitFor({ state: 'detached' });
+  await viewer.locator('.stage.walking').waitFor({ state: 'hidden' });
+  const movedLight = await sample(viewer, points);
+  assert.ok(movedLight[4] > hostLight[4] + 8 && movedLight[0] < hostLight[0], JSON.stringify({ movedLight, hostLight }));
+  const unaffected = await sample(second, points);
+  assert.ok(unaffected.every((value, index) => Math.abs(value - peerLight[index]) < 5), JSON.stringify({ unaffected, peerLight }));
+  await viewer.getByRole('button', { name: 'Center on your piece' }).tap();
+  await viewer.locator('.stage').screenshot({ path: screenshots + '/lantern-after-move-mobile.png' });
+  await viewer.getByRole('button', { name: 'Fit', exact: true }).tap();
 
   const advance = async state => {
     await act(state.players.findIndex(p => p.id === state.active), 'end');
     return read(0);
   };
-  let observed = started;
-  for (let turn = 0; turn < 35 && Object.hasOwn(observed.players[runnerSeat], 'position'); turn++) {
-    assert.equal(observed.phase, 'turn');
-    if (observed.active === runner) {
-      const rolled = await act(runnerSeat, 'roll');
-      const viewerSight = graph.awareness(observed.me.position, observed.routing, observed.passageOpen);
-      const [sx, sy] = observed.me.position.split(',').map(Number);
-      const distance = to => {
-        const [x, y] = to.split(',').map(Number);
-        return Math.abs(x - sx) + Math.abs(y - sy);
-      };
-      const destinations = Object.keys(rolled.me.routes).filter(to => !graph.roomAt(to));
-      const hidden = destinations.find(to => !viewerSight.has(to));
-      const best = hidden ?? destinations.sort((a, b) => distance(b) - distance(a))[0];
-      if (best) await act(runnerSeat, 'move', { to: best });
-    }
-    observed = await advance(observed);
-  }
+  let observed = await read(0);
+  while (observed.active !== runner) observed = await advance(observed);
+  await act(runnerSeat, 'roll');
+  await act(runnerSeat, 'move', { to: started.me.position });
   const blind = await read(0);
   assert.equal(Object.hasOwn(blind.players[runnerSeat], 'position'), false);
   assert.equal(Object.hasOwn(blind.players[runnerSeat], 'piece'), false);
   assert.equal(blind.me.travel, null);
   const actualLocation = (await read(runnerSeat)).me.position;
-  assert.equal(typeof actualLocation, 'string');
-  assert.notEqual(actualLocation, started.players[runnerSeat].position);
+  assert.equal(actualLocation, started.me.position);
+  assert.ok(graph.awareness(blind.me.position, blind.routing, false).has(actualLocation));
   await token.waitFor({ state: 'detached' });
   await self.waitFor({ state: 'attached' });
   await viewer.reload();
   await self.waitFor({ state: 'attached' });
   assert.equal(await token.count(), 0);
   assert.equal(Object.hasOwn((await read(0)).players[runnerSeat], 'position'), false);
-  await viewer.locator('.stage').screenshot({ path: screenshots + '/expanded-hq-mobile.png' });
 
   let status = await read(0);
   while (status.phase === 'turn') status = await advance(status);
   assert.equal(status.phase, 'discussion');
   assert.equal(status.players[runnerSeat].position, actualLocation);
   await token.waitFor({ state: 'attached' });
+  await contexts[0].setOffline(true);
+  await token.waitFor({ state: 'detached' });
+  await self.waitFor({ state: 'attached' });
+  await contexts[0].setOffline(false);
+  await token.waitFor({ state: 'attached' });
   assert.equal((await read(0)).players.filter(p => p.position).length, 6);
-  await viewer.locator('.stage').screenshot({ path: screenshots + '/expanded-hq-conference.png' });
+  await viewer.locator('.stage').screenshot({ path: screenshots + '/lantern-conference-mobile.png' });
   await wait(Math.max(status.deadline - Date.now() + 250, 50));
   status = await read(0);
   assert.equal(status.phase, 'voting');
@@ -706,6 +746,34 @@ test('Back Office Flood Lights announce activation and anonymous exposure on des
   await mobile.reload();
   await mobile.locator('.piece.mine').waitFor({ state: 'attached' });
   assert.equal(await token(mobile).count(), 0);
+  let relit;
+  for (let attempt = 0; attempt < 10 && !relit; attempt++) {
+    await act(0, 'roll');
+    relit = (await act(0, 'room', { option: 'WEST' })).lights;
+    if (relit) break;
+    for (const seat of [0, 1, 2, 3, 4, 5]) await act(seat, 'end');
+    let state = await read(0);
+    for (const phase of ['discussion', 'voting']) {
+      if (state.phase !== phase) break;
+      await wait(Math.max(50, state.deadline - Date.now() + 200));
+      state = await read(0);
+    }
+    if (state.phase === 'testimony') {
+      await act(state.players.findIndex(player => player.id === state.conference.witness), 'testify');
+    }
+  }
+  assert.ok(relit, 'the West Wing lights up again with the runner standing on a lit tile');
+  await Promise.all(viewers.map(page => token(page).and(page.locator('.exposed')).waitFor({ state: 'attached' })));
+  await act(0, 'end');
+  await act(1, 'roll');
+  await act(1, 'move', { to: approach });
+  for (const watcher of [2, 3]) {
+    const state = await read(watcher);
+    assert.equal(state.lights.wing, 'WEST');
+    assert.equal(state.lights.turnsRemaining, 5);
+    assert.equal(Object.hasOwn(state.players[1], 'position'), false);
+  }
+  await Promise.all(viewers.map(page => token(page).waitFor({ state: 'detached' })));
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
   assert.deepEqual(errors, []);
 });

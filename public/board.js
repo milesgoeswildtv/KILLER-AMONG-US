@@ -3,8 +3,9 @@ import { BoardScene } from './board-scene.js';
 import { button, el, roomNames } from './ui.js';
 
 const HIT_SIZE = 32;
-const STEP_MS = 138;
+const STEP_MS = 158;
 const DRAG_THRESHOLD = 5;
+const LANTERN_TICK = 140;
 
 function cameraButton(text, label, action, className = 'icon-button') {
   let press;
@@ -66,14 +67,16 @@ export class Board {
     this.markers = new Map();
     this.pointers = new Map();
     this.route = [];
+    this.lanternHeading = [0.8, 0.6];
 
     const canvas = el('canvas', { class: 'tabletop-surface', 'aria-hidden': 'true' });
     this.hits = el('div', { class: 'hit-plane', 'aria-hidden': 'true' });
     this.sprites = el('div', { class: 'tabletop-layer', 'aria-hidden': 'true' });
     this.lightActivation = signal('flood-announcement');
     this.lightExposure = signal('flood-exposure');
+    this.infrastructure = signal('board-event');
     this.stage = el('div', { class: 'stage', 'aria-label': 'Navigable Headquarters board' }, canvas, this.hits, this.sprites,
-      el('div', { class: 'flood-alerts' }, this.lightActivation.node, this.lightExposure.node));
+      el('div', { class: 'board-alerts' }, this.lightActivation.node, this.lightExposure.node, this.infrastructure.node));
     this.scene = new BoardScene(this.map, canvas, () => {
       this.sceneDirty = true;
       this.invalidate();
@@ -126,19 +129,28 @@ export class Board {
       this.invalidate();
     });
     this.resize.observe(this.stage);
+    this.viewport = new IntersectionObserver(([entry]) => { this.onScreen = entry.isIntersecting; });
+    this.viewport.observe(this.stage);
+    this.flicker = setInterval(() => {
+      if (this.onScreen && !document.hidden && !this.motion.matches) this.invalidate();
+    }, LANTERN_TICK);
     this.update(view);
   }
 
   disconnect() {
     this.disconnected = true;
     this.resize.disconnect();
+    this.viewport.disconnect();
+    clearInterval(this.flicker);
     cancelAnimationFrame(this.frame);
     this.finishWalk();
     this.lightActivation.update(null);
     this.lightExposure.update(null);
+    this.infrastructure.update(null);
   }
 
   update(view) {
+    const previous = this.view;
     this.view = view;
     this.status.textContent = 'Doors ' + view.routing + ' · Passages ' + (view.passageOpen ? 'open' : 'locked');
     this.status.title = this.status.textContent;
@@ -150,6 +162,12 @@ export class Board {
       : '';
     this.lightActivation.update(lights?.activation, `FLOOD LIGHTS ACTIVATED · ${wing}`);
     this.lightExposure.update(lights?.exposure, 'PLAYER EXPOSED');
+    if (previous) {
+      const event = view.phase === 'discussion' && previous.phase === 'turn' ? 'CASE CONFERENCE'
+        : view.routing !== previous.routing ? `DOORS REROUTED · ${view.routing}`
+          : view.passageOpen !== previous.passageOpen ? `SECRET PASSAGES ${view.passageOpen ? 'OPEN' : 'LOCKED'}` : null;
+      if (event) this.infrastructure.update({ id: view.epoch + event, remainingMs: 2800 }, event);
+    }
     const keys = Object.keys(view.me.routes);
     const signature = JSON.stringify(view.me.routes);
     if (signature !== this.routeSignature) {
@@ -166,7 +184,8 @@ export class Board {
       }));
     }
 
-    const visible = view.players.filter(player => player.position);
+    const visible = [view.players.find(player => player.id === view.me.id),
+      ...view.players.filter(player => player.id !== view.me.id && player.position)];
     const litTiles = new Set(lights?.tiles);
     for (const [id, marker] of this.markers) {
       if (!visible.some(player => player.id === id)) {
@@ -212,13 +231,13 @@ export class Board {
         if (!this.scene.width) return;
         const rotating = this.camera.step(now);
         const pose = this.walkPose(now);
-        this.paint(this.camera.transform, pose);
+        this.paint(this.camera.transform, pose, now);
         if (rotating || this.walk) this.invalidate();
       });
     }
   }
 
-  paint(camera, pose) {
+  paint(camera, pose, now) {
     const changed = camera.matrix.some((value, i) => value !== this.renderedCamera?.matrix[i]);
     this.renderedCamera = camera;
     if (changed) {
@@ -234,11 +253,17 @@ export class Board {
     const zoom = Math.round(this.camera.zoom * 100) + '%';
     if (this.zoom.textContent !== zoom) this.zoom.textContent = zoom;
     const walking = this.stage.classList.contains('walking');
-    if (changed || this.sceneDirty || this.drawnView !== this.view ||
+    const lightTime = this.motion.matches ? 0 : Math.floor(now / LANTERN_TICK) * LANTERN_TICK;
+    if (pose?.heading) {
+      this.lanternHeading = this.lanternHeading.map((value, axis) => value + (pose.heading[axis] - value) * 0.23);
+    }
+    if (changed || pose || this.sceneDirty || this.drawnView !== this.view || this.drawnLightTime !== lightTime ||
         this.drawnRoute !== this.route || this.drawnWalking !== walking) {
-      this.scene.draw(camera, this.view, this.route, walking);
+      this.scene.draw(camera, this.view, this.route, walking, pose?.point ?? cellCenter(this.view.me.position),
+        this.lanternHeading, lightTime);
       this.sceneDirty = false;
       this.drawnView = this.view;
+      this.drawnLightTime = lightTime;
       this.drawnRoute = this.route;
       this.drawnWalking = walking;
     }
@@ -293,11 +318,12 @@ export class Board {
     const from = steps[index];
     const to = steps[index + 1];
     if (Math.abs(to[0] - from[0]) + Math.abs(to[1] - from[1]) > 1) {
-      return { point: progress < 0.5 ? from : to, opacity: Math.abs(1 - progress * 2), lift: 0 };
+      return { point: progress < 0.5 ? from : to, opacity: 0.4 + Math.abs(1 - progress * 2) * 0.6, lift: 0 };
     }
     return {
       point: from.map((value, axis) => value + (to[axis] - value) * progress),
-      opacity: 1, lift: Math.sin(progress * Math.PI) * 0.09,
+      heading: [to[0] - from[0], to[1] - from[1]],
+      opacity: 1, lift: Math.sin(progress * Math.PI) * 0.025,
     };
   }
 

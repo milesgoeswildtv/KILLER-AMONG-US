@@ -108,7 +108,7 @@ function start(state, player, config, now, random, equipped) {
     Object.assign(participant, {
       character: characters[index], piece: reserved[index] ? config.pieces[reserved[index]] : null, role: index === killerSeat ? 'Killer' : 'Investigator',
       position: cell(...config.map.starts[index]), hand: hands[index], found: {},
-      feedback: null, failed: false,
+      feedback: null, roomCheck: null, failed: false,
     });
   }
   Object.assign(state, {
@@ -211,7 +211,9 @@ export function advanceClock(state, now, { die = rollDie, random = randomInt } =
 }
 
 function movementOptions(state, player, board) {
-  const occupied = new Set(state.players.filter(p => p !== player).map(p => p.position));
+  const lit = board.spotlight[state.lighting?.wing];
+  // Blocking a destination for a concealed occupant would disclose the tile.
+  const occupied = new Set(state.players.filter(p => p !== player && lit?.has(p.position)).map(p => p.position));
   return board.routes(player.position, state.die, state.routing, state.passageOpen, occupied);
 }
 
@@ -240,6 +242,7 @@ function performRoomAction(state, player, board, action, now, die, random) {
   requireRule(roomActions(state, player, board).includes(action), 'That room action is unavailable.');
   const result = die();
   state.acted = true;
+  player.roomCheck = { success: success(result) };
   player.feedback = `Rolled ${result}. `;
   if (!success(result)) {
     player.feedback += 'The attempt failed.';
@@ -308,6 +311,7 @@ export function applyAction(state, subject, command, config, board, now, { die =
         delete p.hand;
         delete p.found;
         delete p.feedback;
+        delete p.roomCheck;
         p.ready = Boolean(p.bot);
       }
       for (const key of ['result', 'solution', 'library', 'queue', 'testimony', 'exposedHands', 'travel',
@@ -318,6 +322,7 @@ export function applyAction(state, subject, command, config, board, now, { die =
       requireRule(state.phase === 'turn' && activePlayer(state) === player && !state.die, 'You cannot roll right now.');
       state.die = die();
       player.feedback = null;
+      player.roomCheck = null;
       break;
     case 'move': {
       requireRule(state.phase === 'turn' && activePlayer(state) === player && state.die && !state.moved && !state.acted,
@@ -386,11 +391,9 @@ export function viewMatch(state, identity, config, board, now = Date.now()) {
   requireRule(me, 'Join this lobby first.', 403);
   const lobby = state.phase === 'lobby';
   const conference = isConference(state);
-  const authorized = !lobby && !conference
-    ? board.awareness(me.position, state.routing, state.passageOpen, state.lighting?.wing)
-    : null;
+  const lit = board.spotlight[state.lighting?.wing];
   const players = state.players.map(p => {
-    const visible = !lobby && (conference || authorized.has(p.position));
+    const visible = !lobby && (p === me || conference || lit?.has(p.position));
     return {
       id: p.id, name: p.name, character: p.character, ready: p.ready, bot: Boolean(p.bot), host: p.subject === state.host,
       ...(visible && { position: p.position, ...(p.piece && { piece: p.piece }) }),
@@ -408,7 +411,8 @@ export function viewMatch(state, identity, config, board, now = Date.now()) {
   Object.assign(mine, {
     role: me.role, position: me.position, evidence: Object.values(me.found).map(publicClue),
     hand: me.role === 'Killer' && !exposed ? me.hand.map(() => null) : me.hand,
-    feedback: me.feedback, die: turn ? state.die : null, actions: roomActions(state, me, board),
+    feedback: me.feedback, roomCheck: me.roomCheck ?? null,
+    die: turn ? state.die : null, actions: roomActions(state, me, board),
     routes: turn && state.die && !state.moved && !state.acted ? movementOptions(state, me, board) : {},
     canAccuse: canFile(state, me, config, board),
     filed: inFilingWindow(state) && state.queue.some(entry => entry.playerId === me.id),

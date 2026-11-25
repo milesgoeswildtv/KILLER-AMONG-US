@@ -1,5 +1,6 @@
 import { Board } from './board.js';
 import { Casebook } from './casebook.js';
+import { movementDie } from './die.js';
 import { mountSuspects } from './suspects.js';
 import { mountSettings } from './settings.js';
 import { $, button, el, labeledSelect, submit } from './ui.js';
@@ -199,7 +200,7 @@ function setupDesk() {
       el('aside', { class: 'sidebar' }, desk.controls, casebook.root))));
 }
 
-function renderDesk() {
+function renderDesk(effect) {
   if (desk?.matchId !== view.matchId) setupDesk();
   desk.header.replaceChildren(el('div', {},
     el('span', { class: 'kicker' }, view.preview ? 'PLAYTEST' : 'CURRENT MATCH'),
@@ -214,7 +215,7 @@ function renderDesk() {
   }
   board.update(view);
   casebook.update(view, displayedUser);
-  renderControls();
+  renderControls(effect);
   updateTimer();
 }
 
@@ -224,18 +225,26 @@ function heading(kicker, title, timer = true) {
   timer ? el('time', { class: 'timer', 'data-countdown': true }) : null);
 }
 
-function turnControls() {
+function privateFeedback(effect) {
+  if (!view.me.feedback) return null;
+  const check = view.me.roomCheck;
+  const tone = check ? (check.success ? ' confirmed' : ' missed') : '';
+  return el('p', { class: 'private-feedback' + tone + (effect === 'room' ? ' action-confirmation' : '') },
+    view.me.feedback);
+}
+
+function turnControls(effect) {
   const mine = view.active === view.me.id;
-  const location = board.roomAt(view.me.position) ?? 'Corridor';
+  const room = board.roomAt(view.me.position);
   const output = [heading('TURN IN PROGRESS', mine ? 'Your turn' : displayedUser(view.active) + '’s turn'),
     el('div', { class: 'role-strip' }, el('span', { class: 'role ' + view.me.role.toLowerCase() }, view.me.role),
-      el('span', {}, location))];
+      el('span', { class: room && effect === 'move' ? 'entry-cue' : '' }, room ?? 'Corridor'))];
   if (mine) {
     const destinations = Object.entries(view.me.routes);
     const die = view.me.die;
     const wings = view.me.actions.filter(option => option === 'WEST' || option === 'EAST');
     output.push(el('div', { class: 'turn-actions' },
-      die ? el('p', { class: 'die-result' }, el('b', {}, String(die)),
+      die ? el('div', { class: 'die-result' }, movementDie(die, effect === 'roll'),
         destinations.length ? 'Choose a highlighted tile or a destination below.' : 'Movement roll')
         : button('Roll movement die', () => send('roll'), 'button primary'),
       destinations.length ? movementForm(destinations) : null,
@@ -249,7 +258,7 @@ function turnControls() {
   } else {
     output.push(el('p', { class: 'muted' }, 'Review your casebook while you wait for your turn.'));
   }
-  if (view.me.feedback) output.push(el('p', { class: 'private-feedback' }, view.me.feedback));
+  output.push(privateFeedback(effect));
   return output;
 }
 
@@ -262,7 +271,7 @@ function movementForm(destinations) {
   } }, labeledSelect('Destination', 'to', options), submit('Move'));
 }
 
-function conferenceControls() {
+function conferenceControls(effect) {
   const context = view.conference;
   const output = [heading('CASE CONFERENCE', phaseNames[view.phase])];
   if (context.chat.length) output.push(el('ul', { class: 'chat', 'aria-label': 'Conference messages' },
@@ -293,9 +302,11 @@ function conferenceControls() {
         : button('No evidence to give', () => send('testify'), 'button'));
     }
   } else if (view.me.canAccuse) output.push(accusationForm());
-  else if (view.me.filed) output.push(el('p', { class: 'private-feedback' }, 'Your sealed filing was recorded.'));
+  else if (view.me.filed) output.push(el('p', {
+    class: 'private-feedback confirmed' + (effect === 'accuse' ? ' action-confirmation' : ''),
+  }, 'Your sealed filing was recorded.'));
   else output.push(el('p', { class: 'muted' }, 'To file a first accusation, be on the Casino Floor with three verified clues.'));
-  if (view.me.feedback) output.push(el('p', { class: 'private-feedback' }, view.me.feedback));
+  output.push(privateFeedback(effect));
   return output;
 }
 
@@ -323,15 +334,15 @@ function resultControls() {
       button('Return home', () => returnHome(), 'button'))];
 }
 
-function renderControls() {
+function renderControls(effect) {
   const next = JSON.stringify([view.epoch, view.me, view.conference, view.result]);
   if (next === controlsKey) return;
   controlsKey = next;
   const current = document.activeElement;
   const restore = desk.controls.contains(current) && current.name;
   const draft = Object.fromEntries([...desk.controls.querySelectorAll('input[name], select[name]')].map(node => [node.name, node.value]));
-  desk.controls.replaceChildren(...(view.phase === 'turn' ? turnControls()
-    : view.phase === 'finished' ? resultControls() : conferenceControls()));
+  desk.controls.replaceChildren(...(view.phase === 'turn' ? turnControls(effect)
+    : view.phase === 'finished' ? resultControls() : conferenceControls(effect)).filter(Boolean));
   for (const node of desk.controls.querySelectorAll('input[name], select[name]')) {
     if (Object.hasOwn(draft, node.name)) node.value = draft[node.name];
     if (restore === node.name) node.focus();
@@ -348,11 +359,11 @@ function updateTimer() {
   }
 }
 
-function accept(next) {
+function accept(next, effect) {
   if (JSON.stringify(next) === JSON.stringify(view)) return;
   view = next;
   if (view.phase === 'lobby') renderLobby();
-  else renderDesk();
+  else renderDesk(effect);
 }
 
 function clearUnconfirmedLocations() {
@@ -385,7 +396,7 @@ async function send(action, params = {}) {
     if (next.left) returnHome();
     else {
       const travel = action === 'move' ? board.animate(next.me.travel) : null;
-      accept(next);
+      accept(next, action);
       await travel;
     }
     return true;
