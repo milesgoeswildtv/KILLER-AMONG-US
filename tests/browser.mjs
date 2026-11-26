@@ -396,12 +396,12 @@ test('tabletop camera keeps a real doorway selectable after pan, zoom, and rotat
     await stage.scrollIntoViewIfNeeded();
     await stage.screenshot({ path: screenshots + '/tabletop-' + device + '.png', animations: 'disabled' });
     await use('Roll movement die');
-    const state = await api(context, base);
     const [dx, dy, sx, sy] = EXPANDED_MAP.doors.casino.both[0];
     const doorway = cell(dx, dy);
     const target = page.locator(`[data-tile="${doorway}"].target`);
-    assert.deepEqual(state.me.routes[doorway], [doorway]);
     await target.waitFor();
+    const state = await api(context, base);
+    assert.deepEqual(state.me.routes[doorway], [doorway]);
     await use('Center on your piece');
     await stage.scrollIntoViewIfNeeded();
 
