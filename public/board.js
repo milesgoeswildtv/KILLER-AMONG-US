@@ -109,6 +109,7 @@ export class Board {
 
   disconnect() {
     this.disconnected = true;
+    this.scene.disconnect();
     this.resize.disconnect();
     cancelAnimationFrame(this.frame);
     this.finishWalk();

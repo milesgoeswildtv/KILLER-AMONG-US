@@ -1,3 +1,5 @@
+import { OfficeArt } from './office-art.js';
+
 // Room surfaces and model furniture are visual layers over the server's tile graph.
 const rooms = {
   vault: { floor: 'stone', tone: '#373b3e', light: '#ffc65e', props: ['vault-display', 'vault-safes'] },
@@ -182,7 +184,7 @@ export class BoardScene {
     this.props = [];
     for (const [room, bounds] of Object.entries(map.rooms)) {
       this.edges.push(...roomEdges(map, room, bounds));
-      this.props.push(...furnishingLayout(map, room, bounds, rooms[room].props));
+      this.props.push(...furnishingLayout(map, room, bounds, rooms[room].props).map(prop => ({ ...prop, room })));
     }
     for (const [x, y, tx, ty] of map.walls) {
       const vertical = x !== tx;
@@ -193,6 +195,7 @@ export class BoardScene {
       });
     }
     this.thresholds = this.edges.filter(edge => edge.side);
+    this.office = new OfficeArt(map, canvas, this.thresholds.filter(edge => edge.room === 'office'), null, invalidate);
     const textures = new Set(Object.values(rooms).map(room => room.floor).concat('marble'));
     for (const name of [...textures, ...new Set(this.props.map(prop => prop.asset))]) {
       const img = new Image();
@@ -203,6 +206,10 @@ export class BoardScene {
       };
       img.src = '/tabletop/' + name + '.webp';
     }
+  }
+
+  disconnect() {
+    this.office.disconnect();
   }
 
   resize(width, height) {
@@ -270,9 +277,14 @@ export class BoardScene {
     ctx.transform(...camera.matrix);
     this.floor ??= this.createFloor();
     ctx.drawImage(this.floor, 0, 0, width, height);
-    for (const key of view.lights?.tiles ?? []) floorTile(ctx, key, '#fbda7180', null, 0);
-    for (const key of walking ? [] : Object.keys(view.me.routes)) floorTile(ctx, key, '#5cc79821', '#a3e8b47f', 0.07);
-    for (const key of route) floorTile(ctx, key, '#9fe9b295', '#dbfbd9bb', 0.06);
+    const lit = view.lights?.tiles ?? [];
+    const legal = walking ? [] : Object.keys(view.me.routes);
+    const drawHighlights = target => {
+      for (const key of lit) floorTile(target, key, '#fbda7180', null, 0);
+      for (const key of legal) floorTile(target, key, '#5cc79821', '#a3e8b47f', 0.07);
+      for (const key of route) floorTile(target, key, '#9fe9b295', '#dbfbd9bb', 0.06);
+    };
+    drawHighlights(ctx);
     for (const edge of this.thresholds) threshold(ctx, edge, isOpen(edge, view.routing));
     ctx.restore();
 
@@ -280,6 +292,7 @@ export class BoardScene {
     for (const prop of this.props) layers.push({ depth: camera.point(prop.x, prop.y)[1], prop });
     layers.sort((a, b) => a.depth - b.depth);
     for (const layer of layers) {
+      if (this.office.renderer && (layer.edge?.room ?? layer.prop?.room) === 'office') continue;
       if (layer.prop) {
         this.drawProp(ctx, camera, layer.prop);
         continue;
@@ -296,6 +309,9 @@ export class BoardScene {
         box(ctx, camera, edge, 0, edge.side ? height * 0.65 : height, edge.side ? '#775050' : '#5c4d3a', '#a1855b');
       }
     }
+    if (this.office.renderer) this.office.draw(ctx, camera,
+      [this.width, this.height, this.canvas.width, this.canvas.height],
+      view.routing, null, JSON.stringify([lit, legal, route]), drawHighlights);
   }
 
   drawProp(ctx, camera, prop) {
