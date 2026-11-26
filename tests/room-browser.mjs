@@ -4,14 +4,14 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { cell, makeBoard } from '../server/board.js';
 import { EXPANDED_MAP, LEGACY_MAP } from '../server/maps.js';
-import { matchesOfficeAsset } from '../public/office-art.js';
+import { matchesRoomAsset } from '../public/room-art.js';
 
 const origin = process.env.KAU_BASE_URL || 'http://127.0.0.1:8787';
 const results = process.env.KAU_ARTIFACTS || 'artifacts';
 
-function frame(map, routing) {
+function frame(map, room, routing) {
   const graph = makeBoard(map);
-  const [x, y, fromX, fromY] = map.doors.office[routing][0];
+  const [x, y, fromX, fromY] = map.doors[room][routing][0];
   const position = cell(fromX, fromY);
   const destination = cell(x, y);
   const routes = graph.routes(position, 1, routing, true);
@@ -24,7 +24,7 @@ function frame(map, routing) {
   } };
 }
 
-test('Back Office renders its approved model and keeps grid controls on both maps', { timeout: 55000 }, async t => {
+test('furnished rooms retain doorway controls and receive the personal lantern', { timeout: 150000 }, async t => {
   await mkdir(results, { recursive: true });
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH, headless: true,
@@ -44,14 +44,14 @@ test('Back Office renders its approved model and keeps grid controls on both map
         errors.push(message.text());
       }
     });
-    const enter = async (map, routing) => {
-      const { destination, view } = frame(map, routing);
+    const enter = async (map, room, routing) => {
+      const { destination, view } = frame(map, room, routing);
       await page.goto(origin);
       await page.getByRole('button', { name: 'Enter local playtest' }).waitFor();
       await page.evaluate(async data => {
         const { Board } = await import('/board.js');
         const board = new Board(data, target => { window.selected = target; });
-        window.officeBoard = board;
+        window.testBoard = board;
         document.body.replaceChildren(board.root);
         board.root.style.maxWidth = '1120px';
         board.root.style.margin = '0 auto';
@@ -60,10 +60,12 @@ test('Back Office renders its approved model and keeps grid controls on both map
       await center[mobile ? 'tap' : 'click']();
       return page.locator(`[data-tile="${destination}"]`);
     };
-    for (const [map, routing] of [[EXPANDED_MAP, 'A'], [LEGACY_MAP, 'B']]) {
-      assert.ok(matchesOfficeAsset(map));
-      const target = await enter(map, routing);
-      await page.locator('.tabletop-surface[data-office="model"]').waitFor({ state: 'attached' });
+    for (const [map, room, routing] of [[EXPANDED_MAP, 'office', 'A'], [LEGACY_MAP, 'office', 'B'],
+      [EXPANDED_MAP, 'vault', 'A'], [EXPANDED_MAP, 'vault', 'B']]) {
+      assert.ok(matchesRoomAsset(map, room));
+      const target = await enter(map, room, routing);
+      const model = page.locator(`.tabletop-surface[data-${room}="model"]`);
+      await model.waitFor({ state: 'attached' });
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const stage = page.locator('.stage');
       const snap = () => stage.screenshot({ animations: 'disabled', timeout: 10000 });
@@ -76,17 +78,41 @@ test('Back Office renders its approved model and keeps grid controls on both map
       assert.ok((await snap()).length > 10000);
       await target[mobile ? 'tap' : 'click']();
       assert.equal(await page.evaluate(() => window.selected), await target.getAttribute('data-tile'));
-      await page.locator('.tabletop-surface[data-office="model"]').waitFor({ state: 'attached' });
-      if (map === EXPANDED_MAP) {
-        await stage.screenshot({ path: `${results}/board-back-office-${device}.png` });
-        await page.route('**/tabletop/back-office/room.glb', route => route.abort());
-        const fallbackTarget = await enter(map, routing);
-        await page.locator('.tabletop-surface[data-office="fallback"]').waitFor({ state: 'attached' });
+      await model.waitFor({ state: 'attached' });
+      if (map === EXPANDED_MAP && routing === 'A') {
+        if (room === 'vault') {
+          const brightness = await page.evaluate(() => {
+            const board = window.testBoard;
+            const { scene, renderedCamera: camera, view } = board;
+            const x = 4.5;
+            const y = 3.5;
+            const [px, py] = camera.point(x, y).map(p => Math.round(p * scene.pixelRatio));
+            const sample = lamp => {
+              scene.draw(camera, view, [], true, lamp, [1, 0], 0);
+              const rgba = scene.context.getImageData(px - 2, py - 2, 5, 5).data;
+              let sum = 0;
+              for (let i = 0; i < rgba.length; i += 4) sum += rgba[i] * 0.21 + rgba[i + 1] * 0.72 + rgba[i + 2] * 0.07;
+              return sum / 25;
+            };
+            return { nearby: sample([x, y]), remote: sample([19, 14]) };
+          });
+          assert.ok(brightness.nearby > brightness.remote + 30, JSON.stringify(brightness));
+          await page.evaluate(() => {
+            window.testBoard.sceneDirty = true;
+            window.testBoard.invalidate();
+          });
+        }
+        const folder = room === 'office' ? 'back-office' : room;
+        await stage.screenshot({ path: `${results}/board-${folder}-${device}.png` });
+        const pattern = `**/tabletop/${folder}/room.glb`;
+        await page.route(pattern, route => route.abort());
+        const fallbackTarget = await enter(map, room, routing);
+        await page.locator(`.tabletop-surface[data-${room}="fallback"]`).waitFor({ state: 'attached' });
         const fallback = await snap();
         assert.notDeepEqual(first, fallback);
         await fallbackTarget[mobile ? 'tap' : 'click']();
         assert.equal(await page.evaluate(() => window.selected), await fallbackTarget.getAttribute('data-tile'));
-        await page.unroute('**/tabletop/back-office/room.glb');
+        await page.unroute(pattern);
       }
     }
     assert.deepEqual(errors, []);

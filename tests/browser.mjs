@@ -539,7 +539,7 @@ test('independent lanterns and server concealment persist through movement, refr
       return Math.round(0.21 * pixels[0] + 0.72 * pixels[1] + 0.07 * pixels[2]);
     });
   }, points);
-  const points = [[19, 14], [18, 14], [10, 10], [6, 4], [19, 12]];
+  const points = [[19, 14], [18, 14], [10, 10], [17, 4], [19, 12]];
   const [hostLight, peerLight] = await Promise.all([sample(viewer, points), sample(second, points)]);
   // Compare the same floor points between sessions. Nearby furniture and the
   // original floor texture can be brighter than the tile under a token.

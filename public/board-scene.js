@@ -1,5 +1,5 @@
 import { BoardLighting } from './board-lighting.js';
-import { OfficeArt } from './office-art.js';
+import { RoomArt } from './room-art.js';
 
 // Room surfaces and model furniture are visual layers over the server's tile graph.
 const rooms = {
@@ -212,8 +212,8 @@ export class BoardScene {
     }
     this.thresholds = this.edges.filter(edge => edge.side);
     this.lighting = new BoardLighting(map, this.edges);
-    this.office = new OfficeArt(map, canvas, this.thresholds.filter(edge => edge.room === 'office'),
-      this.lighting, invalidate);
+    this.roomArt = new Map(['office', 'vault'].map(room => [room,
+      new RoomArt(room, map, canvas, this.thresholds.filter(edge => edge.room === room), this.lighting, invalidate)]));
     const textures = new Set(Object.values(rooms).map(room => room.floor).concat('marble'));
     for (const name of [...textures, ...new Set(this.props.map(prop => prop.asset))]) {
       const img = new Image();
@@ -227,7 +227,7 @@ export class BoardScene {
   }
 
   disconnect() {
-    this.office.disconnect();
+    for (const art of this.roomArt.values()) art.disconnect();
   }
 
   resize(width, height) {
@@ -352,7 +352,7 @@ export class BoardScene {
     ctx.restore();
 
     for (const { edge, prop, x, y } of this.layers) {
-      if (this.office.renderer && (edge?.room ?? prop?.room) === 'office') continue;
+      if (this.roomArt.get(edge?.room ?? prop?.room)?.renderer) continue;
       if (prop) {
         this.drawProp(ctx, camera, prop);
         continue;
@@ -371,9 +371,11 @@ export class BoardScene {
         box(ctx, camera, edge, 0, edge.side ? height * 0.65 : height, edge.side ? '#775050' : '#5c4d3a', '#a1855b', brightness);
       }
     }
-    if (this.office.renderer) this.office.draw(ctx, camera,
-      [this.width, this.height, this.canvas.width, this.canvas.height],
-      view.routing, lightStamp, JSON.stringify([lit, legal, route]), drawHighlights);
+    const size = [this.width, this.height, this.canvas.width, this.canvas.height];
+    const highlightKey = JSON.stringify([lit, legal, route]);
+    for (const art of this.roomArt.values()) {
+      art.draw(ctx, camera, size, view.routing, lightStamp, highlightKey, drawHighlights);
+    }
   }
 
   drawProp(ctx, camera, prop) {

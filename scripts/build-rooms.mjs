@@ -1,8 +1,8 @@
 import { build } from 'esbuild';
 
 await build({
-  entryPoints: ['client/office-scene.js'],
-  outfile: 'public/generated/office-scene.js',
+  entryPoints: ['client/room-scene.js'],
+  outfile: 'public/generated/room-scene.js',
   bundle: true,
   format: 'esm',
   target: 'es2022',

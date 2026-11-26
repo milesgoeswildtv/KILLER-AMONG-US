@@ -5,7 +5,6 @@ import {
 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-const asset = '/tabletop/back-office/';
 const HIGHLIGHT_RESOLUTION = 36;
 
 function canvasTexture(canvas) {
@@ -40,7 +39,7 @@ function useBoardLighting(material, fog) {
   };
 }
 
-export async function loadOffice([col, row, width, height], doors, map, lighting, onContextLost, signal) {
+export async function loadRoom(asset, [col, row, width, height], doors, map, lighting, onContextLost, signal) {
   const x = col - 1;
   const z = row - 1;
   const canvas = document.createElement('canvas');
