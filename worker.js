@@ -185,7 +185,7 @@ export class GameRoom extends DurableObject {
         changed = true;
       }
       const left = action === 'action' && command.action === 'leave';
-      const data = left ? { left: true } : viewMatch(state, identity, config, board);
+      const data = left ? { left: true } : viewMatch(state, identity, config, board, now);
       if (changed) await this.save(record, previousAlarm);
       return { data, status: 200 };
     } catch (error) {

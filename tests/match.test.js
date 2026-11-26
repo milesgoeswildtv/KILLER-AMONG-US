@@ -18,7 +18,7 @@ function fixture(size = 6, config = LAB) {
     const seq = state.players.find(p => p.subject === identities[seat].subject)?.seq;
     applyAction(state, identities[seat].subject, { action, epoch: state.epoch, seq, ...data }, config, graph, 2000, rng);
   };
-  const view = seat => viewMatch(state, identities[seat], config, graph);
+  const view = (seat, now = 2000) => viewMatch(state, identities[seat], config, graph, now);
   function start() {
     for (let i = 0; i < size; i++) act(i, 'ready', { ready: true });
     act(0, 'start');
@@ -149,7 +149,7 @@ test('Control Room failures are private and both global switches work', () => {
   f.state.players[1].position = '10,4';
   f.state.players[2].position = '6,4';
   const outside = f.view(1);
-  assert.equal(outside.players[2].position, '6,4');
+  assert.equal(outside.players[2].position, undefined);
   f.act(0, 'room', { option: 'routing' }, { die: () => 2 });
   assert.deepEqual(f.view(1), outside);
   for (const option of ['routing', 'passages', 'passages']) {
@@ -227,7 +227,7 @@ test('hidden movement and searches leave the observer snapshot unchanged; confer
   assert.equal(Object.hasOwn(f.view(0).players[1], 'position'), false);
 });
 
-test('a secret passage changes a sighting only when the player emerges near the observer', () => {
+test('secret passages remain legal movement shortcuts without disclosing the destination', () => {
   const f = fixture();
   f.start();
   f.state.players[0].position = '5,4';
@@ -239,8 +239,49 @@ test('a secret passage changes a sighting only when the player emerges near the 
   f.state.passageOpen = true;
   assert.equal(f.view(1).players[0].position, undefined);
   f.act(0, 'move', { to: '32,30' });
-  assert.equal(f.view(1).players[0].position, '32,30');
+  assert.equal(f.view(0).me.position, '32,30');
+  assert.equal(f.view(1).players[0].position, undefined);
   assert.equal(f.view(1).me.travel, null);
+});
+
+test('ordinary tokens stay private in adjacent spaces, on the same tile, and in a shared room', () => {
+  const f = fixture();
+  f.start();
+  f.state.players[0].position = '10,10';
+  f.state.players[1].position = '11,10';
+  f.state.players[1].piece = '/private-piece.webp';
+  f.act(0, 'roll');
+  const privateView = f.view(0);
+  assert.ok(board.awareness('10,10', 'A', true).has('11,10'));
+  assert.deepEqual(privateView.me.routes['11,10'], ['11,10']);
+  assert.equal(Object.hasOwn(privateView.players[1], 'position'), false);
+  assert.equal(Object.hasOwn(privateView.players[1], 'piece'), false);
+  f.state.players[1].position = '12,10';
+  assert.deepEqual(f.view(0), privateView);
+  f.state.players[1].position = '11,10';
+  f.act(0, 'move', { to: '11,10' });
+  assert.equal(f.view(0).me.position, '11,10');
+  assert.equal(f.view(0).players[1].position, undefined);
+  assert.equal(f.view(1).players[0].position, undefined);
+  f.state.players[0].position = '19,16';
+  f.state.players[1].position = '19,17';
+  assert.ok(board.awareness('19,16', 'A', true).has('19,17'));
+  assert.equal(f.view(0).players[1].position, undefined);
+  assert.equal(f.view(1).players[0].position, undefined);
+});
+
+test('a visible Flood Light occupant still blocks ending a move on that corridor tile', () => {
+  const f = fixture();
+  f.start();
+  f.state.players[0].position = '5,13';
+  f.state.players[1].position = '5,12';
+  f.act(0, 'roll');
+  assert.ok(f.view(0).me.routes['5,12']);
+  f.state.lighting = { wing: 'WEST', expiresAtTurn: 6 };
+  assert.equal(f.view(0).players[1].position, '5,12');
+  assert.equal(f.view(0).me.routes['5,12'], undefined);
+  assert.deepEqual(f.view(0).me.routes['5,11'], ['5,12', '5,11']);
+  assert.throws(() => f.act(0, 'move', { to: '5,12' }), /legal destination/);
 });
 
 test('lighting is private on failure, reveals current occupants only, replaces the wing and expires in one player cycle', () => {
@@ -256,6 +297,11 @@ test('lighting is private on failure, reveals current occupants only, replaces t
   f.cycle();
   f.act(0, 'roll');
   f.act(0, 'room', { option: 'WEST' });
+  const west = f.view(0).lights;
+  assert.deepEqual(west, { wing: 'WEST', tiles: [...board.spotlight.WEST], turnsRemaining: 6,
+    activation: { id: 6, remainingMs: 4500 }, exposure: null });
+  for (let seat = 1; seat < 6; seat++) assert.deepEqual(f.view(seat).lights, west);
+  assert.equal(f.view(3, 6500).lights.activation, null);
   assert.equal(f.view(3).players[1].position, '5,9');
   assert.equal(f.view(3).players[2].position, undefined);
   f.act(0, 'end');
@@ -270,14 +316,94 @@ test('lighting is private on failure, reveals current occupants only, replaces t
   f.act(3, 'roll');
   f.act(3, 'room', { option: 'EAST' });
   assert.equal(f.view(4).lights.wing, 'EAST');
+  assert.equal(f.view(4).lights.turnsRemaining, 6);
   assert.equal(f.view(4).lights.tiles.length, 8);
   assert.equal(f.view(4).players[1].position, undefined);
   assert.equal(f.view(4).players[2].position, '32,9');
   for (const seat of [3, 4, 5, 0, 1]) f.act(seat, 'end');
   assert.equal(f.view(4).lights.wing, 'EAST');
+  assert.equal(f.view(4).lights.turnsRemaining, 1);
   f.act(2, 'end');
   assert.equal(f.view(4).lights, null);
   assert.equal(f.view(4).players[2].position, undefined);
+});
+
+test('Flood Lights require the active Back Office seat and succeed only on 1 or 6', () => {
+  for (let result = 1; result <= 6; result++) {
+    const f = fixture();
+    f.start();
+    f.state.players[0].position = '32,30'; // Back Room is a different room.
+    f.state.players[1].position = '19,30';
+    f.act(0, 'roll');
+    const dice = { die: () => result };
+    assert.throws(() => f.act(0, 'room', { option: 'EAST' }, dice), /unavailable/);
+    assert.throws(() => f.act(1, 'room', { option: 'EAST' }, dice), /unavailable/);
+    f.state.players[0].position = '19,31';
+    assert.deepEqual(f.view(0).me.actions.filter(action => action !== 'search'), ['WEST', 'EAST']);
+    const observer = f.view(2);
+    f.act(0, 'room', { option: 'EAST' }, dice);
+    assert.throws(() => f.act(0, 'room', { option: 'WEST' }, dice), /unavailable/);
+    if (result === 1 || result === 6) {
+      assert.equal(f.view(2).lights.wing, 'EAST');
+      assert.ok(f.view(2).lights.activation);
+    } else {
+      assert.match(f.view(0).me.feedback, new RegExp(`Rolled ${result}.*failed`));
+      assert.deepEqual(f.view(2), observer);
+    }
+  }
+});
+
+test('a lit corridor crossing gives each player the same anonymous pulse without a location trail', () => {
+  const f = fixture();
+  f.start();
+  f.state.players[0].position = '19,30';
+  f.state.players[1].position = '5,8';
+  f.state.players[2].position = '5,7';
+  f.state.players[3].position = '16,4';
+  f.act(0, 'roll');
+  f.act(0, 'room', { option: 'WEST' });
+  f.act(0, 'end');
+  f.act(1, 'roll');
+  f.act(1, 'move', { to: '5,13' });
+  const pulse = { id: 1, remainingMs: 2800 };
+  for (let seat = 0; seat < 6; seat++) assert.deepEqual(f.view(seat).lights.exposure, pulse);
+  assert.ok(f.view(1).me.travel.path.includes('5,10'));
+  assert.ok(board.awareness('5,7', 'A', true).has('5,13'));
+  assert.equal(f.view(2).players[1].position, undefined);
+  assert.equal(f.view(3).players[1].position, undefined);
+  assert.equal(f.view(3).me.travel, null);
+  assert.equal(f.view(3, 4800).lights.exposure, null);
+  assert.equal(f.view(3, 4800).players[1].position, undefined);
+  assert.deepEqual(viewMatch(f.state, identities[3], LAB, board, 4800), f.view(3, 4800));
+});
+
+test('lighting follows grid coordinates across door changes and counts turns across a conference', () => {
+  const f = fixture();
+  f.start();
+  for (let i = 0; i < CONFERENCE.rounds - 1; i++) f.cycle();
+  f.state.players[1].position = '19,30';
+  f.state.players[2].position = '16,4';
+  f.state.players[5].position = '32,9';
+  f.act(0, 'end');
+  f.act(1, 'roll');
+  f.act(1, 'room', { option: 'EAST' });
+  f.act(1, 'end');
+  f.act(2, 'roll');
+  f.act(2, 'room', { option: 'routing' });
+  assert.equal(f.view(3).routing, 'B');
+  assert.deepEqual(f.view(3).lights.tiles, [...board.spotlight.EAST]);
+  assert.equal(f.view(3).players[5].position, '32,9');
+  f.conference();
+  for (const phase of ['discussion', 'voting', 'testimony']) {
+    assert.equal(f.view(3).phase, phase);
+    assert.equal(f.view(3).lights.turnsRemaining, 1);
+    assert.equal(f.view(3).players[5].position, '32,9');
+    f.countdown();
+  }
+  assert.equal(f.view(3).lights.turnsRemaining, 1);
+  f.countdown(); // A timed-out turn consumes the last turn of light.
+  assert.equal(f.view(3).lights, null);
+  assert.equal(f.view(3).players[5].position, undefined);
 });
 
 test('conference clocks, secret voting, priority testimony, allowed repeats and witnesses without evidence', () => {

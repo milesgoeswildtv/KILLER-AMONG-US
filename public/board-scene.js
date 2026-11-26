@@ -1,3 +1,4 @@
+import { BoardLighting } from './board-lighting.js';
 import { OfficeArt } from './office-art.js';
 
 // Room surfaces and model furniture are visual layers over the server's tile graph.
@@ -21,6 +22,19 @@ const xy = key => key.split(',').map(Number);
 const cellEdge = ([x, y, tx, ty]) => [x, y, tx, ty].join(',');
 const isOpen = (edge, routing) => edge.side === 'both' || edge.side === routing;
 const WALL_WIDTH = 0.14;
+const shaded = new Map();
+
+function shade(color, light) {
+  const level = Math.round(light * 16);
+  if (level === 16) return color;
+  const key = color + level;
+  if (!shaded.has(key)) {
+    const weight = level / 16;
+    const mix = (index, base) => Math.round(base * (1 - weight) + Number.parseInt(color.slice(index, index + 2), 16) * weight);
+    shaded.set(key, `rgb(${mix(1, 7)} ${mix(3, 12)} ${mix(5, 15)})`);
+  }
+  return shaded.get(key);
+}
 
 function rectangularPath(ctx, points) {
   ctx.beginPath();
@@ -28,7 +42,7 @@ function rectangularPath(ctx, points) {
   ctx.closePath();
 }
 
-function box(ctx, camera, rect, z0, z1, cap, trim) {
+function box(ctx, camera, rect, z0, z1, cap, trim, light = 1) {
   const { x, y, w, h } = rect;
   const footprint = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
   const top = footprint.map(([x, y]) => camera.point(x, y, z1));
@@ -37,19 +51,19 @@ function box(ctx, camera, rect, z0, z1, cap, trim) {
     const from = camera.point(...footprint[i], z0);
     const to = camera.point(...footprint[j], z0);
     rectangularPath(ctx, [top[i], top[j], to, from]);
-    ctx.fillStyle = tone;
+    ctx.fillStyle = shade(tone, light);
     ctx.fill();
     if (trim) {
       ctx.beginPath();
       ctx.moveTo(...top[i]);
       ctx.lineTo(...top[j]);
-      ctx.strokeStyle = trim;
+      ctx.strokeStyle = shade(trim, light);
       ctx.lineWidth = 0.8;
       ctx.stroke();
     }
   }
   rectangularPath(ctx, top);
-  ctx.fillStyle = cap;
+  ctx.fillStyle = shade(cap, light);
   ctx.fill();
 }
 
@@ -179,6 +193,8 @@ export class BoardScene {
     this.map = map;
     this.canvas = canvas;
     this.context = canvas.getContext('2d', { alpha: true });
+    this.ground = document.createElement('canvas');
+    this.groundContext = this.ground.getContext('2d');
     this.images = new Map();
     this.edges = [];
     this.props = [];
@@ -195,7 +211,9 @@ export class BoardScene {
       });
     }
     this.thresholds = this.edges.filter(edge => edge.side);
-    this.office = new OfficeArt(map, canvas, this.thresholds.filter(edge => edge.room === 'office'), null, invalidate);
+    this.lighting = new BoardLighting(map, this.edges);
+    this.office = new OfficeArt(map, canvas, this.thresholds.filter(edge => edge.room === 'office'),
+      this.lighting, invalidate);
     const textures = new Set(Object.values(rooms).map(room => room.floor).concat('marble'));
     for (const name of [...textures, ...new Set(this.props.map(prop => prop.asset))]) {
       const img = new Image();
@@ -215,9 +233,10 @@ export class BoardScene {
   resize(width, height) {
     this.width = width;
     this.height = height;
-    this.pixelRatio = Math.min(2, devicePixelRatio || 1);
-    this.canvas.width = Math.round(width * this.pixelRatio);
-    this.canvas.height = Math.round(height * this.pixelRatio);
+    this.pixelRatio = Math.min(1.5, devicePixelRatio || 1);
+    this.ground.width = this.canvas.width = Math.round(width * this.pixelRatio);
+    this.ground.height = this.canvas.height = Math.round(height * this.pixelRatio);
+    this.groundCamera = null;
   }
 
   createFloor() {
@@ -262,56 +281,99 @@ export class BoardScene {
       ctx.strokeRect(x + 0.28, y + 0.28, w - 0.56, h - 0.56);
       glow(ctx, x + w / 2, y + h / 2, Math.max(w, h) * 0.71, style.light, '44');
     }
+    ctx.beginPath();
+    for (let x = 1; x < width; x++) {
+      ctx.moveTo(x, 1);
+      ctx.lineTo(x, height - 1);
+    }
+    for (let y = 1; y < height; y++) {
+      ctx.moveTo(1, y);
+      ctx.lineTo(width - 1, y);
+    }
+    ctx.lineWidth = 0.018;
+    ctx.strokeStyle = '#b8bbb22e';
+    ctx.stroke();
     return floor;
   }
 
-  draw(camera, view, route, walking) {
-    const ctx = this.context;
+  drawGround(camera, routing) {
+    const ctx = this.groundContext;
     const { width, height } = this.map;
     const ratio = this.pixelRatio;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
-    box(ctx, camera, { x: -0.22, y: -0.22, w: width + 0.44, h: height + 0.44 }, -0.65, -0.04, '#ab8052', '#a2815c');
+    box(ctx, camera, { x: -0.22, y: -0.22, w: width + 0.44, h: height + 0.44 }, -0.65, -0.04, '#72644f', '#544b3e', 0.67);
     box(ctx, camera, { x: -0.09, y: -0.09, w: width + 0.18, h: height + 0.18 }, -0.17, 0, '#18201c');
     ctx.save();
     ctx.transform(...camera.matrix);
-    this.floor ??= this.createFloor();
     ctx.drawImage(this.floor, 0, 0, width, height);
+    for (const edge of this.thresholds) threshold(ctx, edge, isOpen(edge, routing));
+    ctx.restore();
+    this.groundCamera = camera.matrix;
+    this.groundRouting = routing;
+    this.groundFloor = this.floor;
+  }
+
+  draw(camera, view, route, walking, lantern, heading, time) {
+    const ctx = this.context;
+    const { width, height } = this.map;
+    const ratio = this.pixelRatio;
+    this.floor ??= this.createFloor();
+    const cameraChanged = camera.matrix.some((value, index) => value !== this.groundCamera?.[index]);
+    if (cameraChanged || this.groundRouting !== view.routing || this.groundFloor !== this.floor) {
+      this.drawGround(camera, view.routing);
+    }
+    if (cameraChanged) {
+      this.layers = [...this.edges.map(edge => ({ edge, x: edge.x + edge.w / 2, y: edge.y + edge.h / 2 })),
+        ...this.props.map(prop => ({ prop, x: prop.x, y: prop.y }))];
+      for (const layer of this.layers) layer.depth = camera.point(layer.x, layer.y)[1];
+      this.layers.sort((a, b) => a.depth - b.depth);
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.drawImage(this.ground, 0, 0);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.save();
+    ctx.transform(...camera.matrix);
+    const lightStamp = [...lantern, ...heading, view.routing, time].join('/');
+    if (this.lightStamp !== lightStamp) {
+      this.lighting.update(lantern, heading, view.routing, time);
+      this.lightStamp = lightStamp;
+    }
+    this.lighting.draw(ctx, width, height);
     const lit = view.lights?.tiles ?? [];
     const legal = walking ? [] : Object.keys(view.me.routes);
     const drawHighlights = target => {
-      for (const key of lit) floorTile(target, key, '#fbda7180', null, 0);
+      for (const key of lit) floorTile(target, key, '#d5b174b8', '#ffeccbba', 0.025);
       for (const key of legal) floorTile(target, key, '#5cc79821', '#a3e8b47f', 0.07);
       for (const key of route) floorTile(target, key, '#9fe9b295', '#dbfbd9bb', 0.06);
     };
     drawHighlights(ctx);
-    for (const edge of this.thresholds) threshold(ctx, edge, isOpen(edge, view.routing));
     ctx.restore();
 
-    const layers = this.edges.map(edge => ({ depth: camera.point(edge.x + edge.w / 2, edge.y + edge.h / 2)[1], edge }));
-    for (const prop of this.props) layers.push({ depth: camera.point(prop.x, prop.y)[1], prop });
-    layers.sort((a, b) => a.depth - b.depth);
-    for (const layer of layers) {
-      if (this.office.renderer && (layer.edge?.room ?? layer.prop?.room) === 'office') continue;
-      if (layer.prop) {
-        this.drawProp(ctx, camera, layer.prop);
+    for (const { edge, prop, x, y } of this.layers) {
+      if (this.office.renderer && (edge?.room ?? prop?.room) === 'office') continue;
+      if (prop) {
+        this.drawProp(ctx, camera, prop);
         continue;
       }
-      const edge = layer.edge;
+      const light = Math.max(this.lighting.sample(x - 0.13, y), this.lighting.sample(x + 0.13, y),
+        this.lighting.sample(x, y - 0.13), this.lighting.sample(x, y + 0.13));
+      const brightness = (edge.room ? 0.49 : 0.32) + light * 0.5;
       const height = edge.room === 'casino' ? 0.23 : 0.32 + 0.55 * (1 - (camera.sin * edge.nx + camera.cos * edge.ny)) / 2;
       if (edge.side && isOpen(edge, view.routing)) {
         const foot = edge.nx ? { w: edge.w + 0.06, h: 0.12 } : { w: 0.12, h: edge.h + 0.06 };
         for (const end of [0, 1]) box(ctx, camera, {
           x: edge.x + (edge.nx ? -0.03 : end * (edge.w - foot.w)),
           y: edge.y + (edge.nx ? end * (edge.h - foot.h) : -0.03), ...foot,
-        }, 0, 0.29, '#ae8958', '#d3ad76');
+        }, 0, 0.29, '#ae8958', '#d3ad76', brightness);
       } else {
-        box(ctx, camera, edge, 0, edge.side ? height * 0.65 : height, edge.side ? '#775050' : '#5c4d3a', '#a1855b');
+        box(ctx, camera, edge, 0, edge.side ? height * 0.65 : height, edge.side ? '#775050' : '#5c4d3a', '#a1855b', brightness);
       }
     }
     if (this.office.renderer) this.office.draw(ctx, camera,
       [this.width, this.height, this.canvas.width, this.canvas.height],
-      view.routing, null, JSON.stringify([lit, legal, route]), drawHighlights);
+      view.routing, lightStamp, JSON.stringify([lit, legal, route]), drawHighlights);
   }
 
   drawProp(ctx, camera, prop) {
@@ -324,6 +386,8 @@ export class BoardScene {
     ctx.beginPath();
     ctx.ellipse(x, y - 1, width * 0.48, width * 0.19, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.globalAlpha = 0.46 + this.lighting.sample(prop.x, prop.y) * 0.53;
     ctx.drawImage(img, x - width / 2, y - height, width, height);
+    ctx.globalAlpha = 1;
   }
 }

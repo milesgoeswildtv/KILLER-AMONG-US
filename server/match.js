@@ -22,6 +22,29 @@ const isConference = state => ['discussion', 'voting', 'testimony'].includes(sta
 const inFilingWindow = state => ['discussion', 'voting'].includes(state.phase);
 const publicClue = clue => ({ text: clue.text });
 const botNames = ['Tony [BOT]', 'Vanta [BOT]', 'House Bot', 'Dealer Bot', 'Bot 5'];
+const LIGHT_ANNOUNCEMENT_MS = 4500;
+const EXPOSURE_PULSE_MS = 2800;
+
+function lightNotice(turn, now, duration) {
+  return { turn, expiresAt: now + duration };
+}
+
+function visibleNotice(notice, now) {
+  const remainingMs = notice?.expiresAt - now;
+  return remainingMs > 0 ? { id: notice.turn, remainingMs } : null;
+}
+
+function publicLights(state, board, now) {
+  const lighting = state.lighting;
+  if (!lighting) return null;
+  return {
+    wing: lighting.wing,
+    tiles: [...board.spotlight[lighting.wing]],
+    turnsRemaining: lighting.expiresAtTurn - state.completedTurns,
+    activation: visibleNotice(lighting.activation, now),
+    exposure: visibleNotice(lighting.exposure, now),
+  };
+}
 
 function addPlayer(state, identity, bot = false) {
   requireRule(state.players.length < MAX_PLAYERS, 'This lobby is full.');
@@ -85,7 +108,7 @@ function start(state, player, config, now, random, equipped) {
     Object.assign(participant, {
       character: characters[index], piece: reserved[index] ? config.pieces[reserved[index]] : null, role: index === killerSeat ? 'Killer' : 'Investigator',
       position: cell(...config.map.starts[index]), hand: hands[index], found: {},
-      feedback: null, failed: false,
+      feedback: null, roomCheck: null, failed: false,
     });
   }
   Object.assign(state, {
@@ -140,6 +163,7 @@ function resolveAccusations(state, die) {
     if (Object.keys(state.solution).every(key => state.solution[key] === theory[key])) {
       state.result = { player: player.id, role: player.role, solution: state.solution };
       state.queue = [];
+      state.lighting = null;
       setPhase(state, 'finished', null);
       return true;
     }
@@ -187,7 +211,9 @@ export function advanceClock(state, now, { die = rollDie, random = randomInt } =
 }
 
 function movementOptions(state, player, board) {
-  const occupied = new Set(state.players.filter(p => p !== player).map(p => p.position));
+  const lit = board.spotlight[state.lighting?.wing];
+  // Blocking a destination for a concealed occupant would disclose the tile.
+  const occupied = new Set(state.players.filter(p => p !== player && lit?.has(p.position)).map(p => p.position));
   return board.routes(player.position, state.die, state.routing, state.passageOpen, occupied);
 }
 
@@ -212,10 +238,11 @@ function roomActions(state, player, board) {
   return actions;
 }
 
-function performRoomAction(state, player, board, action, die, random) {
+function performRoomAction(state, player, board, action, now, die, random) {
   requireRule(roomActions(state, player, board).includes(action), 'That room action is unavailable.');
   const result = die();
   state.acted = true;
+  player.roomCheck = { success: success(result) };
   player.feedback = `Rolled ${result}. `;
   if (!success(result)) {
     player.feedback += 'The attempt failed.';
@@ -232,8 +259,12 @@ function performRoomAction(state, player, board, action, die, random) {
     state.passageOpen = !state.passageOpen;
     player.feedback += state.passageOpen ? 'Secret passages opened.' : 'Secret passages locked.';
   } else {
-    state.lighting = { wing: action, expiresAtTurn: state.completedTurns + state.players.length };
-    player.feedback += `${action} wing illuminated.`;
+    state.lighting = {
+      wing: action,
+      expiresAtTurn: state.completedTurns + state.players.length,
+      activation: lightNotice(state.completedTurns, now, LIGHT_ANNOUNCEMENT_MS),
+    };
+    player.feedback += 'Flood Lights activated.';
   }
 }
 
@@ -280,6 +311,7 @@ export function applyAction(state, subject, command, config, board, now, { die =
         delete p.hand;
         delete p.found;
         delete p.feedback;
+        delete p.roomCheck;
         p.ready = Boolean(p.bot);
       }
       for (const key of ['result', 'solution', 'library', 'queue', 'testimony', 'exposedHands', 'travel',
@@ -290,6 +322,7 @@ export function applyAction(state, subject, command, config, board, now, { die =
       requireRule(state.phase === 'turn' && activePlayer(state) === player && !state.die, 'You cannot roll right now.');
       state.die = die();
       player.feedback = null;
+      player.roomCheck = null;
       break;
     case 'move': {
       requireRule(state.phase === 'turn' && activePlayer(state) === player && state.die && !state.moved && !state.acted,
@@ -297,13 +330,19 @@ export function applyAction(state, subject, command, config, board, now, { die =
       requireRule(typeof command.to === 'string', 'Choose a legal destination.', 400);
       const routes = movementOptions(state, player, board);
       requireRule(Object.hasOwn(routes, command.to), 'Choose a legal destination.');
-      state.travel = { from: player.position, path: routes[command.to] };
+      const path = routes[command.to];
+      state.travel = { from: player.position, path };
+      const lit = board.spotlight[state.lighting?.wing];
+      if (lit && path.some((tile, index) => lit.has(tile) && !lit.has(index ? path[index - 1] : player.position))) {
+        // Only an anonymous alert is public. The route belongs to the mover.
+        state.lighting.exposure = lightNotice(state.completedTurns, now, EXPOSURE_PULSE_MS);
+      }
       player.position = command.to;
       state.moved = true;
       break;
     }
     case 'room':
-      performRoomAction(state, player, board, command.option, die, random);
+      performRoomAction(state, player, board, command.option, now, die, random);
       break;
     case 'end':
       requireRule(state.phase === 'turn' && activePlayer(state) === player, 'It is not your turn.');
@@ -347,16 +386,14 @@ export function applyAction(state, subject, command, config, board, now, { die =
   player.seq++;
 }
 
-export function viewMatch(state, identity, config, board) {
+export function viewMatch(state, identity, config, board, now = Date.now()) {
   const me = findPlayer(state, identity.subject);
   requireRule(me, 'Join this lobby first.', 403);
   const lobby = state.phase === 'lobby';
   const conference = isConference(state);
-  const authorized = !lobby && !conference
-    ? board.awareness(me.position, state.routing, state.passageOpen, state.lighting?.wing)
-    : null;
+  const lit = board.spotlight[state.lighting?.wing];
   const players = state.players.map(p => {
-    const visible = !lobby && (conference || authorized.has(p.position));
+    const visible = !lobby && (p === me || conference || lit?.has(p.position));
     return {
       id: p.id, name: p.name, character: p.character, ready: p.ready, bot: Boolean(p.bot), host: p.subject === state.host,
       ...(visible && { position: p.position, ...(p.piece && { piece: p.piece }) }),
@@ -374,7 +411,8 @@ export function viewMatch(state, identity, config, board) {
   Object.assign(mine, {
     role: me.role, position: me.position, evidence: Object.values(me.found).map(publicClue),
     hand: me.role === 'Killer' && !exposed ? me.hand.map(() => null) : me.hand,
-    feedback: me.feedback, die: turn ? state.die : null, actions: roomActions(state, me, board),
+    feedback: me.feedback, roomCheck: me.roomCheck ?? null,
+    die: turn ? state.die : null, actions: roomActions(state, me, board),
     routes: turn && state.die && !state.moved && !state.acted ? movementOptions(state, me, board) : {},
     canAccuse: canFile(state, me, config, board),
     filed: inFilingWindow(state) && state.queue.some(entry => entry.playerId === me.id),
@@ -384,7 +422,7 @@ export function viewMatch(state, identity, config, board) {
     round: state.rounds + (state.phase === 'turn' ? 1 : 0),
     active: state.phase === 'turn' ? activePlayer(state).id : null,
     map: board.publicMap, routing: state.routing, passageOpen: state.passageOpen,
-    lights: state.lighting ? { wing: state.lighting.wing, tiles: [...board.spotlight[state.lighting.wing]] } : null,
+    lights: publicLights(state, board, now),
     pools: { ...casePools(config), who: state.players.map(p => p.character) },
     publicCase: { testimony: state.testimony.map(({ player, text }) => ({ player, text })), hands: state.exposedHands },
     result: state.result,
