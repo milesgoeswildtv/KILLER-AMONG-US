@@ -7,9 +7,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const HIGHLIGHT_RESOLUTION = 36;
 
-function canvasTexture(canvas) {
+export function canvasTexture(canvas, displayColor = true) {
   const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
+  if (displayColor) texture.colorSpace = SRGBColorSpace;
   texture.minFilter = LinearFilter;
   texture.generateMipmaps = false;
   return texture;

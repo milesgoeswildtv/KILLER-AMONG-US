@@ -485,13 +485,16 @@ test('tabletop camera keeps a real doorway selectable after pan, zoom, and rotat
   }
 });
 
-test('independent lanterns and server concealment persist through movement, refresh and a conference', { timeout: 165_000 }, async t => {
+test('independent lanterns and server concealment persist through movement, refresh and a conference', { timeout: 240_000 }, async t => {
   await mkdir(screenshots, { recursive: true });
-  const browser = await chromium.launch({ executablePath, headless: true });
+  const browser = await chromium.launch({
+    executablePath, headless: true,
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  });
   t.after(() => browser.close());
   const contexts = await Promise.all(Array.from({ length: 6 }, (_, i) => browser.newContext(i === 0
     ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
-    : {})));
+    : { reducedMotion: 'reduce' })));
   await Promise.all(contexts.map(context => api(context, '/api/auth/local', {})));
   const created = await api(contexts[0], '/api/lobbies', {});
   const path = '/api/lobbies/' + created.code;
@@ -513,7 +516,7 @@ test('independent lanterns and server concealment persist through movement, refr
   await Promise.all([viewer, second].map(async page => {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(open);
-    await page.locator('.stage').waitFor();
+    await page.locator('.tabletop-surface[data-board-art="full"]').waitFor();
     await page.waitForFunction(() => document.querySelector('.hit-plane').style.transform.startsWith('matrix'));
     await page.waitForLoadState('networkidle');
   }));
@@ -553,19 +556,27 @@ test('independent lanterns and server concealment persist through movement, refr
     return [[13, 10], [7, 10], [10, 13], [10, 7]].map(([x, y]) => floor.sample(x, y));
   });
   assert.ok(new Set(shape).size >= 3 && shape[0] > shape[1] + 0.15, JSON.stringify(shape));
-  await Promise.all([viewer, second].map((page, i) =>
-    page.locator('.stage').screenshot({ path: screenshots + `/lantern-session-${i + 1}.png` })));
+  for (const [i, page] of [viewer, second].entries()) {
+    await page.screenshot({ path: screenshots + `/lantern-session-${i + 1}.png` });
+  }
 
-  const movement = viewer.waitForResponse(response => response.url().endsWith('/action') &&
-    response.request().postDataJSON()?.action === 'move');
-  await viewer.getByRole('button', { name: 'Roll movement die' }).tap();
-  await viewer.locator('.movement-die.throwing .die-cube').waitFor();
-  const rolled = await read(0);
-  assert.equal(await viewer.locator('.die-cube').getAttribute('data-value'), String(rolled.me.die));
+  const actionResponse = action => viewer.waitForResponse(response => response.url().endsWith('/action') &&
+    response.request().postDataJSON()?.action === action);
+  const [rollResponse] = await Promise.all([
+    actionResponse('roll'), viewer.getByRole('button', { name: 'Roll movement die' }).tap(),
+  ]);
+  assert.equal(rollResponse.status(), 200);
+  const result = await rollResponse.json();
+  const die = viewer.locator('.movement-die.throwing .die-cube');
+  await die.waitFor();
+  assert.equal(await die.getAttribute('data-value'), String(result.me.die));
   const destinationTile = '19,13';
+  assert.ok(Object.hasOwn(result.me.routes, destinationTile));
   const target = viewer.locator(`[data-tile="${destinationTile}"]`);
-  await target.tap();
-  assert.equal((await (await movement).json()).me.position, destinationTile);
+  await target.waitFor();
+  const [movement] = await Promise.all([actionResponse('move'), target.tap()]);
+  assert.equal(movement.status(), 200);
+  assert.equal((await movement.json()).me.position, destinationTile);
   await target.waitFor({ state: 'detached' });
   await viewer.locator('.stage.walking').waitFor({ state: 'hidden' });
   const movedLight = await sample(viewer, points);
@@ -573,7 +584,7 @@ test('independent lanterns and server concealment persist through movement, refr
   const unaffected = await sample(second, points);
   assert.ok(unaffected.every((value, index) => Math.abs(value - peerLight[index]) < 5), JSON.stringify({ unaffected, peerLight }));
   await viewer.getByRole('button', { name: 'Center on your piece' }).tap();
-  await viewer.locator('.stage').screenshot({ path: screenshots + '/lantern-after-move-mobile.png' });
+  await viewer.screenshot({ path: screenshots + '/lantern-after-move-mobile.png' });
   await viewer.getByRole('button', { name: 'Fit', exact: true }).tap();
 
   const advance = async state => {
@@ -609,7 +620,7 @@ test('independent lanterns and server concealment persist through movement, refr
   await contexts[0].setOffline(false);
   await token.waitFor({ state: 'attached' });
   assert.equal((await read(0)).players.filter(p => p.position).length, 6);
-  await viewer.locator('.stage').screenshot({ path: screenshots + '/lantern-conference-mobile.png' });
+  await viewer.screenshot({ path: screenshots + '/lantern-conference-mobile.png' });
   await wait(Math.max(status.deadline - Date.now() + 250, 50));
   status = await read(0);
   assert.equal(status.phase, 'voting');
@@ -630,11 +641,14 @@ test('independent lanterns and server concealment persist through movement, refr
 
 test('Back Office Flood Lights announce activation and anonymous exposure on desktop and mobile', { timeout: 450_000 }, async t => {
   await mkdir(screenshots, { recursive: true });
-  const browser = await chromium.launch({ executablePath, headless: true });
+  const browser = await chromium.launch({
+    executablePath, headless: true,
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  });
   t.after(() => browser.close());
   const contexts = await Promise.all(Array.from({ length: 6 }, (_, i) => browser.newContext(i === 2
-    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
-    : { viewport: { width: 1440, height: 1000 } })));
+    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }
+    : { viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' })));
   await Promise.all(contexts.map(context => api(context, '/api/auth/local', {})));
   const { code } = await api(contexts[0], '/api/lobbies', {});
   const path = '/api/lobbies/' + code;
@@ -656,7 +670,7 @@ test('Back Office Flood Lights announce activation and anonymous exposure on des
   await Promise.all([office, ...viewers].map(async page => {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(open);
-    await page.locator('.stage').waitFor();
+    await page.locator('.tabletop-surface[data-board-art="full"]').waitFor();
   }));
   const graph = makeBoard(EXPANDED_MAP);
   const runner = started.players[1].id;

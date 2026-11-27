@@ -1,4 +1,5 @@
 import { BoardLighting } from './board-lighting.js';
+import { HeadquartersArt } from './headquarters-art.js';
 import { RoomArt } from './room-art.js';
 
 // Room surfaces and model furniture are visual layers over the server's tile graph.
@@ -188,6 +189,25 @@ function floorTile(ctx, key, fill, border, inset) {
   }
 }
 
+export function boardEdges(map) {
+  const edges = Object.entries(map.rooms).flatMap(([room, bounds]) => roomEdges(map, room, bounds));
+  for (const [x, y, tx, ty] of map.walls) {
+    const vertical = x !== tx;
+    edges.push({
+      x: vertical ? Math.min(x, tx) - WALL_WIDTH / 2 : x - 1,
+      y: vertical ? y - 1 : Math.min(y, ty) - WALL_WIDTH / 2,
+      w: vertical ? WALL_WIDTH : 1, h: vertical ? 1 : WALL_WIDTH, nx: 0, ny: 0,
+    });
+  }
+  return edges;
+}
+
+export function drawBoardHighlights(context, lit, legal = [], route = []) {
+  for (const key of lit) floorTile(context, key, '#d5b174b8', '#ffeccbba', 0.025);
+  for (const key of legal) floorTile(context, key, '#5cc79821', '#a3e8b47f', 0.07);
+  for (const key of route) floorTile(context, key, '#9fe9b295', '#dbfbd9bb', 0.06);
+}
+
 export class BoardScene {
   constructor(map, canvas, invalidate) {
     this.map = map;
@@ -196,24 +216,23 @@ export class BoardScene {
     this.ground = document.createElement('canvas');
     this.groundContext = this.ground.getContext('2d');
     this.images = new Map();
-    this.edges = [];
-    this.props = [];
-    for (const [room, bounds] of Object.entries(map.rooms)) {
-      this.edges.push(...roomEdges(map, room, bounds));
-      this.props.push(...furnishingLayout(map, room, bounds, rooms[room].props).map(prop => ({ ...prop, room })));
-    }
-    for (const [x, y, tx, ty] of map.walls) {
-      const vertical = x !== tx;
-      this.edges.push({
-        x: vertical ? Math.min(x, tx) - WALL_WIDTH / 2 : x - 1,
-        y: vertical ? y - 1 : Math.min(y, ty) - WALL_WIDTH / 2,
-        w: vertical ? WALL_WIDTH : 1, h: vertical ? 1 : WALL_WIDTH, nx: 0, ny: 0,
-      });
-    }
+    this.edges = boardEdges(map);
+    this.props = Object.entries(map.rooms).flatMap(([room, bounds]) =>
+      furnishingLayout(map, room, bounds, rooms[room].props).map(prop => ({ ...prop, room })));
     this.thresholds = this.edges.filter(edge => edge.side);
     this.lighting = new BoardLighting(map, this.edges);
-    this.roomArt = new Map(['office', 'vault'].map(room => [room,
-      new RoomArt(room, map, canvas, this.thresholds.filter(edge => edge.room === room), this.lighting, invalidate)]));
+    this.roomArt = new Map();
+    const loadRoomFallback = () => {
+      for (const room of ['office', 'vault']) {
+        this.roomArt.set(room, new RoomArt(room, map, canvas,
+          this.thresholds.filter(edge => edge.room === room), this.lighting, invalidate));
+      }
+    };
+    if (map.width === 35 && map.height === 33) {
+      this.headquarters = new HeadquartersArt(map, canvas, this.thresholds, this.lighting, invalidate, loadRoomFallback);
+    } else {
+      loadRoomFallback();
+    }
     const textures = new Set(Object.values(rooms).map(room => room.floor).concat('marble'));
     for (const name of [...textures, ...new Set(this.props.map(prop => prop.asset))]) {
       const img = new Image();
@@ -227,6 +246,7 @@ export class BoardScene {
   }
 
   disconnect() {
+    this.headquarters?.disconnect();
     for (const art of this.roomArt.values()) art.disconnect();
   }
 
@@ -318,6 +338,17 @@ export class BoardScene {
     const ctx = this.context;
     const { width, height } = this.map;
     const ratio = this.pixelRatio;
+    const lightStamp = [...lantern, ...heading, view.routing, time].join('/');
+    if (this.lightStamp !== lightStamp) {
+      this.lighting.update(lantern, heading, view.routing, time);
+      this.lightStamp = lightStamp;
+    }
+    const lit = view.lights?.tiles ?? [];
+    const legal = walking ? [] : Object.keys(view.me.routes);
+    const drawHighlights = target => drawBoardHighlights(target, lit, legal, route);
+    const size = [this.width, this.height, this.canvas.width, this.canvas.height];
+    const highlightKey = JSON.stringify([lit, legal, route]);
+    if (this.headquarters?.draw(ctx, camera, size, view.routing, lightStamp, highlightKey, drawHighlights)) return;
     this.floor ??= this.createFloor();
     const cameraChanged = camera.matrix.some((value, index) => value !== this.groundCamera?.[index]);
     if (cameraChanged || this.groundRouting !== view.routing || this.groundFloor !== this.floor) {
@@ -335,19 +366,7 @@ export class BoardScene {
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.save();
     ctx.transform(...camera.matrix);
-    const lightStamp = [...lantern, ...heading, view.routing, time].join('/');
-    if (this.lightStamp !== lightStamp) {
-      this.lighting.update(lantern, heading, view.routing, time);
-      this.lightStamp = lightStamp;
-    }
     this.lighting.draw(ctx, width, height);
-    const lit = view.lights?.tiles ?? [];
-    const legal = walking ? [] : Object.keys(view.me.routes);
-    const drawHighlights = target => {
-      for (const key of lit) floorTile(target, key, '#d5b174b8', '#ffeccbba', 0.025);
-      for (const key of legal) floorTile(target, key, '#5cc79821', '#a3e8b47f', 0.07);
-      for (const key of route) floorTile(target, key, '#9fe9b295', '#dbfbd9bb', 0.06);
-    };
     drawHighlights(ctx);
     ctx.restore();
 
@@ -371,8 +390,6 @@ export class BoardScene {
         box(ctx, camera, edge, 0, edge.side ? height * 0.65 : height, edge.side ? '#775050' : '#5c4d3a', '#a1855b', brightness);
       }
     }
-    const size = [this.width, this.height, this.canvas.width, this.canvas.height];
-    const highlightKey = JSON.stringify([lit, legal, route]);
     for (const art of this.roomArt.values()) {
       art.draw(ctx, camera, size, view.routing, lightStamp, highlightKey, drawHighlights);
     }

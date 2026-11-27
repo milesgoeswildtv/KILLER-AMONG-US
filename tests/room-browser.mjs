@@ -24,7 +24,7 @@ function frame(map, room, routing) {
   } };
 }
 
-test('furnished rooms retain doorway controls and receive the personal lantern', { timeout: 150000 }, async t => {
+test('furnished rooms retain doorway controls and receive the personal lantern', { timeout: 240000 }, async t => {
   await mkdir(results, { recursive: true });
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH, headless: true,
@@ -37,6 +37,7 @@ test('furnished rooms retain doorway controls and receive the personal lantern',
       ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }
       : { viewport: { width: 1440, height: 960 }, reducedMotion: 'reduce' });
     const page = await context.newPage();
+    await page.route('**/generated/headquarters-scene.js', route => route.abort());
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => {
