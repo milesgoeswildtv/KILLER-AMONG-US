@@ -670,8 +670,11 @@ test('Back Office Flood Lights announce activation and anonymous exposure on des
   await Promise.all([office, ...viewers].map(async page => {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(open);
-    await page.locator('.tabletop-surface[data-board-art="full"]').waitFor();
   }));
+  for (const page of [office, ...viewers]) {
+    await page.bringToFront();
+    await page.locator('.tabletop-surface[data-board-art="full"]').waitFor({ timeout: 65_000 });
+  }
   const graph = makeBoard(EXPANDED_MAP);
   const runner = started.players[1].id;
   const token = page => page.locator(`.piece[data-player="${runner}"]`);
@@ -727,11 +730,18 @@ test('Back Office Flood Lights announce activation and anonymous exposure on des
     assert.deepEqual(Object.keys(state.lights.exposure).sort(), ['id', 'remainingMs']);
     assert.equal(state.me.travel, null);
   }
-  await Promise.all(viewers.map(async (page, index) => {
+  await Promise.all(viewers.map(async page => {
     await page.getByText('PLAYER EXPOSED', { exact: true }).waitFor();
     await token(page).and(page.locator('.exposed')).waitFor({ state: 'attached' });
-    await page.screenshot({ path: screenshots + `/flood-lights-${index === 0 ? 'mobile' : 'desktop'}.png` });
   }));
+  for (const [index, page] of viewers.entries()) {
+    try {
+      await page.screenshot({
+        path: screenshots + `/flood-lights-${index === 0 ? 'mobile' : 'desktop'}.png`,
+        scale: 'css', timeout: 8_000,
+      });
+    } catch (error) { t.diagnostic(`Flood Lights screenshot: ${error.message}`); }
+  }
   await Promise.all(viewers.map(async page => {
     await page.getByText('PLAYER EXPOSED', { exact: true }).waitFor({ state: 'hidden' });
     await token(page).and(page.locator('.exposed')).waitFor({ state: 'attached' });

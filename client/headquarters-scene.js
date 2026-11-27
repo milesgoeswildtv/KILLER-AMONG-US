@@ -54,16 +54,17 @@ function applyFog(material, uniforms) {
 
 export function headquartersParts(map, lod) {
   const root = '/tabletop/headquarters/';
+  const bakeMap = id => `${root}${id}-${lod}.${lod === 'lod1' ? 'webp' : 'png'}`;
   return [
     ...STATIC_LAYERS.map(name => ({
-      id: name, x: 0, z: 0, model: `${root}${name}-${lod}.glb`, bake: `${root}${name}-${lod}.png`,
+      id: name, x: 0, z: 0, model: `${root}${name}-${lod}.glb`, bake: bakeMap(name),
     })),
     ...Object.entries(map.rooms).map(([id, [col, row]]) => {
       const file = id === 'office' ? '/tabletop/back-office/room' :
         id === 'vault' && lod === 'lod0' ? '/tabletop/vault/room' : `${root}${id}-${lod}`;
       return {
         id, x: col - 1, z: row - 1, model: file + '.glb',
-        bake: file.endsWith('/room') ? `${file.slice(0, -4)}irradiance.png` : file + '.png',
+        bake: lod === 'lod0' && file.endsWith('/room') ? `${file.slice(0, -4)}irradiance.png` : bakeMap(id),
       };
     }),
   ];

@@ -1,5 +1,6 @@
 export class HeadquartersArt {
   constructor(map, canvas, doors, lighting, invalidate, fallback) {
+    this.canvas = canvas;
     this.abort = new AbortController();
     canvas.dataset.boardArt = 'loading';
     this.fail = () => {
@@ -18,7 +19,6 @@ export class HeadquartersArt {
         if (this.abort.signal.aborted) return;
         if (!renderer) return this.fail();
         this.renderer = renderer;
-        canvas.dataset.boardArt = 'full';
         canvas.dataset.boardLod = renderer.lod;
         invalidate();
       })
@@ -29,7 +29,9 @@ export class HeadquartersArt {
     if (!this.renderer) return false;
     try {
       this.renderer.draw(...args);
-      return Boolean(this.renderer);
+      if (!this.renderer) return false;
+      if (this.canvas.dataset.boardArt !== 'full') this.canvas.dataset.boardArt = 'full';
+      return true;
     } catch {
       this.fail();
       return false;
