@@ -79,3 +79,23 @@ test('follow eases between local pawn positions and rotation keeps scale constan
   camera.turn(-1, 751, true);
   close([camera.angle], [Math.PI / 2]);
 });
+
+
+test('an oblique full-screen portrait preview caps depth without changing zoom on rotation', () => {
+  const camera = new BoardCamera(EXPANDED_MAP, {
+    elevation: 48.4 * Math.PI / 180, heading: 8.84 * Math.PI / 180, maxDepth: 19, edgeSlack: 2.2,
+  });
+  camera.resize(390, 844);
+  camera.follow(cellCenter('19,17'), 0, true);
+  const scale = camera.transform.scale;
+  assert.ok(camera.width / scale > 6.5 && camera.width / scale < 7);
+  for (let i = 0; i < 4; i++) {
+    const view = camera.transform;
+    assert.equal(view.scale, scale);
+    const top = view.ground(195, 0);
+    const bottom = view.ground(195, 844);
+    close([Math.hypot(bottom[0] - top[0], bottom[1] - top[1])], [19]);
+    close(view.ground(...view.point(...cellCenter('20,17'))), cellCenter('20,17'));
+    camera.turn(1, i, true);
+  }
+});
