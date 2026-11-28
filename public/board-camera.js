@@ -1,21 +1,23 @@
-const ELEVATION = 67 * Math.PI / 180;
-const TILT = Math.sin(ELEVATION);
-const HEIGHT_FACTOR = Math.cos(ELEVATION);
+const ELEVATION = 50 * Math.PI / 180;
+const INITIAL_HEADING = -16 * Math.PI / 180;
+const PERIMETER_ALLOWANCE = 1.65;
 const QUARTER_TURN = Math.PI / 2;
 const TURN_TIME = 300;
 const FOLLOW_TIME = 54;
 const CELLS_ACROSS = 12;
-const PAWN_INSET = 1.15;
+const PAWN_INSET = 1.30;
 
 export const cellCenter = key => key.split(',').map(value => Number(value) - 0.5);
 
-export function projection(angle, scale, focus, width, height) {
+export function projection(angle, scale, focus, width, height, elevation = ELEVATION) {
+  const tilt = Math.sin(elevation);
+  const heightFactor = Math.cos(elevation);
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
   const a = scale * cos;
-  const b = scale * TILT * sin;
+  const b = scale * tilt * sin;
   const c = -scale * sin;
-  const d = scale * TILT * cos;
+  const d = scale * tilt * cos;
   const e = width / 2 - a * focus[0] - c * focus[1];
   const f = height / 2 - b * focus[0] - d * focus[1];
   const det = a * d - b * c;
@@ -23,7 +25,7 @@ export function projection(angle, scale, focus, width, height) {
     matrix: [a, b, c, d, e, f],
     scale, sin, cos,
     point(x, y, z = 0) {
-      return [a * x + c * y + e, b * x + d * y + f - z * scale * HEIGHT_FACTOR];
+      return [a * x + c * y + e, b * x + d * y + f - z * scale * heightFactor];
     },
     ground(x, y) {
       return [(d * (x - e) - c * (y - f)) / det, (a * (y - f) - b * (x - e)) / det];
@@ -34,11 +36,14 @@ export function projection(angle, scale, focus, width, height) {
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
 export class BoardCamera {
-  constructor(map) {
+  constructor(map, { elevation = ELEVATION, heading = INITIAL_HEADING, maxDepth = Infinity, edgeSlack = PERIMETER_ALLOWANCE } = {}) {
     this.map = map;
     this.cellsAcross = CELLS_ACROSS;
-    this.angle = 0;
-    this.heading = 0;
+    this.elevation = elevation;
+    this.maxDepth = maxDepth;
+    this.edgeSlack = edgeSlack;
+    this.angle = heading;
+    this.heading = heading;
     this.width = 1;
     this.height = 1;
   }
@@ -62,15 +67,16 @@ export class BoardCamera {
   }
 
   get transform() {
-    const scale = this.width / this.cellsAcross;
-    const halfX = this.cellsAcross / 2;
-    const halfZ = this.height / (2 * scale * TILT);
+    const tilt = Math.sin(this.elevation);
+    const scale = Math.max(this.width / this.cellsAcross, this.height / (this.maxDepth * tilt));
+    const halfX = this.width / (2 * scale);
+    const halfZ = this.height / (2 * scale * tilt);
     const { width, height } = this.map;
     const [x, z] = this.anchor ?? [width / 2, height / 2];
     const cos = Math.cos(this.angle);
     const sin = Math.sin(this.angle);
-    const extentX = Math.min(width / 2, Math.abs(cos) * halfX + Math.abs(sin) * halfZ);
-    const extentZ = Math.min(height / 2, Math.abs(sin) * halfX + Math.abs(cos) * halfZ);
+    const extentX = clamp(Math.abs(cos) * halfX + Math.abs(sin) * halfZ - this.edgeSlack, 0, width / 2);
+    const extentZ = clamp(Math.abs(sin) * halfX + Math.abs(cos) * halfZ - this.edgeSlack, 0, height / 2);
     const dx = clamp(x, extentX, width - extentX) - x;
     const dz = clamp(z, extentZ, height - extentZ) - z;
     // Near an edge, bias toward the interior while leaving room for the
@@ -80,7 +86,7 @@ export class BoardCamera {
     const u = clamp(dx * cos - dz * sin, -safeX, safeX);
     const v = clamp(dx * sin + dz * cos, -safeZ, safeZ);
     const focus = [x + u * cos + v * sin, z - u * sin + v * cos];
-    return projection(this.angle, scale, focus, this.width, this.height);
+    return projection(this.angle, scale, focus, this.width, this.height, this.elevation);
   }
 
   turn(direction, now, reducedMotion) {

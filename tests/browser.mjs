@@ -387,7 +387,10 @@ test('restricted tabletop maintains identical scale and lets players tap a rotat
     page.on('pageerror', error => errors.push(error.message));
     const use = async name => page.getByRole('button', { name, exact: true })[mobile ? 'tap' : 'click']();
     await page.goto(origin);
-    for (const name of ['Enter local playtest', 'Create lobby', 'Fill with bots', 'Ready up', 'Start match']) await use(name);
+    for (const name of ['Enter local playtest', 'Create lobby', 'Fill with bots']) await use(name);
+    await page.getByRole('button', { name: 'Remove bots', exact: true }).waitFor();
+    await use('Ready up');
+    await use('Start match');
     const code = new URL(page.url()).searchParams.get('lobby');
     const base = '/api/lobbies/' + code;
     const stage = page.locator('.stage');
