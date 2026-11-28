@@ -1,9 +1,11 @@
-const ELEVATION = 67 * Math.PI / 180;
+const ELEVATION = 50 * Math.PI / 180;
+const INITIAL_HEADING = -16 * Math.PI / 180;
+const PERIMETER_ALLOWANCE = 1.65;
 const QUARTER_TURN = Math.PI / 2;
 const TURN_TIME = 300;
 const FOLLOW_TIME = 54;
 const CELLS_ACROSS = 12;
-const PAWN_INSET = 1.15;
+const PAWN_INSET = 1.30;
 
 export const cellCenter = key => key.split(',').map(value => Number(value) - 0.5);
 
@@ -34,7 +36,7 @@ export function projection(angle, scale, focus, width, height, elevation = ELEVA
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
 export class BoardCamera {
-  constructor(map, { elevation = ELEVATION, heading = 0, maxDepth = Infinity, edgeSlack = 0 } = {}) {
+  constructor(map, { elevation = ELEVATION, heading = INITIAL_HEADING, maxDepth = Infinity, edgeSlack = PERIMETER_ALLOWANCE } = {}) {
     this.map = map;
     this.cellsAcross = CELLS_ACROSS;
     this.elevation = elevation;

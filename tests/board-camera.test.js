@@ -11,6 +11,7 @@ function close(point, expected) {
 test('fixed zoom is 12 cells across at all angles on mobile and desktop', () => {
   for (const map of [EXPANDED_MAP, LEGACY_MAP]) {
     const camera = new BoardCamera(map);
+    close([camera.elevation * 180 / Math.PI], [50]);
     for (const [width, height] of [[296, 294], [364, 362], [844, 638]]) {
       camera.resize(width, height);
       const anchor = cellCenter('16,14');
@@ -66,18 +67,19 @@ test('follow eases between local pawn positions and rotation keeps scale constan
   close(camera.transform.point(...destination), [195, 194]);
 
   const scale = camera.transform.scale;
+  const heading = camera.heading;
   camera.turn(1, 300, false);
   assert.equal(camera.step(450), true);
-  close([camera.angle], [Math.PI / 4]);
+  close([camera.angle], [heading + Math.PI / 4]);
   camera.turn(1, 450, false);
   for (let time = 450; time < 750; time += 5) {
     assert.equal(camera.step(time), true);
     assert.equal(camera.transform.scale, scale);
   }
   assert.equal(camera.step(750), false);
-  close([camera.angle], [Math.PI]);
+  close([camera.angle], [heading + Math.PI]);
   camera.turn(-1, 751, true);
-  close([camera.angle], [Math.PI / 2]);
+  close([camera.angle], [heading + Math.PI / 2]);
 });
 
 
