@@ -97,7 +97,8 @@ export class Board {
     });
 
     this.trapLayer = el('div');
-    this.sprites.append(this.trapLayer);
+    this.containerLayer = el('div');
+    this.sprites.append(this.trapLayer, this.containerLayer);
     this.hatch = el('span', { class: 'hatch-marker', hidden: true }, 'Escape hatch');
     this.sprites.append(this.hatch);
     this.status = el('span', { class: 'board-summary' });
@@ -156,6 +157,7 @@ export class Board {
   update(view) {
     const previous = this.view;
     this.view = view;
+    this.hatch.hidden = !view.hatch;
     this.status.textContent = view.routing ? 'Doors ' + view.routing + ' · Passages ' + (view.passageOpen ? 'open' : 'locked') : '';
     const traps = view.active ? view.me.traps ?? [] : [];
     const trapSignature = traps.join(';');
@@ -165,6 +167,17 @@ export class Board {
         point: cellCenter(tile), node: el('span', { class: 'trap-marker', title: 'Your armed trap' }),
       }));
       this.trapLayer.replaceChildren(...this.trapMarkers.map(marker => marker.node));
+    }
+    const containers = view.me.containers ?? [];
+    const containerSignature = JSON.stringify(containers);
+    if (this.containerSignature !== containerSignature) {
+      this.containerSignature = containerSignature;
+      this.containerMarkers = containers.map(({ tile, label, searched }) => ({
+        point: cellCenter(tile),
+        node: el('span', { class: 'container-marker' + (searched ? ' searched' : ''),
+          title: searched ? label + ' · Searched' : label }, searched ? '✓' : '◇'),
+      }));
+      this.containerLayer.replaceChildren(...this.containerMarkers.map(marker => marker.node));
     }
     const call = view.me.distress?.at(-1);
     this.distressDirection = DISTRESS_BEARINGS.get(call?.direction);
@@ -181,7 +194,10 @@ export class Board {
     this.lightActivation.update(lights?.activation, `FLOOD LIGHTS ACTIVATED · ${wing}`);
     this.lightExposure.update(lights?.exposure, 'PLAYER EXPOSED');
     if (previous) {
-      const event = view.phase === 'discussion' && previous.phase === 'turn' ? 'CASE CONFERENCE'
+      const revealed = view.phase === 'reveal' && previous.phase !== 'reveal'
+        ? view.players.find(player => player.id === view.me.reveal?.killer) : null;
+      const event = revealed ? `KILLER REVEALED · ${revealed.character}`
+        : view.phase === 'discussion' && previous.phase === 'turn' ? 'CASE CONFERENCE'
         : view.routing !== previous.routing ? `DOORS REROUTED · ${view.routing}`
           : view.passageOpen !== previous.passageOpen ? `SECRET PASSAGES ${view.passageOpen ? 'OPEN' : 'LOCKED'}` : null;
       if (event) this.infrastructure.update({ id: view.epoch + event, remainingMs: 2800 }, event);
@@ -298,7 +314,9 @@ export class Board {
       this.drawnWalking = walking;
     }
     if (this.view.hatch) at(this.hatch, ...camera.point(...cellCenter(this.view.hatch.tile), 0.08));
-    for (const marker of this.trapMarkers) at(marker.node, ...camera.point(...marker.point, 0.08));
+    for (const markers of [this.trapMarkers, this.containerMarkers]) {
+      for (const marker of markers) at(marker.node, ...camera.point(...marker.point, 0.08));
+    }
     for (const marker of this.markers.values()) {
       const moving = marker.mine && pose;
       const [x, y] = moving ? pose.point : marker.point;

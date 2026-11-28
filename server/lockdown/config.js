@@ -43,3 +43,19 @@ export const LOCKDOWN = {
   hatchTile: '19,17',
   hostCanFinish: true,
 };
+
+// v2 is a separate local namespace so existing playtests retain their rules
+// and the hosted match engine keeps the same release configuration.
+export const LOCKDOWN_V2 = {
+  ...LOCKDOWN,
+  revision: 2,
+  roomCapacity: { maximum: 3, casinoExempt: true, includeDowned: true },
+  generator: { units: 6, perCycle: [0, 2, 3, 6] },
+  directRescue: false,
+  itemStock: LOCKDOWN.itemsByPopulation[8],
+  ceremony: { pauseMs: 4500 },
+  remnant: { range: 3, cooldown: 3 },
+  healingSignatures: true,
+  inventoryCapacity: 2,
+  kitchenSupply: 3,
+};

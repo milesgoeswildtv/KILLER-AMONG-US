@@ -119,6 +119,8 @@ input, select { color: var(--cream); background: #101513; border: 1px solid #484
 .board-distress { position: absolute; inset: auto 8px 8px auto; z-index: 5; display: inline-flex; align-items: center; gap: .4rem; color: #fff0cc; background: #29231c; border: 1px solid #a9834f; border-radius: 3px; padding: .25rem .45rem; font: 650 .72rem/1.2 system-ui, sans-serif; pointer-events: none; }
 .board-distress[hidden] { display: none; }
 .distress-arrow { display: inline-block; font-size: 1.1rem; }
+.container-marker { position: absolute; z-index: 1; top: 0; left: 0; margin: 2px 0 0 5px; color: #ffd894; font: bold 13px/1 system-ui, sans-serif; text-shadow: 0 1px 3px #080a08; }
+.container-marker.searched { color: #a0a597; }
 .trap-marker { position: absolute; top: 0; left: 0; z-index: 1; width: 10px; height: 10px; margin: -5px 0 0 -5px; border: 1px solid #efae94; border-radius: 2px; background: #6b2b22; box-shadow: 0 0 5px #080a08; }
 
 .room-name, .piece { position: absolute; top: 0; left: 0; pointer-events: none; }

@@ -93,7 +93,8 @@ function renderAccount() {
 
 function home() {
   const localNotice = session?.provisional ? el('p', { class: 'local-notice' },
-    session.mode === 'lockdown' ? 'Local Lockdown playtest · provisional survival rules.' :
+    session.mode === 'lockdown' ? (session.rulesVersion === 2 ? 'Local Lockdown Protocol v2 playtest.' :
+      'Local Lockdown playtest · provisional survival rules.') :
       session.local ? 'Local playtest · provisional layout and filing rules.' : 'Hosted playtest · provisional layout and filing rules.') : null;
   let actions;
   if (!session) {

@@ -13,9 +13,13 @@ export function placeTrap(state, player, board, config) {
   state.traps.push({ owner: player.id, tile: player.position, damage: variation?.trap?.damage ?? config.trap.damage });
   player.trapStock--;
   player.feedback = 'Trap armed.';
+  recordWitnesses(state, player, board, config, 'trapPlacement');
+}
+
+export function recordWitnesses(state, player, board, config, kind) {
   for (const witness of state.players) {
     if (witness === player || !canSee(state, witness, player.position, board, config)) continue;
-    witness.observations.push({ kind: 'trapPlacement', player: player.id, turn: state.completedTurns + 1 });
+    witness.observations.push({ kind, player: player.id, turn: state.completedTurns + 1 });
     if (witness.observations.length > config.privateNotices) witness.observations.shift();
   }
 }

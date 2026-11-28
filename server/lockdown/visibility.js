@@ -15,7 +15,7 @@ export function adjacent(state, board, a, b) {
   return board.neighbors(a, state.routing, false).includes(b);
 }
 
-function openRay(state, board, [x, y], [tx, ty]) {
+export function openRay(state, board, [x, y], [tx, ty]) {
   const dx = Math.abs(tx - x), dy = Math.abs(ty - y);
   const sx = Math.sign(tx - x), sy = Math.sign(ty - y);
   let intoX = dx ? 0.5 / dx : Infinity;
