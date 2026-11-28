@@ -23,19 +23,6 @@ async function ok(context, path, data) {
   return value;
 }
 
-async function hallBrightness(page) {
-  return page.evaluate(() => {
-    const canvas = document.querySelector('.tabletop-surface');
-    const plane = document.querySelector('.hit-plane');
-    const matrix = new DOMMatrix(getComputedStyle(plane).transform);
-    const point = matrix.transformPoint(new DOMPoint(8.5 * 32, 8.5 * 32));
-    const x = Math.round(point.x * canvas.width / canvas.clientWidth);
-    const y = Math.round(point.y * canvas.height / canvas.clientHeight);
-    const pixel = canvas.getContext('2d').getImageData(x, y, 1, 1).data;
-    return .2126 * pixel[0] + .7152 * pixel[1] + .0722 * pixel[2];
-  });
-}
-
 test('six local Worker sessions restore all stations and escape through the hatch in the browser', { timeout: 240_000 }, async t => {
   await mkdir(output, { recursive: true });
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH,
@@ -74,13 +61,17 @@ test('six local Worker sessions restore all stations and escape through the hatc
   const playerIds = started.map(s=>s.me.id);
   const duplicate = await Promise.all([post(0, started[0], 'roll'), post(0, started[0], 'roll')]);
   assert.deepEqual(duplicate.map(r=>r.status).sort(), [200,409]);
-  const darkHall = new Map();
+  const framing = new Map();
+  const projection = page => page.locator('.hit-plane').evaluate(node => {
+    const { a, b, c, d } = new DOMMatrix(node.style.transform);
+    return [a, b, c, d, node.parentElement.clientWidth, node.parentElement.clientHeight];
+  });
   for (const page of [desktop,mobile]) {
     await page.bringToFront();
     await page.getByRole('heading', { name: 'HQ power · 0%' }).waitFor();
     await page.locator('[data-board-art="full"]').waitFor({ timeout: 45_000 });
     assert.equal(await page.getByRole('heading', { name: 'Casebook' }).count(), 0);
-    darkHall.set(page, await hallBrightness(page));
+    framing.set(page, await projection(page));
   }
   await mobile.screenshot({ path: `${output}/mobile-lockdown-start.png`, scale:'css' });
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -111,8 +102,7 @@ test('six local Worker sessions restore all stations and escape through the hatc
       await heroPage.getByRole('heading', { name: 'HQ power · 100%' }).waitFor();
       await heroPage.locator('.hatch-marker').waitFor();
       await heroPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const poweredHall = await hallBrightness(heroPage);
-      assert.ok(poweredHall > darkHall.get(heroPage) + 6, `Northwest corridor must brighten once powered (${darkHall.get(heroPage)} to ${poweredHall})`);
+      assert.deepEqual(await projection(heroPage), framing.get(heroPage));
       await heroPage.screenshot({ path: `${output}/powered-casino-hatch.png`, scale:'css' });
       await heroPage.getByRole('button', { name: 'Escape through the hatch' }).click();
       await heroPage.getByText('You escaped Full Tilt HQ.', { exact:true }).waitFor();

@@ -251,7 +251,7 @@ function turnControls(effect) {
     const wings = view.me.actions.filter(option => option === 'WEST' || option === 'EAST');
     output.push(el('div', { class: 'turn-actions' },
       die ? el('div', { class: 'die-result' }, movementDie(die, effect === 'roll'),
-        destinations.length ? 'Choose a highlighted tile or a destination below.' : 'Movement roll')
+        destinations.length ? 'Tap a highlighted tile or choose any legal destination below.' : 'Movement roll')
         : button('Roll movement die', () => send('roll'), 'button primary'),
       destinations.length ? movementForm(destinations) : null,
       ...view.me.actions.filter(option => Object.hasOwn(actionLabels, option))
