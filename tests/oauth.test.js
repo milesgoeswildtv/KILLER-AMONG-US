@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { handleNetworkOAuth, ISSUER, refreshNetworkSession } from '../server/network-oauth.js';
+
+const origin = 'https://game.example';
+const prefix = '/api/auth/network';
+const env = {
+  CRASHOUT_OIDC_REDIRECT_URI: origin + prefix + '/callback',
+  CRASHOUT_OIDC_CLIENT_ID: 'test-client',
+  CRASHOUT_OIDC_CLIENT_SECRET: 'test-secret',
+};
+const subject = '38d8cf21-cc4b-43eb-bdcf-768e94820483';
+const alternate = '58d8cf21-cc4b-43eb-bdcf-768e94820483';
+const { publicKey, privateKey } = await generateKeyPair('ES256', { extractable: true });
+const keys = createLocalJWKSet({ keys: [await exportJWK(publicKey)] });
+
+function sign(nonce, overrides = {}) {
+  return new SignJWT({ nonce, preferred_username: 'Verified player' })
+    .setProtectedHeader({ alg: 'ES256' }).setIssuer(overrides.issuer ?? ISSUER)
+    .setAudience(overrides.audience ?? env.CRASHOUT_OIDC_CLIENT_ID).setSubject(overrides.subject ?? subject)
+    .setIssuedAt().setExpirationTime(overrides.expiration ?? '5m').sign(privateKey);
+}
+
+function provider() {
+  const flows = new Map();
+  const sessions = [];
+  const storage = {
+    async createFlow(handle, flow) { flows.set(handle, flow); },
+    async takeFlow(handle, state) {
+      const found = flows.get(handle);
+      if (!found || found.state !== state) return null;
+      flows.delete(handle);
+      return found;
+    },
+    async openSession(session) {
+      sessions.push(session);
+      return '__Host-kau-session=opaque; HttpOnly; Secure';
+    },
+  };
+  const fetcher = async (url, options) => {
+    assert.equal(url, ISSUER + '/oauth/token');
+    assert.equal(options.headers.authorization, 'Basic ' + btoa('test-client:test-secret'));
+    assert.equal(options.body.get('grant_type'), 'authorization_code');
+    const code = options.body.get('code');
+    const result = codes.get(code);
+    if (!result) return new Response(null, { status: 400 });
+    assert.equal(options.body.get('code_verifier'), result.verifier);
+    assert.equal(options.body.get('redirect_uri'), env.CRASHOUT_OIDC_REDIRECT_URI);
+    return Response.json({ access_token: 'access', expires_in: 3600, refresh_token: 'refresh', id_token: result.token });
+  };
+  const codes = new Map();
+  const request = (path, headers) => handleNetworkOAuth(new Request(origin + prefix + path, { headers }), env, storage, { fetcher, keys });
+  async function start() {
+    const response = await request('/start');
+    assert.equal(response.status, 302);
+    const redirect = new URL(response.headers.get('location'));
+    const cookie = response.headers.getSetCookie()[0].split(';')[0];
+    const flow = flows.get(cookie.split('=')[1]);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(flow.verifier));
+    assert.equal(redirect.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(redirect.searchParams.get('code_challenge'), Buffer.from(digest).toString('base64url'));
+    assert.equal(redirect.searchParams.get('state'), flow.state);
+    assert.equal(redirect.searchParams.get('nonce'), flow.nonce);
+    assert.match(response.headers.getSetCookie()[0], /HttpOnly; SameSite=Lax; Max-Age=600; Secure/);
+    return { flow, cookie };
+  }
+  return { request, start, codes, sessions };
+}
+
+test('authorization code, state, nonce and PKCE establish a verified stable subject across logins', async () => {
+  const f = provider();
+  for (let i = 0; i < 2; i++) {
+    const { flow, cookie } = await f.start();
+    const code = 'test-code-' + i;
+    f.codes.set(code, { verifier: flow.verifier, token: await sign(flow.nonce) });
+    const path = '/callback?' + new URLSearchParams({ state: flow.state, code });
+    const result = await f.request(path, { cookie });
+    assert.equal(result.headers.get('location'), '/');
+    assert.match(result.headers.getSetCookie()[0], /HttpOnly; Secure/);
+    assert.equal((await f.request(path, { cookie })).headers.get('location'), '/?network=expired');
+  }
+  assert.equal(f.sessions.length, 2);
+  assert.deepEqual(f.sessions[0].identity, { subject, name: 'Verified player' });
+  assert.deepEqual(f.sessions[0].identity, f.sessions[1].identity);
+});
+
+test('cancelled sign-in, missing cookie and mismatched state do not create a session', async () => {
+  const f = provider();
+  const { flow, cookie } = await f.start();
+  assert.equal((await f.request('/start', { 'sec-fetch-site': 'cross-site' })).status, 403);
+  assert.equal((await f.request('/callback?state=' + flow.state)).headers.get('location'), '/?network=expired');
+  assert.equal((await f.request('/callback?state=' + 'A'.repeat(43) + '&code=bad', { cookie })).headers.get('location'), '/?network=expired');
+  const result = await f.request('/callback?state=' + flow.state + '&error=access_denied', { cookie });
+  assert.equal(result.headers.get('location'), '/?network=cancelled');
+  assert.equal(f.sessions.length, 0);
+});
+
+test('wrong issuer, audience, signature, nonce and expired ID tokens fail closed', async () => {
+  const f = provider();
+  for (const invalid of ['issuer', 'audience', 'signature', 'nonce', 'expiration']) {
+    const { flow, cookie } = await f.start();
+    const overrides = { issuer: 'https://invalid.example', audience: 'other-client', expiration: '1m ago' };
+    let token = await sign(invalid === 'nonce' ? 'invalid' : flow.nonce, { [invalid]: overrides[invalid] });
+    if (invalid === 'signature') {
+      const parts = token.split('.');
+      parts[2] = (parts[2].startsWith('A') ? 'B' : 'A') + parts[2].slice(1);
+      token = parts.join('.');
+    }
+    f.codes.set(invalid, { verifier: flow.verifier, token });
+    const result = await f.request('/callback?' + new URLSearchParams({ state: flow.state, code: invalid }), { cookie });
+    assert.equal(result.headers.get('location'), '/?network=failed');
+  }
+  assert.deepEqual(f.sessions, []);
+});
+
+test('refresh keeps the original subject and replaces rotated tokens, rejecting a changed subject', async () => {
+  const session = { identity: { subject, name: 'Verified player' }, expires: 1, refreshToken: 'old' };
+  const fetcher = identity => async (url, options) => {
+    assert.equal(url, ISSUER + '/oauth/token');
+    assert.equal(options.body.get('grant_type'), 'refresh_token');
+    assert.equal(options.body.get('refresh_token'), 'old');
+    return Response.json({ expires_in: 3600, access_token: 'new-access', refresh_token: 'new',
+      id_token: await sign(undefined, { subject: identity }) });
+  };
+  const upgraded = await refreshNetworkSession(env, session, 200, { keys, fetcher: fetcher(subject) });
+  assert.equal(upgraded.expires, 3_600_200);
+  assert.equal(upgraded.refreshToken, 'new');
+  assert.deepEqual(upgraded.identity, session.identity);
+  await assert.rejects(refreshNetworkSession(env, session, 200, { keys, fetcher: fetcher(alternate) }), /subject changed/);
+});
+
+test('refresh without an ID token verifies through the configured userinfo endpoint', async () => {
+  const session = { identity: { subject, name: '' }, refreshToken: 'old' };
+  const refreshed = await refreshNetworkSession(env, session, 1, { keys, fetcher: async (url, options) => {
+    if (url.endsWith('/oauth/token')) return Response.json({ expires_in: 300, access_token: 'access', refresh_token: 'new' });
+    assert.equal(url, ISSUER + '/oauth/userinfo');
+    assert.equal(options.headers.authorization, 'Bearer access');
+    return Response.json({ sub: subject });
+  } });
+  assert.equal(refreshed.identity.subject, subject);
+});
