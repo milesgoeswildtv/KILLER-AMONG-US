@@ -9,6 +9,9 @@ import { handleNetworkOAuth, json, oauthAvailable } from './server/network-oauth
 import { applyAction, createMatch, GameError, joinMatch, viewMatch } from './server/match.js';
 import { randomInt } from './server/random.js';
 import { handlePieceSettings, piecePlayerId, pieceRegistry } from './server/pieces.js';
+import { LOCKDOWN } from './server/lockdown/config.js';
+import { applyLockdownAction, viewLockdown } from './server/lockdown/match.js';
+import { advanceLockdown, lockdownAlarmAt } from './server/lockdown/bots.js';
 
 export { GameIdentity } from './server/identity.js';
 
@@ -21,6 +24,14 @@ export class MatchLobby extends DurableObject {
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const code = () => Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
 const route = /^\/api\/lobbies\/([A-HJ-NP-Z2-9]{6})(?:\/(join|action))?$/i;
+
+const deduction = { advance: advanceMatch, alarmAt: matchAlarmAt, apply: applyAction, view: viewMatch };
+const lockdown = { advance: advanceLockdown, alarmAt: lockdownAlarmAt, apply: applyLockdownAction, view: viewLockdown };
+
+function matchEngine(record, env) {
+  return record.local && record.mode === 'lockdown' ? { ...lockdown, config: LOCKDOWN } :
+    { ...deduction, config: gameConfig(record.local, env.HOSTED_PLAYTEST === 'true') };
+}
 
 function requireOrigin(req, url) {
   if (req.headers.get('origin') !== url.origin) throw new GameError('Use the game to submit this request.', 403);
@@ -56,7 +67,9 @@ async function commandBody(req) {
 
 async function handleAPI(req, env, url) {
   const local = isLocal(url, env);
-  const config = gameConfig(local, env.HOSTED_PLAYTEST === 'true');
+  const mode = local && env.LOCKDOWN_PLAYTEST === 'true' ? 'lockdown' : 'deduction';
+  const { config } = matchEngine({ local, mode }, env);
+  const prefix = mode === 'lockdown' ? 'local:lockdown' : local ? 'local' : 'release';
   if (req.method === 'POST') requireOrigin(req, url);
   if (url.pathname === '/api/health' && req.method === 'GET') {
     return json({ ok: true, approvedRules: Boolean(config?.approved), hostedPlaytest: !local && Boolean(config && !config.approved) });
@@ -66,6 +79,7 @@ async function handleAPI(req, env, url) {
     return json({
       player: player ? { name: player.name } : null, local, playable: Boolean(config), provisional: Boolean(config && !config.approved),
       networkAvailable: oauthAvailable(env, url.origin),
+      ...(mode === 'lockdown' && { mode }),
     });
   }
   if (url.pathname === '/api/auth/local' && req.method === 'POST') return localLogin(req, env);
@@ -89,13 +103,13 @@ async function handleAPI(req, env, url) {
   if (create) {
     for (let attempts = 0; attempts < 4; attempts++) {
       const candidate = code();
-      const lobby = env.MATCHES.getByName(`${local ? 'local' : 'release'}:${candidate}`);
-      const created = await lobby.create(candidate, identity, local);
+      const lobby = env.MATCHES.getByName(`${prefix}:${candidate}`);
+      const created = await lobby.create(candidate, identity, local, mode);
       if (created) return json(created, 201);
     }
     return json({ error: 'Could not reserve a lobby code. Try again.' }, 503);
   }
-  const lobby = env.MATCHES.getByName(`${local ? 'local' : 'release'}:${match[1].toUpperCase()}`);
+  const lobby = env.MATCHES.getByName(`${prefix}:${match[1].toUpperCase()}`);
   const action = match[2] ?? 'state';
   if (req.method !== (action === 'state' ? 'GET' : 'POST')) return json({ error: 'Method not allowed.' }, 405);
   const result = await lobby.request(identity, action, action === 'action' ? await commandBody(req) : null);
@@ -130,9 +144,9 @@ export class GameRoom extends DurableObject {
     return row ? JSON.parse(row.data) : null;
   }
 
-  async save(record, previousAlarm) {
+  async save(record, previousAlarm, engine) {
     this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)', JSON.stringify(record));
-    const deadline = matchAlarmAt(record.state);
+    const deadline = engine.alarmAt(record.state, engine.config);
     // Alarm operations are enqueued before another RPC can enter this object.
     if (deadline && deadline !== previousAlarm) await this.storage.setAlarm(deadline);
     else if (!deadline && previousAlarm) await this.storage.deleteAlarm();
@@ -144,12 +158,13 @@ export class GameRoom extends DurableObject {
     return this.boards.get(map.id);
   }
 
-  async create(lobbyCode, identity, local) {
+  async create(lobbyCode, identity, local, mode) {
     if (this.read()) return null;
     const state = createMatch(lobbyCode, identity);
-    const config = gameConfig(local, this.env.HOSTED_PLAYTEST === 'true');
-    await this.save({ local, state });
-    return viewMatch(state, identity, config, this.boardFor(state, config));
+    const record = { local, state, ...(mode === 'lockdown' && { mode }) };
+    const engine = matchEngine(record, this.env);
+    await this.save(record, undefined, engine);
+    return engine.view(state, identity, engine.config, this.boardFor(state, engine.config));
   }
 
   async request(identity, action, command) {
@@ -172,25 +187,26 @@ export class GameRoom extends DurableObject {
       record = fresh;
     }
     const { state } = record;
-    const config = gameConfig(local, this.env.HOSTED_PLAYTEST === 'true');
+    const engine = matchEngine(record, this.env);
+    const { config } = engine;
     if (!config) return { data: { error: 'Match configuration unavailable.' }, status: 503 };
     const board = this.boardFor(state, config);
     const now = Date.now();
-    const previousAlarm = matchAlarmAt(state);
-    let changed = advanceMatch(state, config, board, now);
+    const previousAlarm = engine.alarmAt(state, config);
+    let changed = engine.advance(state, config, board, now);
     try {
       if (action === 'join') changed = joinMatch(state, identity) || changed;
       if (action === 'action') {
-        applyAction(state, identity.subject, command, config, board, now, { equipped });
+        engine.apply(state, identity.subject, command, config, board, now, { equipped });
         changed = true;
       }
       const left = action === 'action' && command.action === 'leave';
-      const data = left ? { left: true } : viewMatch(state, identity, config, board, now);
-      if (changed) await this.save(record, previousAlarm);
+      const data = left ? { left: true } : engine.view(state, identity, config, board, now);
+      if (changed) await this.save(record, previousAlarm, engine);
       return { data, status: 200 };
     } catch (error) {
       if (!(error instanceof GameError)) throw error;
-      if (changed) await this.save(record, previousAlarm);
+      if (changed) await this.save(record, previousAlarm, engine);
       return { data: { error: error.message }, status: error.status };
     }
   }
@@ -198,11 +214,12 @@ export class GameRoom extends DurableObject {
   async alarm() {
     const record = this.read();
     if (!record) return;
-    const config = gameConfig(record.local, this.env.HOSTED_PLAYTEST === 'true');
+    const engine = matchEngine(record, this.env);
+    const { config } = engine;
     if (!config) return;
     const board = this.boardFor(record.state, config);
-    const previousAlarm = matchAlarmAt(record.state);
-    if (advanceMatch(record.state, config, board, Date.now())) await this.save(record, previousAlarm);
+    const previousAlarm = engine.alarmAt(record.state, config);
+    if (engine.advance(record.state, config, board, Date.now())) await this.save(record, previousAlarm, engine);
     else if (previousAlarm) await this.storage.setAlarm(previousAlarm);
   }
 }

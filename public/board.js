@@ -87,6 +87,8 @@ export class Board {
       return { label, x: x - 1 + w / 2, y: y - 1 + h / 2, reach: Math.min(w, h) * 0.30 };
     });
 
+    this.hatch = el('span', { class: 'hatch-marker', hidden: true }, 'Escape hatch');
+    this.sprites.append(this.hatch);
     this.status = el('span', { class: 'board-summary' });
     this.floodStatus = el('div', { class: 'flood-status' });
     this.zoom = el('span', { class: 'zoom-value' });
@@ -153,7 +155,8 @@ export class Board {
   update(view) {
     const previous = this.view;
     this.view = view;
-    this.status.textContent = 'Doors ' + view.routing + ' · Passages ' + (view.passageOpen ? 'open' : 'locked');
+    this.status.textContent = view.routing ? 'Doors ' + view.routing + ' · Passages ' + (view.passageOpen ? 'open' : 'locked') : '';
+    this.hatch.hidden = !view.hatch;
     this.status.title = this.status.textContent;
     const { lights } = view;
     const wing = lights?.wing === 'WEST' ? 'West Wing' : 'East Wing';
@@ -185,8 +188,9 @@ export class Board {
       }));
     }
 
-    const visible = [view.players.find(player => player.id === view.me.id),
-      ...view.players.filter(player => player.id !== view.me.id && player.position)];
+    const self = view.players.find(player => player.id === view.me.id && player.position);
+    const visible = view.players.filter(player => player.id !== view.me.id && player.position);
+    if (self) visible.unshift(self);
     const litTiles = new Set(lights?.tiles);
     for (const [id, marker] of this.markers) {
       if (!visible.some(player => player.id === id)) {
@@ -268,6 +272,7 @@ export class Board {
       this.drawnRoute = this.route;
       this.drawnWalking = walking;
     }
+    if (this.view.hatch) at(this.hatch, ...camera.point(...cellCenter(this.view.hatch.tile), 0.08));
     for (const marker of this.markers.values()) {
       const moving = marker.mine && pose;
       const [x, y] = moving ? pose.point : marker.point;

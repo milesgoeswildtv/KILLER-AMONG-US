@@ -158,6 +158,7 @@ export function makeBoard(map) {
 
   return {
     routes, awareness, neighbors, spotlight, distancesToRooms,
+    anchor: room => anchors[room],
     roomAt: position => rooms.get(position) ?? null,
     canSearch: position => DOMAINS.includes(rooms.get(position)),
     publicMap: { width, height, rooms: map.rooms, doors: map.doors, walls: map.walls ?? [], rotations: map.rotations ?? {} },

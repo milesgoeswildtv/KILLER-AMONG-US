@@ -330,3 +330,16 @@ input, select { color: var(--cream); background: #101513; border: 1px solid #484
   .topbar { padding-inline: 9px; }
   .topbar-actions .text-button { font-size: .75rem; }
 }
+
+.lockdown-identity details { margin: .6rem 0; }
+.lockdown-identity summary { cursor: pointer; padding-block: .38rem; }
+.lockdown-identity img { display: block; width: min(100%, 13rem); max-height: 19rem; object-fit: contain; margin-top: .5rem; border-radius: .4rem; }
+.role.survivor { color: #bce4d4; background: #17302b; }
+.lockdown-power progress { display: block; width: 100%; accent-color: #c4b46d; }
+.lockdown-power-list { margin: .6rem 0 0; }
+.lockdown-power-list div { display: flex; justify-content: space-between; gap: .75rem; padding: .28rem 0; border-top: 1px solid #3b3b34; }
+.lockdown-power-list dd { margin: 0; color: #e9d7a1; }
+.lockdown-notices ul { padding-inline-start: 1.25rem; }
+.hatch-marker { position: absolute; z-index: 2; top: 0; left: 0; margin: -.9rem 0 0 .4rem; white-space: nowrap;
+  color: #e0ffe9; background: #133a31; border: 1px solid #8adcbd; border-radius: .22rem; font-size: .7rem;
+  padding: .12rem .25rem; pointer-events: none; }

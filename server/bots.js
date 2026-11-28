@@ -2,6 +2,7 @@ import { CLUE_THRESHOLD, CONFERENCE, DOMAINS, TURN_MS } from './config.js';
 import { inferObservedCase } from './evidence.js';
 import { advanceClock, applyAction, viewMatch } from './match.js';
 import { randomInt } from './random.js';
+import { chooseDestination } from './bot-navigation.js';
 
 const BOT_DELAY_MS = 800;
 
@@ -14,23 +15,6 @@ export function nextBotAt(state) {
     return state.deadline - CONFERENCE.testimony + BOT_DELAY_MS;
   }
   return null;
-}
-
-function chooseDestination(view, board, targets, random) {
-  if (!targets.length) return null;
-  const distance = board.distancesToRooms(targets, view.routing, view.passageOpen);
-  let bestDistance = distance.get(view.me.position) ?? Infinity;
-  const choices = [];
-  for (const to of Object.keys(view.me.routes)) {
-    const cost = distance.get(to) ?? Infinity;
-    if (cost > bestDistance || !Number.isFinite(cost)) continue;
-    if (cost < bestDistance) {
-      bestDistance = cost;
-      choices.length = 0;
-    }
-    choices.push(to);
-  }
-  return choices.length ? choices[random(choices.length)] : null;
 }
 
 function chooseWitness(view, random) {

@@ -1,27 +1,17 @@
 import {
-  CLUE_THRESHOLD, CONFERENCE, DOMAINS, MAX_PLAYERS, MIN_PLAYERS, ROOMS, TURN_MS, success,
+  CLUE_THRESHOLD, CONFERENCE, DOMAINS, ROOMS, TURN_MS, success,
 } from './config.js';
-import { cell } from './board.js';
 import { casePools, dealHands, generateEvidence } from './evidence.js';
-import { randomInt, rollDie, shuffle } from './random.js';
+import { randomInt, rollDie } from './random.js';
 
-export class GameError extends Error {
-  constructor(message, status = 409) {
-    super(message);
-    this.status = status;
-  }
-}
+import { activePlayer, applyLobbyAction, commandPlayer, drawRoles, findPlayer, GameError,
+  matchEnvelope, publicSeat, requireRule, requireStart } from './lobby.js';
 
-function requireRule(condition, message, status) {
-  if (!condition) throw new GameError(message, status);
-}
+export { createMatch, GameError, joinMatch } from './lobby.js';
 
-const activePlayer = state => state.players[state.turn];
-const findPlayer = (state, subject) => state.players.find(p => p.subject === subject);
 const isConference = state => ['discussion', 'voting', 'testimony'].includes(state.phase);
 const inFilingWindow = state => ['discussion', 'voting'].includes(state.phase);
 const publicClue = clue => ({ text: clue.text });
-const botNames = ['Tony [BOT]', 'Vanta [BOT]', 'House Bot', 'Dealer Bot', 'Bot 5'];
 const LIGHT_ANNOUNCEMENT_MS = 4500;
 const EXPOSURE_PULSE_MS = 2800;
 
@@ -46,32 +36,6 @@ function publicLights(state, board, now) {
   };
 }
 
-function addPlayer(state, identity, bot = false) {
-  requireRule(state.players.length < MAX_PLAYERS, 'This lobby is full.');
-  state.players.push({
-    subject: identity.subject, id: crypto.randomUUID(),
-    name: identity.name || `Player ${state.players.length + 1}`, ready: bot, bot, seq: 0,
-  });
-}
-
-export function createMatch(code, identity) {
-  const state = { code, host: identity.subject, phase: 'lobby', epoch: 0, players: [] };
-  addPlayer(state, identity);
-  return state;
-}
-
-export function joinMatch(state, identity) {
-  if (findPlayer(state, identity.subject)) return false;
-  requireRule(state.phase === 'lobby', 'This match has already started.');
-  if (state.players.length === MAX_PLAYERS) {
-    const replacement = state.players.findLastIndex(p => p.bot);
-    if (replacement !== -1) state.players.splice(replacement, 1);
-  }
-  addPlayer(state, identity);
-  if (!state.host) state.host = identity.subject;
-  return true;
-}
-
 function setPhase(state, phase, deadline) {
   state.phase = phase;
   state.deadline = deadline;
@@ -87,27 +51,18 @@ function startTurn(state, now) {
 }
 
 function start(state, player, config, now, random, equipped) {
-  requireRule(state.phase === 'lobby' && player.subject === state.host, 'Only the host can start the match.', 403);
-  requireRule(state.players.length >= MIN_PLAYERS && state.players.every(p => p.ready),
-    'Six to eight players must all be ready.');
-  const reserved = state.players.map(p => {
-    const name = !p.bot && equipped?.[p.subject];
-    return name && Object.hasOwn(config.pieces, name) ? name : null;
-  });
-  const available = shuffle(config.suspects.filter(name => !reserved.includes(name)), random);
-  const characters = reserved.map(name => name ?? available.shift());
+  requireStart(state, player);
+  const assignments = drawRoles(state, config, random, equipped, 'Investigator');
   const pools = casePools(config);
-  const killerSeat = random(state.players.length);
   const solution = {
-    who: characters[killerSeat], weapon: pools.weapon[random(pools.weapon.length)],
+    who: assignments.find(p => p.role === 'Killer').character, weapon: pools.weapon[random(pools.weapon.length)],
     room: pools.room[random(pools.room.length)],
   };
   const library = generateEvidence(solution, pools, random);
   const hands = dealHands(state.players, solution, pools, random);
   for (const [index, participant] of state.players.entries()) {
     Object.assign(participant, {
-      character: characters[index], piece: reserved[index] ? config.pieces[reserved[index]] : null, role: index === killerSeat ? 'Killer' : 'Investigator',
-      position: cell(...config.map.starts[index]), hand: hands[index], found: {},
+      ...assignments[index], hand: hands[index], found: {},
       feedback: null, roomCheck: null, failed: false,
     });
   }
@@ -269,35 +224,10 @@ function performRoomAction(state, player, board, action, now, die, random) {
 }
 
 export function applyAction(state, subject, command, config, board, now, { die = rollDie, random = randomInt, equipped } = {}) {
-  const player = findPlayer(state, subject);
-  requireRule(player, 'Join this lobby first.', 403);
-  requireRule(command && typeof command === 'object' && command.epoch === state.epoch && command.seq === player.seq,
-    'The match has advanced. Try again.');
+  const player = commandPlayer(state, subject, command);
+  if (applyLobbyAction(state, player, command, config)) return;
   const { action } = command;
   switch (action) {
-    case 'ready':
-      requireRule(state.phase === 'lobby' && typeof command.ready === 'boolean', 'Readiness is only available in the lobby.');
-      player.ready = command.ready;
-      break;
-    case 'fillBots':
-    case 'removeBots':
-      requireRule(config.bots && state.phase === 'lobby' && state.host === subject,
-        'Only the lobby host can manage bots.', 403);
-      if (action === 'removeBots') state.players = state.players.filter(p => !p.bot);
-      else {
-        while (state.players.length < MIN_PLAYERS) {
-          const name = botNames.find(value => !state.players.some(p => p.bot && p.name === value));
-          addPlayer(state, { subject: 'bot:' + crypto.randomUUID(), name }, true);
-        }
-      }
-      break;
-    case 'leave':
-      requireRule(state.phase === 'lobby' || state.phase === 'finished', 'Seats are reserved while a match is active.');
-      if (state.phase === 'finished') return;
-      state.players = state.players.filter(p => p !== player);
-      if (state.host === subject) state.host = state.players.find(p => !p.bot)?.subject ?? null;
-      if (!state.host) state.players = [];
-      break;
     case 'start':
       start(state, player, config, now, random, equipped);
       break;
@@ -395,15 +325,12 @@ export function viewMatch(state, identity, config, board, now = Date.now()) {
   const players = state.players.map(p => {
     const visible = !lobby && (p === me || conference || lit?.has(p.position));
     return {
-      id: p.id, name: p.name, character: p.character, ready: p.ready, bot: Boolean(p.bot), host: p.subject === state.host,
+      ...publicSeat(state, p),
       ...(visible && { position: p.position, ...(p.piece && { piece: p.piece }) }),
     };
   });
-  const mine = { id: me.id, seq: me.seq, host: state.host === identity.subject };
-  const view = {
-    code: state.code, matchId: state.matchId, epoch: state.epoch, phase: state.phase, players,
-    me: mine, deadline: state.deadline, preview: !config.approved,
-  };
+  const view = matchEnvelope(state, me, config, players);
+  const mine = view.me;
   if (lobby) return { ...view, bots: Boolean(config.bots) };
 
   const turn = state.phase === 'turn' && activePlayer(state) === me;

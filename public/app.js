@@ -1,6 +1,7 @@
 import { Board } from './board.js';
 import { Casebook } from './casebook.js';
 import { movementDie } from './die.js';
+import { lockdownControls, updatePowerPanel } from './lockdown.js';
 import { mountSuspects } from './suspects.js';
 import { mountSettings } from './settings.js';
 import { $, button, el, labeledSelect, submit } from './ui.js';
@@ -92,7 +93,8 @@ function renderAccount() {
 
 function home() {
   const localNotice = session?.provisional ? el('p', { class: 'local-notice' },
-    session.local ? 'Local playtest · provisional layout and filing rules.' : 'Hosted playtest · provisional layout and filing rules.') : null;
+    session.mode === 'lockdown' ? 'Local Lockdown playtest · provisional survival rules.' :
+      session.local ? 'Local playtest · provisional layout and filing rules.' : 'Hosted playtest · provisional layout and filing rules.') : null;
   let actions;
   if (!session) {
     actions = el('div', { class: 'entry-actions' }, button('Retry connection', initialize, 'button primary'));
@@ -125,7 +127,8 @@ function home() {
     el('div', { class: 'opening-copy' },
       el('div', { class: 'kicker' }, el('span', { class: 'rule' }), 'FULL TILT PRESENTS'),
       el('h1', {}, 'KILLER', el('br'), el('em', {}, 'AMONG US')),
-      el('p', { class: 'intro' }, 'Search the headquarters, build your case, and expose the killer before they cover their tracks.'),
+      el('p', { class: 'intro' }, session?.mode === 'lockdown' ? 'Restore the power. Trust nobody. Get out alive.' :
+        'Search the headquarters, build your case, and expose the killer before they cover their tracks.'),
       actions, localNotice,
       el('div', { class: 'opening-meta' }, el('span', {}, '6–8 PLAYERS'), el('span', {}, 'ONE HIDDEN KILLER'))),
     el('div', { class: 'opening-art', 'aria-hidden': 'true' })));
@@ -169,7 +172,7 @@ function renderLobby() {
   app.replaceChildren(el('div', { class: 'lobby-layout' },
     el('section', { class: 'panel lobby' },
       el('span', { class: 'kicker' }, view.preview ? 'PLAYTEST' : 'FULL TILT HEADQUARTERS'),
-      el('h1', {}, 'Case lobby'),
+      el('h1', {}, view.mode === 'lockdown' ? 'Lockdown lobby' : 'Case lobby'),
       el('div', { class: 'lobby-code' }, el('div', {}, el('span', { class: 'kicker' }, 'LOBBY CODE'),
         el('strong', {}, view.code)), button('Copy code', () => copyCode(view.code))),
       el('h2', {}, 'Players ', el('small', {}, view.players.length + ' / 8')),
@@ -187,34 +190,37 @@ function renderLobby() {
 function setupDesk() {
   clearBoard();
   board = new Board(view, to => send('move', { to }));
-  casebook = new Casebook();
+  const isLockdown = view.mode === 'lockdown';
+  if (!isLockdown) casebook = new Casebook();
   desk = {
     matchId: view.matchId,
     header: el('div', { class: 'desk-status' }),
     roster: el('div', { class: 'desk-roster' }),
     controls: el('section', { class: 'panel controls', 'aria-label': 'Match actions' }),
+    power: isLockdown ? el('section', { class: 'panel lockdown-power', 'aria-label': 'Headquarters power' }) : null,
   };
   controlsKey = '';
   app.replaceChildren(el('div', { class: 'desk' }, desk.header, desk.roster,
     el('div', { class: 'desk-grid' }, board.root,
-      el('aside', { class: 'sidebar' }, desk.controls, casebook.root))));
+      el('aside', { class: 'sidebar' }, desk.controls, desk.power ?? casebook?.root))));
 }
 
 function renderDesk(effect) {
   if (desk?.matchId !== view.matchId) setupDesk();
   desk.header.replaceChildren(el('div', {},
     el('span', { class: 'kicker' }, view.preview ? 'PLAYTEST' : 'CURRENT MATCH'),
-    el('h1', {}, 'The investigation')),
+    el('h1', {}, view.mode === 'lockdown' ? 'Lockdown' : 'The investigation')),
     el('div', { class: 'desk-meta' },
       button(view.code, () => copyCode(view.code), 'button compact code'),
-      el('span', { class: 'round' }, 'Round ' + view.round)));
+      view.round !== null ? el('span', { class: 'round' }, 'Round ' + view.round) : null));
   const rosterKey = JSON.stringify([view.active, view.players.map(({ position, ...p }) => p)]);
   if (desk.rosterKey !== rosterKey) {
     desk.rosterKey = rosterKey;
     desk.roster.replaceChildren(roster(view.players));
   }
   board.update(view);
-  casebook.update(view, displayedUser);
+  if (desk.power) updatePowerPanel(desk.power, view);
+  else casebook.update(view, displayedUser);
   renderControls(effect);
   updateTimer();
 }
@@ -335,14 +341,16 @@ function resultControls() {
 }
 
 function renderControls(effect) {
-  const next = JSON.stringify([view.epoch, view.me, view.conference, view.result]);
+  const next = JSON.stringify([view.epoch, view.me, view.conference, view.result, view.kitchenSupply]);
   if (next === controlsKey) return;
   controlsKey = next;
   const current = document.activeElement;
   const restore = desk.controls.contains(current) && current.name;
   const draft = Object.fromEntries([...desk.controls.querySelectorAll('input[name], select[name]')].map(node => [node.name, node.value]));
-  desk.controls.replaceChildren(...(view.phase === 'turn' ? turnControls(effect)
-    : view.phase === 'finished' ? resultControls() : conferenceControls(effect)).filter(Boolean));
+  const content = view.mode === 'lockdown' ? lockdownControls(view, { send, displayedUser,
+    roomAt: key => board.roomAt(key), movementForm, heading, returnHome, effect }) :
+    view.phase === 'turn' ? turnControls(effect) : view.phase === 'finished' ? resultControls() : conferenceControls(effect);
+  desk.controls.replaceChildren(...content.filter(Boolean));
   for (const node of desk.controls.querySelectorAll('input[name], select[name]')) {
     if (Object.hasOwn(draft, node.name)) node.value = draft[node.name];
     if (restore === node.name) node.focus();

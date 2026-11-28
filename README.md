@@ -2,7 +2,11 @@
 
 A multiplayer investigation game set inside Full Tilt Headquarters. Six to eight players investigate the same case. One is secretly the Killer and must reconstruct their own crime before an Investigator solves it.
 
-## Play the local build
+## Play the Lockdown development build
+
+Run `npm ci` and `npm run dev:lockdown`, then open `http://127.0.0.1:8787`. Create a local lobby with six to eight seats or fill it with bots. Restore the power stations, survive, and reach the Casino hatch. See the [Lockdown implementation report](docs/LOCKDOWN.md) for the rules under test, unresolved decisions and verification commands.
+
+## Play the legacy local build
 
 ```sh
 npm ci
@@ -17,7 +21,7 @@ Roll the movement die, then select any legal tile on the board or use the destin
 
 The standalone browser app and same-origin Worker deploy together. The Worker authenticates each request and sends it to a lobby-specific Durable Object. A separate Durable Object namespace holds single-use OAuth transactions and opaque server sessions. Seat ownership is keyed to the verified CrashØut subject. The game has no dependency on the Network website's frontend or persistence schema.
 
-- `server/match.js` owns lobby and match transitions, private and public records, room actions, deadlines, testimony, and ordered filing.
+- `server/lobby.js` owns shared seats, readiness and character assignment. `server/match.js` owns legacy deduction match transitions and `server/lockdown/` owns the local survival rules.
 - `server/board.js` builds tile routes and per-player visibility from the room, door, wall, and spotlight configuration in `server/maps.js`.
 - `server/evidence.js` constructs equivalent A/B constraints and verifies all 256 selections before the match starts.
 - `server/network-oauth.js` and `server/identity.js` implement CrashØut OIDC and session management.

@@ -338,9 +338,13 @@ export class BoardScene {
     const ctx = this.context;
     const { width, height } = this.map;
     const ratio = this.pixelRatio;
-    const lightStamp = [...lantern, ...heading, view.routing, time].join('/');
+    const power = view.power ?? null;
+    const vision = view.me.vision;
+    const lightTime = !vision || vision.kind === 'lantern' ? time : 0;
+    const lightStamp = JSON.stringify([lantern, heading, view.routing, lightTime, power, vision]);
     if (this.lightStamp !== lightStamp) {
-      this.lighting.update(lantern, heading, view.routing, time);
+      this.lighting.setPower(power);
+      this.lighting.update(lantern, vision?.heading ?? heading, view.routing, lightTime, vision);
       this.lightStamp = lightStamp;
     }
     const lit = view.lights?.tiles ?? [];
