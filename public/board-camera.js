@@ -1,8 +1,11 @@
-const TILT = 0.64;
-const HEIGHT = Math.sqrt(1 - TILT ** 2);
+const ELEVATION = 67 * Math.PI / 180;
+const TILT = Math.sin(ELEVATION);
+const HEIGHT_FACTOR = Math.cos(ELEVATION);
 const QUARTER_TURN = Math.PI / 2;
-const DEFAULT_ANGLE = -Math.PI / 5;
 const TURN_TIME = 300;
+const FOLLOW_TIME = 54;
+const CELLS_ACROSS = 12;
+const PAWN_INSET = 1.15;
 
 export const cellCenter = key => key.split(',').map(value => Number(value) - 0.5);
 
@@ -20,7 +23,7 @@ export function projection(angle, scale, focus, width, height) {
     matrix: [a, b, c, d, e, f],
     scale, sin, cos,
     point(x, y, z = 0) {
-      return [a * x + c * y + e, b * x + d * y + f - z * scale * HEIGHT];
+      return [a * x + c * y + e, b * x + d * y + f - z * scale * HEIGHT_FACTOR];
     },
     ground(x, y) {
       return [(d * (x - e) - c * (y - f)) / det, (a * (y - f) - b * (x - e)) / det];
@@ -28,62 +31,62 @@ export function projection(angle, scale, focus, width, height) {
   };
 }
 
-const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
 export class BoardCamera {
   constructor(map) {
     this.map = map;
-    this.angle = DEFAULT_ANGLE;
-    this.heading = DEFAULT_ANGLE;
-    this.focus = [map.width / 2, map.height / 2];
-    this.zoom = 1;
+    this.cellsAcross = CELLS_ACROSS;
+    this.angle = 0;
+    this.heading = 0;
     this.width = 1;
     this.height = 1;
-    this.baseScale = 1;
   }
 
   resize(width, height) {
     this.width = width;
     this.height = height;
-    const { width: columns, height: rows } = this.map;
-    // The diagonal is an upper bound for every angle during a turn. Fit stays
-    // stable throughout the turn instead of resizing the board as it rotates.
-    const diagonal = Math.hypot(columns + 0.5, rows + 0.5);
-    this.baseScale = Math.max(1, Math.min((width - 26) / diagonal, (height - 36) / (diagonal * TILT + 2)));
+  }
+
+  follow(point, now, snap) {
+    const elapsed = Math.max(0, now - (this.lastSample ?? now));
+    const remaining = Math.exp(-elapsed / FOLLOW_TIME);
+    this.lastSample = now;
+    if (snap || !this.anchor ||
+      Math.hypot(point[0] - this.anchor[0], point[1] - this.anchor[1]) * remaining < 0.02) {
+      this.anchor = point;
+      return false;
+    }
+    this.anchor = point.map((value, axis) => value + (this.anchor[axis] - value) * remaining);
+    return true;
   }
 
   get transform() {
-    return projection(this.angle, this.baseScale * this.zoom, this.focus, this.width, this.height);
-  }
-
-  fit() {
-    this.focus = [this.map.width / 2, this.map.height / 2];
-    this.zoom = 1;
-  }
-
-  center(key) {
-    this.focus = cellCenter(key);
-    this.zoom = Math.max(this.zoom, Math.min(3.4, 32 / this.baseScale));
-  }
-
-  moveAnchor(from, to, factor = 1) {
-    const before = this.transform.ground(...from);
-    this.zoom = clamp(this.zoom * factor, 0.75, 4.5);
-    const after = this.transform.ground(...to);
-    this.focus = [
-      clamp(this.focus[0] + before[0] - after[0], -2, this.map.width + 2),
-      clamp(this.focus[1] + before[1] - after[1], -2, this.map.height + 2),
-    ];
+    const scale = this.width / this.cellsAcross;
+    const halfX = this.cellsAcross / 2;
+    const halfZ = this.height / (2 * scale * TILT);
+    const { width, height } = this.map;
+    const [x, z] = this.anchor ?? [width / 2, height / 2];
+    const cos = Math.cos(this.angle);
+    const sin = Math.sin(this.angle);
+    const extentX = Math.min(width / 2, Math.abs(cos) * halfX + Math.abs(sin) * halfZ);
+    const extentZ = Math.min(height / 2, Math.abs(sin) * halfX + Math.abs(cos) * halfZ);
+    const dx = clamp(x, extentX, width - extentX) - x;
+    const dz = clamp(z, extentZ, height - extentZ) - z;
+    // Near an edge, bias toward the interior while leaving room for the
+    // pawn even when a rotated viewport cannot fit inside the perimeter.
+    const safeX = Math.max(0, halfX - PAWN_INSET);
+    const safeZ = Math.max(0, halfZ - PAWN_INSET);
+    const u = clamp(dx * cos - dz * sin, -safeX, safeX);
+    const v = clamp(dx * sin + dz * cos, -safeZ, safeZ);
+    const focus = [x + u * cos + v * sin, z - u * sin + v * cos];
+    return projection(this.angle, scale, focus, this.width, this.height);
   }
 
   turn(direction, now, reducedMotion) {
     this.heading += direction * QUARTER_TURN;
-    if (reducedMotion) {
-      this.rotation = null;
-      this.angle = this.heading;
-    } else {
-      this.rotation = { from: this.angle, started: now };
-    }
+    this.rotation = { from: this.angle, started: now };
+    if (reducedMotion) this.step(now + TURN_TIME);
   }
 
   step(now) {
@@ -93,7 +96,7 @@ export class BoardCamera {
     const ease = progress * progress * (3 - 2 * progress);
     this.angle = from + (this.heading - from) * ease;
     if (progress === 1) {
-      this.angle %= 2 * Math.PI;
+      this.angle = this.heading % (2 * Math.PI);
       this.heading = this.angle;
       this.rotation = null;
     }

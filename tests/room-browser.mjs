@@ -57,8 +57,7 @@ test('furnished rooms retain doorway controls and receive the personal lantern',
         board.root.style.maxWidth = '1120px';
         board.root.style.margin = '0 auto';
       }, view);
-      const center = page.getByRole('button', { name: 'Center on your piece' });
-      await center[mobile ? 'tap' : 'click']();
+      await page.waitForFunction(() => window.testBoard.renderedCamera);
       return page.locator(`[data-tile="${destination}"]`);
     };
     for (const [map, room, routing] of [[EXPANDED_MAP, 'office', 'A'], [LEGACY_MAP, 'office', 'B'],

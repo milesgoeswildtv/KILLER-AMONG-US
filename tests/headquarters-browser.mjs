@@ -40,7 +40,9 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
       await page.evaluate(async state => {
         const { Board } = await import('/board.js');
         window.headquarters = new Board(state, target => { window.picked = target; });
-        document.body.replaceChildren(window.headquarters.root);
+        const { el } = await import('/ui.js');
+        document.body.replaceChildren(el('main', { class: 'desk' },
+          el('div', { class: 'desk-grid' }, window.headquarters.root, el('aside'))));
       }, view);
     };
     await mount();
@@ -49,16 +51,13 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
     assert.equal(await surface.getAttribute('data-board-lod'), mobile ? 'lod1' : 'lod0');
     assert.equal(assets.size, 12);
     for (const key of ['after', 'workshop', 'kitchen', 'back']) assert.ok([...assets].some(url => url.includes('/'+key+'-')));
-    const gaps = await page.evaluate(({ west, east }) => {
-      const { scene, camera, view } = window.headquarters;
-      // Measure installed WebGL art on the same board projection as the game.
-      // Look along the parallel choke partitions so an adjacent wall cannot
-      // obscure a tile center that the spotlight correctly paints.
-      const originalAngle = camera.angle;
-      camera.angle = 0;
-      const zoom = scene.width < 600 ? 1.05 : 1.16;
-      camera.zoom = zoom;
-      const projection = camera.transform;
+    const gaps = await page.evaluate(async ({ west, east }) => {
+      const { scene, view } = window.headquarters;
+      const { projection: project } = await import('/board-camera.js');
+      // Use a wide diagnostic projection to inspect every lighting zone
+      // without adding a zoom control or widening the gameplay viewport.
+      const projection = project(0, Math.min(scene.width, scene.height) / 36,
+        [17.5, 16.5], scene.width, scene.height);
       const sample = ([x,z]) => {
         const [a,b] = projection.point(x, z, 0.012).map(x => Math.round(x * scene.pixelRatio));
         const v = scene.context.getImageData(a, b, 1, 1).data;
@@ -76,17 +75,13 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
       const own = draw([], [10.5,10.5]);
       const room = draw([], [4.5,3.5]);
       const gatePixels = routing => {
-        const p = camera.transform;
+        const p = project(0, projection.scale * 3, [7, 3.5], scene.width, scene.height);
         scene.draw(p, { ...view, routing }, [], true, [6.5,3.5], [1,0], 0);
         const [x,y] = p.point(7, 3.5, 0.18).map(v => Math.round(v*scene.pixelRatio));
         return Array.from(scene.context.getImageData(x-2,y-2,5,5).data);
       };
-      camera.angle = originalAngle;
-      camera.focus = [7,3.5];
-      camera.zoom=2.6;
       const routeA = gatePixels('A'), routeB = gatePixels('B');
       const gateChanges = routeA.some((n,i)=>Math.abs(n - routeB[i])>6);
-      camera.fit();
       window.headquarters.sceneDirty = true;
       window.headquarters.invalidate();
       return { off, onWest, onEast, own, room, gateChanges };
@@ -105,18 +100,97 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
     }
     assert.equal(gaps.gateChanges, true);
     const gesture = mobile ? 'tap' : 'click';
-    for (let i=0;i<4;i++) await page.getByRole('button',{ name: 'Rotate right' })[gesture]();
-    await page.getByRole('button', { name: 'Center on your piece' })[gesture]();
-    await page.locator('[data-tile="7,4"]')[gesture]();
-    assert.equal(await page.evaluate(() => window.picked), '7,4');
-    await page.getByRole('button', { name: 'Fit', exact: true })[gesture]();
+    for (let i = 0; i < 4; i++) {
+      await page.getByRole('button', { name: 'Rotate right' })[gesture]();
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      await page.locator('[data-tile="7,4"]')[gesture]();
+      assert.equal(await page.evaluate(() => {
+        const picked = window.picked;
+        window.picked = null;
+        return picked;
+      }), '7,4');
+    }
     await page.locator('.stage').screenshot({ path: `${results}/hq-nine-${label}.png` });
+    const arrival = graph.anchor('back');
+    assert.deepEqual(graph.routes('7,4', 1, 'A', true)[arrival], [arrival]);
+    const crawl = Object.keys(graph.routes(arrival, 1, 'A', false))[0];
+    const transition = await page.evaluate(async ({ arrival, crawl }) => {
+      const board = window.headquarters;
+      const { cellCenter } = await import('/board-camera.js');
+      const position = '7,4';
+      const view = { ...board.view, active: 'self', players: [
+        { id: 'self', character: 'Sparrow', position },
+        { id: 'hidden', character: 'Protocol' },
+      ], me: { id: 'self', position, routes: {} } };
+      board.update(view);
+      await new Promise(requestAnimationFrame);
+      board.motion = { matches: false };
+      const walking = board.animate({ from: position, path: [arrival] });
+      const middle = board.walk.started + 158 * 3 / 2;
+      const before = board.walkPose(middle - 1);
+      const after = board.walkPose(middle + 1);
+      board.update({ ...view, players: [{ ...view.players[0], position: arrival }, view.players[1]],
+        me: { ...view.me, position: arrival, distress: [{ direction: 'northwest', turn: 1 }],
+          vision: { kind: 'downed', reach: 18 } } });
+      await walking;
+      const downed = { ...board.view, me: { ...board.view.me, status: 'downed', routes: { [crawl]: [crawl] } } };
+      board.update(downed);
+      const crawling = board.animate({ from: arrival, path: [crawl] });
+      const underway = board.walkPose(board.walk.started + 79);
+      board.update({ ...downed, players: [{ ...downed.players[0], position: crawl }, downed.players[1]],
+        me: { ...downed.me, position: crawl, routes: {} } });
+      await crawling;
+      return {
+        crawling: !underway.passage && underway.point.every((coordinate, i) =>
+          coordinate === (cellCenter(arrival)[i] + cellCenter(crawl)[i]) / 2),
+        origin: before.point.join() === cellCenter(position).join() && before.curtain === 1,
+        arrival: after.point.join() === cellCenter(arrival).join() && after.curtain === 1,
+        private: board.stage.querySelectorAll('.piece').length === 1,
+        distress: board.distress.textContent.trim(),
+        cellsAcross: board.camera.width / board.renderedCamera.scale,
+      };
+    }, { arrival, crawl });
+    assert.deepEqual(transition, { crawling: true, origin: true, arrival: true, private: true,
+      distress: '↑Distress · northwest', cellsAcross: 12 });
+    await page.locator('.stage').screenshot({ path: `${results}/passage-arrival-${label}.png` });
+    const effects = await page.evaluate(async () => {
+      const board = window.headquarters;
+      const { view, scene } = board;
+      const position = '18,17';
+      const quadrants = Object.fromEntries(['NW','NE','SW','SE'].map(name => [name, false]));
+      const me = { id: 'self', position, routes: {}, vision: { kind: 'beam', reach: 11, cone: .86, heading: [1, 0] } };
+      const local = { ...view, players: [{ id: 'self', character: 'Sparrow', position }],
+        me: { ...me, role: 'Killer', traps: [position] } };
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      board.update({ ...local, power: { quadrants, rooms: {} } });
+      await frame();
+      const fields = [scene.lighting.sample(19.5, 16.5), scene.lighting.sample(15.5, 16.5)];
+      const transform = board.renderedCamera.matrix.join();
+      const pixel = () => {
+        const [x,z] = board.renderedCamera.point(15.5, 16.5).map(p => Math.round(p * scene.pixelRatio));
+        return [...scene.context.getImageData(x, z, 1, 1).data].slice(0,3).reduce((a,b) => a+b);
+      };
+      const dark = pixel();
+      board.update({ ...local, power: { quadrants: { NW: true, NE: true, SW: true, SE: true }, rooms: {
+        casino: { percent: 100 },
+      } } });
+      await frame();
+      const owner = board.stage.querySelectorAll('.trap-marker').length;
+      const powered = pixel();
+      board.update({ ...board.view, me: { ...me, role: 'Survivor' } });
+      await frame();
+      return { fields, dark, powered, stable: transform === board.renderedCamera.matrix.join(),
+        owner, nonOwner: board.stage.querySelectorAll('.trap-marker').length };
+    });
+    assert.ok(effects.fields[0] > effects.fields[1] + .15, JSON.stringify(effects));
+    assert.ok(effects.powered > effects.dark && effects.stable, JSON.stringify(effects));
+    assert.deepEqual([effects.owner, effects.nonOwner], [1, 0]);
+    await page.locator('.stage').screenshot({ path: `${results}/powered-flashlight-${label}.png` });
     assert.deepEqual(errors, []);
     if (!mobile) {
       await page.route('**/tabletop/headquarters/kitchen-lod0.glb', route => route.abort());
       await mount();
       await page.locator('.tabletop-surface[data-board-art="fallback"]').waitFor({ state: 'attached' });
-      await page.getByRole('button', { name: 'Center on your piece' }).click();
       await page.locator('[data-tile="7,4"]').click();
       assert.equal(await page.evaluate(() => window.picked), '7,4');
     }

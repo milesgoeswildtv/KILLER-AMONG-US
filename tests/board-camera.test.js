@@ -1,47 +1,81 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BoardCamera, cellCenter, projection } from '../public/board-camera.js';
+import { EXPANDED_MAP, LEGACY_MAP } from '../server/maps.js';
 
 function close(point, expected) {
   assert.ok(point.every((value, i) => Math.abs(value - expected[i]) < 1e-8),
     `Expected ${point.join(', ')} near ${expected.join(', ')}`);
 }
 
-test('floor projection and tap coordinates agree throughout each orientation', () => {
-  for (let i = 0; i < 64; i++) {
-    const camera = projection(i * Math.PI / 32, 17.4, [13.4, 19.2], 390, 372);
-    for (const tile of ['1,1', '16,12', '26,22', '29,27']) {
-      const world = cellCenter(tile);
-      close(camera.ground(...camera.point(...world)), world);
+test('fixed zoom is 12 cells across at all angles on mobile and desktop', () => {
+  for (const map of [EXPANDED_MAP, LEGACY_MAP]) {
+    const camera = new BoardCamera(map);
+    for (const [width, height] of [[296, 294], [364, 362], [844, 638]]) {
+      camera.resize(width, height);
+      const anchor = cellCenter('16,14');
+      camera.follow(anchor, 0, true);
+      for (let i = 0; i < 64; i++) {
+        camera.angle = i * Math.PI / 32;
+        const view = camera.transform;
+        close([width / view.scale], [12]);
+        close(view.point(...anchor), [width / 2, height / 2]);
+        for (const vector of [[-4, 0], [-1, 2], [2, 1]]) {
+          const world = anchor.map((value, index) => value + vector[index]);
+          close(view.ground(...view.point(...world)), world);
+        }
+      }
     }
   }
 });
 
-test('quarter-turns interpolate about the same camera focus, including rapid turns', () => {
-  const camera = new BoardCamera({ width: 29, height: 27 });
-  camera.resize(390, 360);
-  camera.center('16,11');
-  const start = camera.angle;
-  const scale = camera.transform.scale;
-  camera.turn(1, 0, false);
-  assert.equal(camera.step(150), true);
-  assert.ok(Math.abs(camera.angle - start - Math.PI / 4) < 1e-8);
-  camera.turn(1, 150, false);
-  assert.equal(camera.step(450), false);
-  assert.ok(Math.abs(camera.angle - start - Math.PI) < 1e-8);
-  close(camera.transform.point(...cellCenter('16,11')), [195, 180]);
-  assert.equal(camera.transform.scale, scale);
-  camera.turn(-1, 500, true);
-  assert.ok(Math.abs(camera.angle - start - Math.PI / 2) < 1e-8);
+test('corner tracking keeps the player inside the viewport and minimizes exterior space', () => {
+  const camera = new BoardCamera(EXPANDED_MAP);
+  camera.resize(364, 364);
+  for (const anchor of [[0.5, 0.5], [34.5, 0.5], [0.5, 32.5], [34.5, 32.5]]) {
+    camera.follow(anchor, 0, true);
+    for (let i = 0; i < 64; i++) {
+      camera.angle = i * Math.PI / 32;
+      const view = camera.transform;
+      const [x, y] = view.point(...anchor);
+      assert.ok(Math.min(x, y, camera.width - x, camera.height - y) > 28);
+      const centered = projection(camera.angle, view.scale, anchor, camera.width, camera.height);
+      function interior(shot) {
+        let count = 0;
+        for (let py = 4; py < camera.height; py += 12) {
+          for (let px = 4; px < camera.width; px += 12) {
+            const [x, z] = shot.ground(px, py);
+            if (x >= 0 && x <= EXPANDED_MAP.width && z >= 0 && z <= EXPANDED_MAP.height) count++;
+          }
+        }
+        return count;
+      }
+      assert.ok(interior(view) >= interior(centered) * 2);
+    }
+  }
 });
 
-test('pan and pinch preserve the world position under the gesture', () => {
-  const camera = new BoardCamera({ width: 29, height: 27 });
-  camera.resize(390, 360);
-  const world = camera.transform.ground(205, 151);
-  camera.moveAnchor([205, 151], [260, 180], 1.6);
-  close(camera.transform.point(...world), [260, 180]);
-  camera.fit();
-  assert.equal(camera.zoom, 1);
-  close(camera.transform.point(14.5, 13.5), [195, 180]);
+test('follow eases between local pawn positions and rotation keeps scale constant', () => {
+  const camera = new BoardCamera(EXPANDED_MAP);
+  camera.resize(390, 388);
+  camera.follow([15.5, 15.5], 0, true);
+  const destination = [15.5, 16.5];
+  assert.equal(camera.follow(destination, 54), true);
+  assert.ok(camera.anchor[1] > 16 && camera.anchor[1] < 16.5);
+  assert.equal(camera.follow(destination, 300), false);
+  close(camera.transform.point(...destination), [195, 194]);
+
+  const scale = camera.transform.scale;
+  camera.turn(1, 300, false);
+  assert.equal(camera.step(450), true);
+  close([camera.angle], [Math.PI / 4]);
+  camera.turn(1, 450, false);
+  for (let time = 450; time < 750; time += 5) {
+    assert.equal(camera.step(time), true);
+    assert.equal(camera.transform.scale, scale);
+  }
+  assert.equal(camera.step(750), false);
+  close([camera.angle], [Math.PI]);
+  camera.turn(-1, 751, true);
+  close([camera.angle], [Math.PI / 2]);
 });

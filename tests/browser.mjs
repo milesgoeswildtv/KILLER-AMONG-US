@@ -122,8 +122,6 @@ test('six Chromium identities play a full match and recover the same seat after 
   await host.getByRole('button', { name: 'Roll movement die' }).click();
   await host.getByLabel('Destination').waitFor();
   await host.screenshot({ path: screenshots + '/desktop-movement.png' });
-  await mobile.getByRole('button', { name: 'Zoom in', exact: true }).click();
-  await mobile.getByRole('button', { name: 'Fit' }).click();
   await mobile.getByRole('button', { name: 'My hand', exact: true }).click();
   await mobile.screenshot({ path: screenshots + '/mobile-casebook.png', fullPage: true });
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth === window.innerWidth));
@@ -367,21 +365,24 @@ test('piece redemption is bound to the recipient account and equips only that se
   assert.deepEqual(errors, []);
 });
 
-test('tabletop camera keeps a real doorway selectable after pan, zoom, and rotation', { timeout: 60_000 }, async t => {
+test('restricted tabletop maintains identical scale and lets players tap a rotated doorway', { timeout: 120_000 }, async t => {
   await mkdir(screenshots, { recursive: true });
   const browser = await chromium.launch({ executablePath, headless: true });
   t.after(() => browser.close());
   const matrix = page => page.locator('.hit-plane').evaluate(node => {
     const m = new DOMMatrix(getComputedStyle(node).transform);
-    return [m.a, m.b, m.c, m.d];
+    return [m.a, m.b, m.c, m.d, m.e, m.f];
   });
 
   for (const mobile of [false, true]) {
     const device = mobile ? 'mobile' : 'desktop';
     const context = await browser.newContext(mobile
       ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
-      : { viewport: { width: 1440, height: 1040 } });
+      : { viewport: { width: 1280, height: 900 } });
     const page = await context.newPage();
+    // Actual WebGL assets are covered by the HQ suite. Exercise this action
+    // loop through the fallback too, without competing for a software GPU.
+    await page.route('**/generated/*scene.js', route => route.abort());
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const use = async name => page.getByRole('button', { name, exact: true })[mobile ? 'tap' : 'click']();
@@ -402,68 +403,74 @@ test('tabletop camera keeps a real doorway selectable after pan, zoom, and rotat
     await target.waitFor();
     const state = await api(context, base);
     assert.deepEqual(state.me.routes[doorway], [doorway]);
-    await use('Center on your piece');
+    for (const name of ['Zoom in', 'Zoom out', 'Fit', 'Center on your piece']) {
+      assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0);
+    }
     await stage.scrollIntoViewIfNeeded();
 
+    const before = await matrix(page);
+    const { x, y, width, height } = await stage.boundingBox();
+    const start = { x: x + width / 2, y: y + height / 2 };
     if (mobile) {
       const cdp = await context.newCDPSession(page);
-      const box = await stage.boundingBox();
-      const x = box.x + box.width / 2;
-      const y = box.y + box.height / 2;
-      const pinch = async (type, span) => cdp.send('Input.dispatchTouchEvent', {
-        type, touchPoints: span ? [{ x: x - span, y, id: 1 }, { x: x + span, y, id: 2 }] : [],
-      });
-      const before = await matrix(page);
-      await pinch('touchStart', 42);
-      await pinch('touchMove', 58);
-      await pinch('touchEnd', 0);
-      await page.waitForFunction(m => {
-        const next = new DOMMatrix(getComputedStyle(document.querySelector('.hit-plane')).transform);
-        return next.a > m[0] * 1.12;
-      }, before);
-      const origin = await piece.evaluate(node => {
-        const { x, y } = node.getBoundingClientRect();
-        return { x, y };
-      });
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 3 }] });
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 27, y: y + 17, id: 3 }] });
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      await page.waitForFunction(({ x, y }) => {
-        const b = document.querySelector('.piece.mine').getBoundingClientRect();
-        return Math.abs(b.x - x - 27) < 1.1 && Math.abs(b.y - y - 17) < 1.1;
-      }, origin);
+      const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+      // A horizontal swipe must neither move the camera nor select a tile.
+      await touch('touchStart', [start]);
+      await touch('touchMove', [{ x: start.x + 40, y: start.y }]);
+      await touch('touchEnd', []);
+      // Vertical page scrolling remains available when a gesture starts on the board.
+      await page.evaluate(() => { window.scrollTo(0, 0); });
+      const offset = await stage.boundingBox();
+      const x = offset.x + width / 2;
+      const y = Math.min(offset.y + 110, 720);
+      await touch('touchStart', [{ x, y }]);
+      await touch('touchMove', [{ x, y: y - 45 }]);
+      await touch('touchMove', [{ x, y: y - 83 }]);
+      await touch('touchEnd', []);
+      await page.waitForFunction(() => window.scrollY > 25);
     } else {
-      const box = await stage.boundingBox();
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      const [a] = await matrix(page);
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await page.mouse.move(start.x + 40, start.y + 18, { steps: 4 });
+      await page.mouse.up();
       await page.mouse.wheel(0, -128);
-      await page.waitForFunction(a => {
-        const m = new DOMMatrix(getComputedStyle(document.querySelector('.hit-plane')).transform);
-        return m.a > a * 1.12;
-      }, a);
     }
-    const [a, b, c, d] = await matrix(page);
-    const worldCenter = () => stage.evaluate(node => {
-      const plane = node.querySelector('.hit-plane');
-      const projection = new DOMMatrix(getComputedStyle(plane).transform);
-      const rect = node.getBoundingClientRect();
-      const point = projection.inverse().transformPoint(new DOMPoint(rect.width / 2 - node.clientLeft, rect.height / 2 - node.clientTop));
-      return [point.x, point.y];
-    });
-    const focus = await worldCenter();
-    await use('Rotate right');
-    await page.waitForFunction(expected => {
-      const m = new DOMMatrix(getComputedStyle(document.querySelector('.hit-plane')).transform);
-      return [m.a, m.b, m.c, m.d].every((n, i) => Math.abs(n - expected[i]) < 0.00001);
-    }, [c, d, -a, -b]);
-    const afterTurn = await worldCenter();
-    assert.ok(afterTurn.every((value, i) => Math.abs(value - focus[i]) < 0.12),
-      `Board focus moved from ${focus} to ${afterTurn}`);
+    assert.deepEqual(await matrix(page), before);
     assert.equal((await api(context, base)).me.position, cell(sx, sy));
+
+    const [a, , c] = before;
+    const axes = [[a,c],[c,-a],[-a,-c],[-c,a]];
+    const waitOrientation = ([rx, rz]) => page.waitForFunction(([rx, rz]) => {
+      const m = new DOMMatrix(getComputedStyle(document.querySelector('.hit-plane')).transform);
+      const len = Math.hypot(m.a, m.c);
+      const expected = Math.hypot(rx, rz);
+      return Math.abs(m.a / len - rx / expected) < .00001 &&
+        Math.abs(m.c / len - rz / expected) < .00001;
+    }, [rx, rz]);
+    for (const [quarter, name] of [[1,'Rotate right'],[2,'Rotate right'],[3,'Rotate right'],[0,'Rotate right'],[3,'Rotate left']]) {
+      await use(name);
+      await waitOrientation(axes[quarter]);
+      const presentation = await stage.evaluate(node => {
+        const m = new DOMMatrix(getComputedStyle(node.querySelector('.hit-plane')).transform);
+        const rect = node.getBoundingClientRect();
+        const labels = Array.from(node.querySelectorAll('.room-name[style*="visibility: visible"] > span'),
+          label => label.getBoundingClientRect());
+        return {
+          cellsAcross: node.clientWidth / (32 * Math.hypot(m.a, m.c)),
+          labelsInside: labels.every(r => r.left >= rect.left && r.right <= rect.right &&
+            r.top >= rect.top && r.bottom <= rect.bottom),
+          labelOverlap: labels.some((r, i) => labels.slice(i + 1).some(s =>
+            r.left < s.right && r.right > s.left && r.top < s.bottom && r.bottom > s.top)),
+        };
+      });
+      assert.ok(Math.abs(presentation.cellsAcross - 12) < .1, JSON.stringify(presentation));
+      assert.ok(presentation.labelsInside && !presentation.labelOverlap, JSON.stringify(presentation));
+      await target[mobile ? 'tap' : 'click']({ trial: true });
+    }
     await stage.screenshot({ path: screenshots + '/tabletop-' + device + '-rotated.png', animations: 'disabled' });
 
     await page.evaluate(() => {
-      const node = document.querySelector('.piece.mine');
+      const node = document.querySelector('.hit-plane');
       window.walkPoses = [];
       new MutationObserver(() => window.walkPoses.push(node.style.transform))
         .observe(node, { attributes: true, attributeFilter: ['style'] });
@@ -478,7 +485,7 @@ test('tabletop camera keeps a real doorway selectable after pan, zoom, and rotat
     await target.waitFor({ state: 'detached' });
     await page.locator('.stage.walking').waitFor({ state: 'hidden' });
     assert.equal((await api(context, base)).me.position, doorway);
-    assert.ok(await page.evaluate(() => new Set(window.walkPoses).size >= 3), 'piece traverses intermediate poses');
+    assert.ok(await page.evaluate(() => new Set(window.walkPoses).size >= 3), 'camera follows through intermediate positions');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
     assert.deepEqual(errors, []);
     await context.close();
@@ -542,7 +549,7 @@ test('independent lanterns and server concealment persist through movement, refr
       return Math.round(0.21 * pixels[0] + 0.72 * pixels[1] + 0.07 * pixels[2]);
     });
   }, points);
-  const points = [[19, 14], [18, 14], [10, 10], [17, 4], [19, 12]];
+  const points = [[19, 14], [18, 14], [14, 12], [19, 17], [19, 12]];
   const [hostLight, peerLight] = await Promise.all([sample(viewer, points), sample(second, points)]);
   // Compare the same floor points between sessions. Nearby furniture and the
   // original floor texture can be brighter than the tile under a token.
@@ -583,9 +590,7 @@ test('independent lanterns and server concealment persist through movement, refr
   assert.ok(movedLight[4] > hostLight[4] + 8 && movedLight[0] < hostLight[0], JSON.stringify({ movedLight, hostLight }));
   const unaffected = await sample(second, points);
   assert.ok(unaffected.every((value, index) => Math.abs(value - peerLight[index]) < 5), JSON.stringify({ unaffected, peerLight }));
-  await viewer.getByRole('button', { name: 'Center on your piece' }).tap();
   await viewer.screenshot({ path: screenshots + '/lantern-after-move-mobile.png' });
-  await viewer.getByRole('button', { name: 'Fit', exact: true }).tap();
 
   const advance = async state => {
     await act(state.players.findIndex(p => p.id === state.active), 'end');
