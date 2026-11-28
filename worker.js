@@ -9,7 +9,7 @@ import { handleNetworkOAuth, json, oauthAvailable } from './server/network-oauth
 import { applyAction, createMatch, GameError, joinMatch, viewMatch } from './server/match.js';
 import { randomInt } from './server/random.js';
 import { handlePieceSettings, piecePlayerId, pieceRegistry } from './server/pieces.js';
-import { LOCKDOWN } from './server/lockdown/config.js';
+import { LOCKDOWN, LOCKDOWN_V2 } from './server/lockdown/config.js';
 import { applyLockdownAction, viewLockdown } from './server/lockdown/match.js';
 import { advanceLockdown, lockdownAlarmAt } from './server/lockdown/bots.js';
 
@@ -29,8 +29,9 @@ const deduction = { advance: advanceMatch, alarmAt: matchAlarmAt, apply: applyAc
 const lockdown = { advance: advanceLockdown, alarmAt: lockdownAlarmAt, apply: applyLockdownAction, view: viewLockdown };
 
 function matchEngine(record, env) {
-  return record.local && record.mode === 'lockdown' ? { ...lockdown, config: LOCKDOWN } :
-    { ...deduction, config: gameConfig(record.local, env.HOSTED_PLAYTEST === 'true') };
+  if (record.local && record.mode === 'lockdown-v2') return { ...lockdown, config: LOCKDOWN_V2 };
+  if (record.local && record.mode === 'lockdown') return { ...lockdown, config: LOCKDOWN };
+  return { ...deduction, config: gameConfig(record.local, env.HOSTED_PLAYTEST === 'true') };
 }
 
 function requireOrigin(req, url) {
@@ -67,9 +68,10 @@ async function commandBody(req) {
 
 async function handleAPI(req, env, url) {
   const local = isLocal(url, env);
-  const mode = local && env.LOCKDOWN_PLAYTEST === 'true' ? 'lockdown' : 'deduction';
+  const mode = !local ? 'deduction' : env.LOCKDOWN_V2_PLAYTEST === 'true' ? 'lockdown-v2' :
+    env.LOCKDOWN_PLAYTEST === 'true' ? 'lockdown' : 'deduction';
   const { config } = matchEngine({ local, mode }, env);
-  const prefix = mode === 'lockdown' ? 'local:lockdown' : local ? 'local' : 'release';
+  const prefix = !local ? 'release' : mode === 'deduction' ? 'local' : `local:${mode}`;
   if (req.method === 'POST') requireOrigin(req, url);
   if (url.pathname === '/api/health' && req.method === 'GET') {
     return json({ ok: true, approvedRules: Boolean(config?.approved), hostedPlaytest: !local && Boolean(config && !config.approved) });
@@ -79,7 +81,7 @@ async function handleAPI(req, env, url) {
     return json({
       player: player ? { name: player.name } : null, local, playable: Boolean(config), provisional: Boolean(config && !config.approved),
       networkAvailable: oauthAvailable(env, url.origin),
-      ...(mode === 'lockdown' && { mode }),
+      ...(mode !== 'deduction' && { mode: 'lockdown', rulesVersion: config.revision ?? 1 }),
     });
   }
   if (url.pathname === '/api/auth/local' && req.method === 'POST') return localLogin(req, env);
@@ -161,7 +163,7 @@ export class GameRoom extends DurableObject {
   async create(lobbyCode, identity, local, mode) {
     if (this.read()) return null;
     const state = createMatch(lobbyCode, identity);
-    const record = { local, state, ...(mode === 'lockdown' && { mode }) };
+    const record = { local, state, ...(mode !== 'deduction' && { mode }) };
     const engine = matchEngine(record, this.env);
     await this.save(record, undefined, engine);
     return engine.view(state, identity, engine.config, this.boardFor(state, engine.config));

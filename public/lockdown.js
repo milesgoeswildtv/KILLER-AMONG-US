@@ -3,16 +3,17 @@ import { movementDie } from './die.js';
 import { button, el, labeledSelect, roomNames, submit } from './ui.js';
 
 const labels = {
-  activatePower: 'Activate power', passages: 'Toggle secret passages', searchCache: 'Search room cache',
+  activatePower: 'Activate power', operateGenerator: 'Operate generator',
+  setRemnantMarker: 'Place surveillance marker', leaveGenerator: 'Leave generator', sabotageGenerator: 'Sabotage generator', passages: 'Toggle secret passages', searchCache: 'Search room cache',
   placeTrap: 'Arm trap here', heal: 'Use Health Pack', kitchenHeal: 'Use Kitchen medical supplies',
   yell: 'Yell for help', crawl: 'Crawl', escape: 'Escape through the hatch',
 };
 const stationRooms = ['vault', 'high', 'workshop', 'back'];
 
-function targetForm(title, option, targets, displayedUser, send) {
+function targetForm(title, option, targets, displayedUser, send, type = 'room') {
   return el('form', { class: 'form-stack', onsubmit: event => {
     event.preventDefault();
-    send('room', { option, target: new FormData(event.currentTarget).get(option) });
+    send(type, { option, target: new FormData(event.currentTarget).get(option) });
   } }, labeledSelect(title, option, targets.map(id => [id, displayedUser(id)])), submit(title));
 }
 
@@ -39,7 +40,12 @@ function privateCard(me) {
     el('details', {}, el('summary', {}, `${me.character} · Private card`),
       suspect ? el('img', { src: me.role === 'Killer' ? suspect.killerCard : suspect.goldCard,
         alt: `${me.character} ${me.role} card`, loading: 'lazy' }) : null,
-      me.ability ? el('p', {}, el('b', {}, me.ability.name), ' · ' + me.ability.description) :
+      me.characterClass ? [
+        el('p', {}, el('b', {}, me.characterClass.signature.name), ' · ' + me.characterClass.signature.description,
+          me.characterClass.signatureReady ? '' : ' · Design preview'),
+        me.characterClass.exclusive ? el('p', {}, el('b', {}, me.characterClass.exclusive.name),
+          ' · ' + me.characterClass.exclusive.description, ' · Design preview') : null,
+      ] : me.ability ? el('p', {}, el('b', {}, me.ability.name), ' · ' + me.ability.description) :
         el('p', { class: 'muted' }, 'Character specialization pending.')));
 }
 
@@ -49,19 +55,38 @@ export function lockdownControls(view, { send, displayedUser, roomAt, movementFo
     el('p', {}, `${view.result.escaped} escaped · ${view.result.dead} died`),
     el('div', { class: 'actions' }, me.host ? button('Reopen lobby', () => send('rematch'), 'button primary') : null,
       button('Return home', returnHome, 'button'))];
+  if (view.phase === 'reveal') {
+    return [heading('LOCKDOWN PROTOCOL', 'The Reveal Ceremony'),
+      el('p', { class: 'note' }, `${displayedUser(me.reveal.killer)} is the Killer.`), privateCard(me)];
+  }
   const active = view.active === me.id;
   const waiting = me.status === 'escaped' ? 'You escaped' : me.deaths > 1 ? 'Permanently dead' : 'Awaiting recovery';
   const title = active ? 'Your turn' : view.active ? `${displayedUser(view.active)}’s turn` : waiting;
-  const output = [heading('LOCKDOWN PLAYTEST', title, Boolean(view.active)), privateCard(me)];
+  const output = [heading(view.rulesVersion === 2 ? 'LOCKDOWN PROTOCOL · V2 PLAYTEST' : 'LOCKDOWN PLAYTEST',
+    title, Boolean(view.active)), privateCard(me)];
+  if (me.generator) {
+    const { progress, total, working, secured, online } = me.generator;
+    output.push(el('div', { class: 'note' }, secured ? 'Generator secured by a live circuit.' :
+      online ? 'Generator online.' : working ? `On generator duty · ${progress}/${total} progress` :
+        `Generator progress · ${progress}/${total}`));
+  }
   if (active) {
     const destinations = Object.entries(me.routes);
     output.push(el('div', { class: 'turn-actions' }, el('p', { class: 'muted' }, roomAt(me.position) ?? 'Corridor'),
       me.canRoll ? button('Roll movement die', () => send('roll'), 'button primary') : null,
       me.die ? me.status === 'downed' ? el('p', {}, `Crawl allowance · ${me.die}`) : movementDie(me.die, effect === 'roll') : null,
+      Number.isInteger(me.remaining) ? el('p', { class: 'muted' }, `Movement remaining · ${me.remaining}`) : null,
       me.allowance > me.die ? el('p', { class: 'muted' }, `Movement allowance · ${me.allowance}`) : null,
       destinations.length ? movementForm(destinations) : null,
       ...me.actions.filter(option => Object.hasOwn(labels, option)).map(option =>
         button(labels[option], () => send('room', { option }), option === 'escape' ? 'button primary' : 'button')),
+      me.actions.includes('searchContainer') ? targetForm('Search container', 'searchContainer',
+        me.containers.filter(item => !item.searched).map(item => item.id),
+        id => me.containers.find(item => item.id === id).label, send) : null,
+      me.actions.includes('submitIdentity') ? targetForm('Seal identity guess', 'submitIdentity',
+        view.players.filter(player => player.id !== me.id).map(player => player.id), displayedUser, send) : null,
+      me.signatureTargets?.length ? targetForm(me.characterClass.signature.name, 'healingSignature',
+        me.signatureTargets, displayedUser, send, 'healingSignature') : null,
       me.actions.includes('rescue') ? targetForm('Rescue Survivor', 'rescue', me.rescueTargets, displayedUser, send) : null,
       me.actions.includes('revive') ? targetForm('Revive Survivor', 'revive', me.reviveTargets, displayedUser, send) : null,
       me.actions.includes('leaveNote') ? messageForm('Leave a note on this tile', 'note', me.noteLength,
@@ -73,6 +98,8 @@ export function lockdownControls(view, { send, displayedUser, roomAt, movementFo
       submit('Set flashlight')) : null,
       button('End turn', () => send('end'), 'button')));
   }
+  if (me.reveal) output.push(el('p', { class: 'note' }, `Killer revealed · ${displayedUser(me.reveal.killer)}`,
+    me.reveal.region ? el('small', { class: 'muted' }, ' · Killer area: ' + me.reveal.region) : null));
   if (me.feedback) output.push(el('p', { class: 'private-feedback', role: 'status' }, me.feedback));
   if (typeof me.trapStock === 'number' && view.active) output.push(el('p', { class: 'muted' },
     `${me.trapStock} traps in reserve · ${me.traps.length} armed`));
@@ -82,7 +109,9 @@ export function lockdownControls(view, { send, displayedUser, roomAt, movementFo
   if (me.distress.length) output.push(el('section', { class: 'lockdown-notices' }, el('h3', {}, 'Distress calls'),
     el('ul', {}, me.distress.slice(-3).map(call => el('li', {}, `Turn ${call.turn} · Call from ${call.direction}`)))));
   if (me.observations.length) output.push(el('section', { class: 'lockdown-notices' }, el('h3', {}, 'Verified observations'),
-    el('ul', {}, me.observations.slice(-3).map(item => el('li', {}, `Turn ${item.turn} · You saw ${displayedUser(item.player)} arm a trap.`)))));
+    el('ul', {}, me.observations.slice(-3).map(item => el('li', {}, item.kind === 'remnant'
+      ? `Turn ${item.turn} · Marker detected ${displayedUser(item.player)} near ${item.region}.`
+      : `Turn ${item.turn} · You saw ${displayedUser(item.player)} ${item.kind === 'sabotage' ? 'sabotage a generator' : 'arm a trap'}.`)))));
   if (me.notes.length) output.push(el('section', { class: 'lockdown-notices' }, el('h3', {}, 'Nearby notes'),
     el('ul', {}, me.notes.map(note => el('li', {}, note.text)))));
   if (me.radio) output.push(el('section', { class: 'lockdown-radio' }, el('h3', {}, 'Walkie channel'),

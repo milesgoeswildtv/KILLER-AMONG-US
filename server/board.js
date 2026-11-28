@@ -131,12 +131,12 @@ export function makeBoard(map) {
     return distances;
   }
 
-  function awareness(viewer, side, passageOpen, litWing) {
+  function awareness(viewer, side, passageOpen, litWing, radius = FOG_RADIUS) {
     const originRoom = rooms.get(viewer);
     const seen = new Set([viewer]);
     const queue = [[viewer, 0]];
     for (const [position, distance] of queue) {
-      if (distance === FOG_RADIUS) continue;
+      if (distance === radius) continue;
       const currentRoom = rooms.get(position);
       for (const next of neighbors(position, side, passageOpen)) {
         if (seen.has(next)) continue;
