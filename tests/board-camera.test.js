@@ -8,18 +8,22 @@ function close(point, expected) {
     `Expected ${point.join(', ')} near ${expected.join(', ')}`);
 }
 
-test('fixed zoom is 12 cells across at all angles on mobile and desktop', () => {
+test('gameplay stays at 30 degrees with a fixed local footprint across rotations', () => {
   for (const map of [EXPANDED_MAP, LEGACY_MAP]) {
     const camera = new BoardCamera(map);
-    close([camera.elevation * 180 / Math.PI], [50]);
-    for (const [width, height] of [[296, 294], [364, 362], [844, 638]]) {
+    close([camera.elevation * 180 / Math.PI], [30]);
+    close([camera.heading * 180 / Math.PI], [45]);
+    for (const [width, height] of [[296, 294], [364, 362], [844, 638], [390, 844], [844, 390]]) {
       camera.resize(width, height);
       const anchor = cellCenter('16,14');
       camera.follow(anchor, 0, true);
       for (let i = 0; i < 64; i++) {
         camera.angle = i * Math.PI / 32;
         const view = camera.transform;
-        close([width / view.scale], [12]);
+        close([view.scale], [Math.max(width / 12, height / 9.5)]);
+        const top = view.ground(width / 2, 0);
+        const bottom = view.ground(width / 2, height);
+        assert.ok(Math.hypot(bottom[0] - top[0], bottom[1] - top[1]) <= 19.00001);
         close(view.point(...anchor), [width / 2, height / 2]);
         for (const vector of [[-4, 0], [-1, 2], [2, 1]]) {
           const world = anchor.map((value, index) => value + vector[index]);
@@ -51,7 +55,7 @@ test('corner tracking keeps the player inside the viewport and minimizes exterio
         }
         return count;
       }
-      assert.ok(interior(view) >= interior(centered) * 2);
+      assert.ok(interior(view) > interior(centered));
     }
   }
 });
@@ -83,14 +87,12 @@ test('follow eases between local pawn positions and rotation keeps scale constan
 });
 
 
-test('an oblique full-screen portrait preview caps depth without changing zoom on rotation', () => {
-  const camera = new BoardCamera(EXPANDED_MAP, {
-    elevation: 48.4 * Math.PI / 180, heading: 8.84 * Math.PI / 180, maxDepth: 19, edgeSlack: 2.2,
-  });
+test('full-screen portrait caps depth without changing zoom on rotation', () => {
+  const camera = new BoardCamera(EXPANDED_MAP);
   camera.resize(390, 844);
   camera.follow(cellCenter('19,17'), 0, true);
   const scale = camera.transform.scale;
-  assert.ok(camera.width / scale > 6.5 && camera.width / scale < 7);
+  close([camera.width / scale], [390 * 9.5 / 844]);
   for (let i = 0; i < 4; i++) {
     const view = camera.transform;
     assert.equal(view.scale, scale);

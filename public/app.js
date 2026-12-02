@@ -1,4 +1,5 @@
 import { Board } from './board.js';
+import { gameplayShell, layoutGameActions, updateGameplayShell } from './gameplay-shell.js';
 import { Casebook } from './casebook.js';
 import { movementDie } from './die.js';
 import { lockdownControls, updatePowerPanel } from './lockdown.js';
@@ -9,7 +10,8 @@ import { $, button, el, labeledSelect, submit } from './ui.js';
 const app = $('#app');
 const notice = $('#notice');
 const account = $('#account');
-$('#suspects').append(mountSuspects());
+const suspectsButton = mountSuspects();
+$('#suspects').append(suspectsButton);
 const settingsButton = mountSettings(request);
 const messages = {
   expired: 'That sign-in link expired. Start a new sign-in.',
@@ -55,6 +57,11 @@ function notify(message) {
 
 function clearBoard() {
   board?.disconnect();
+  if (desk?.shell) {
+    document.body.classList.remove('in-match');
+    $('#suspects').append(suspectsButton);
+    if (session?.player) renderAccount();
+  }
   board = null;
   casebook = null;
   desk = null;
@@ -81,14 +88,16 @@ function renderAccount() {
   account.replaceChildren(session?.player ? el('div', { class: 'account' },
     el('span', { class: 'account-name' }, session.player.name || 'Network player'),
     settingsButton,
-    button('Sign out', async () => {
-      try {
-        await request('/api/auth/logout', {});
-        session.player = null;
-        renderAccount();
-        returnHome(true);
-      } catch (error) { notify(error.message); }
-    }, 'text-button')) : el('span', { class: 'network-label' }, 'CRASHØUT NETWORK'));
+    button('Sign out', signOut, 'text-button')) : el('span', { class: 'network-label' }, 'CRASHØUT NETWORK'));
+}
+
+async function signOut() {
+  try {
+    await request('/api/auth/logout', {});
+    session.player = null;
+    renderAccount();
+    returnHome(true);
+  } catch (error) { notify(error.message); }
 }
 
 function home() {
@@ -195,30 +204,24 @@ function setupDesk() {
   if (!isLockdown) casebook = new Casebook();
   desk = {
     matchId: view.matchId,
-    header: el('div', { class: 'desk-status' }),
-    roster: el('div', { class: 'desk-roster' }),
-    controls: el('section', { class: 'panel controls', 'aria-label': 'Match actions' }),
+    controls: el('section', { class: 'controls game-actions', 'aria-label': 'Match actions' }),
     power: isLockdown ? el('section', { class: 'panel lockdown-power', 'aria-label': 'Headquarters power' }) : null,
   };
+  const navigation = [
+    suspectsButton, settingsButton,
+    button('Copy lobby code', () => copyCode(view.code)),
+    button('Return home', () => returnHome(true)),
+    button('Sign out', signOut),
+  ];
+  desk.shell = gameplayShell(board, desk.power ?? casebook.root, desk.controls, navigation);
   controlsKey = '';
-  app.replaceChildren(el('div', { class: 'desk' }, desk.header, desk.roster,
-    el('div', { class: 'desk-grid' }, board.root,
-      el('aside', { class: 'sidebar' }, desk.controls, desk.power ?? casebook?.root))));
+  document.body.classList.add('in-match');
+  app.replaceChildren(desk.shell.root);
 }
 
 function renderDesk(effect) {
   if (desk?.matchId !== view.matchId) setupDesk();
-  desk.header.replaceChildren(el('div', {},
-    el('span', { class: 'kicker' }, view.preview ? 'PLAYTEST' : 'CURRENT MATCH'),
-    el('h1', {}, view.mode === 'lockdown' ? 'Lockdown' : 'The investigation')),
-    el('div', { class: 'desk-meta' },
-      button(view.code, () => copyCode(view.code), 'button compact code'),
-      view.round !== null ? el('span', { class: 'round' }, 'Round ' + view.round) : null));
-  const rosterKey = JSON.stringify([view.active, view.players.map(({ position, ...p }) => p)]);
-  if (desk.rosterKey !== rosterKey) {
-    desk.rosterKey = rosterKey;
-    desk.roster.replaceChildren(roster(view.players));
-  }
+  updateGameplayShell(desk.shell, view, displayedUser, board.roomAt(view.me.position));
   board.update(view);
   if (desk.power) updatePowerPanel(desk.power, view);
   else casebook.update(view, displayedUser);
@@ -351,7 +354,8 @@ function renderControls(effect) {
   const content = view.mode === 'lockdown' ? lockdownControls(view, { send, displayedUser,
     roomAt: key => board.roomAt(key), movementForm, heading, returnHome, effect }) :
     view.phase === 'turn' ? turnControls(effect) : view.phase === 'finished' ? resultControls() : conferenceControls(effect);
-  desk.controls.replaceChildren(...content.filter(Boolean));
+  const previous = desk.controls.querySelector('.game-context');
+  desk.controls.replaceChildren(...layoutGameActions(content.filter(Boolean), previous).filter(Boolean));
   for (const node of desk.controls.querySelectorAll('input[name], select[name]')) {
     if (Object.hasOwn(draft, node.name)) node.value = draft[node.name];
     if (restore === node.name) node.focus();

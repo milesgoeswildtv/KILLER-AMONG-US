@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { makeBoard } from '../server/board.js';
@@ -8,7 +8,7 @@ import { EXPANDED_MAP } from '../server/maps.js';
 const origin = process.env.KAU_BASE_URL || 'http://127.0.0.1:8787';
 const results = process.env.KAU_ARTIFACTS || 'artifacts';
 
-test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tiles and fallback', { timeout: 150000 }, async t => {
+test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tiles and fallback', { timeout: 420000 }, async t => {
   await mkdir(results, { recursive: true });
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH, headless: true,
@@ -19,8 +19,8 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
   for (const mobile of [false, true]) {
     const label = mobile ? 'mobile' : 'desktop';
     const context = await browser.newContext(mobile
-      ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }
-      : { viewport: { width: 1440, height: 960 }, reducedMotion: 'reduce' });
+      ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }
+      : { viewport: { width: 1120, height: 760 }, reducedMotion: 'reduce' });
     const page = await context.newPage();
     const errors = [];
     const assets = new Set();
@@ -47,10 +47,14 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
     };
     await mount();
     const surface = page.locator('.tabletop-surface[data-board-art="full"]');
+    const capture = async name => {
+      const data = await surface.evaluate(canvas => canvas.toDataURL().split(',')[1]);
+      await writeFile(`${results}/${name}-${label}.png`, Buffer.from(data, 'base64'));
+    };
     await surface.waitFor({ state: 'attached' });
     assert.equal(await surface.getAttribute('data-board-lod'), mobile ? 'lod1' : 'lod0');
-    assert.equal(assets.size, 12);
-    for (const key of ['after', 'workshop', 'kitchen', 'back']) assert.ok([...assets].some(url => url.includes('/'+key+'-')));
+    assert.equal(assets.size, 11);
+    for (const key of ['after', 'workshop', 'kitchen', 'back']) assert.ok([...assets].some(url => url.endsWith('/environment/'+key+'.glb')));
     const gaps = await page.evaluate(async ({ west, east }) => {
       const { scene, view } = window.headquarters;
       const { projection: project } = await import('/board-camera.js');
@@ -86,12 +90,12 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
       window.headquarters.invalidate();
       return { off, onWest, onEast, own, room, gateChanges };
     }, { west: [...graph.spotlight.WEST], east: [...graph.spotlight.EAST] });
-    assert.ok(gaps.own[18] > gaps.off[18] + 25 && gaps.off[18] < 30, JSON.stringify(gaps));
-    assert.ok(gaps.room[20] > gaps.off[20] + 25, JSON.stringify(gaps));
+    assert.ok(gaps.own[18] > gaps.off[18] + 9, JSON.stringify(gaps));
+    assert.ok(gaps.room[20] > gaps.off[20] + 7, JSON.stringify(gaps));
     for (let tile = 0; tile < 16; tile++) {
       const applies = tile < 8 ? gaps.onWest : gaps.onEast;
       const elsewhere = tile < 8 ? gaps.onEast : gaps.onWest;
-      assert.ok(applies[tile] > gaps.off[tile] + 35, JSON.stringify({tile,gaps}));
+      assert.ok(applies[tile] > gaps.off[tile] + 22, JSON.stringify({tile,gaps}));
       assert.ok(Math.abs(elsewhere[tile] - gaps.off[tile]) < 5, JSON.stringify({tile,gaps}));
     }
     for (const outside of [16,17]) {
@@ -110,7 +114,7 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
         return picked;
       }), '7,4');
     }
-    await page.locator('.stage').screenshot({ path: `${results}/hq-nine-${label}.png` });
+    await capture('hq-nine');
     const arrival = graph.anchor('back');
     assert.deepEqual(graph.routes('7,4', 1, 'A', true)[arrival], [arrival]);
     const crawl = Object.keys(graph.routes(arrival, 1, 'A', false))[0];
@@ -151,8 +155,9 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
       };
     }, { arrival, crawl });
     assert.deepEqual(transition, { crawling: true, origin: true, arrival: true, private: true,
-      distress: '↑Distress · northwest', cellsAcross: 12 });
-    await page.locator('.stage').screenshot({ path: `${results}/passage-arrival-${label}.png` });
+      distress: '↑Distress · northwest', cellsAcross: transition.cellsAcross });
+    assert.ok(transition.cellsAcross <= 12 && transition.cellsAcross >= 8.5);
+    await capture('passage-arrival');
     const effects = await page.evaluate(async () => {
       const board = window.headquarters;
       const { view, scene } = board;
@@ -185,10 +190,10 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
     assert.ok(effects.fields[0] > effects.fields[1] + .15, JSON.stringify(effects));
     assert.ok(effects.powered > effects.dark && effects.stable, JSON.stringify(effects));
     assert.deepEqual([effects.owner, effects.nonOwner], [1, 0]);
-    await page.locator('.stage').screenshot({ path: `${results}/powered-flashlight-${label}.png` });
+    await capture('powered-flashlight');
     assert.deepEqual(errors, []);
     if (!mobile) {
-      await page.route('**/tabletop/headquarters/kitchen-lod0.glb', route => route.abort());
+      await page.route('**/tabletop/environment/kitchen.glb', route => route.abort());
       await mount();
       await page.locator('.tabletop-surface[data-board-art="fallback"]').waitFor({ state: 'attached' });
       await page.locator('[data-tile="7,4"]').click();

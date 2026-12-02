@@ -66,7 +66,7 @@ export function lockdownControls(view, { send, displayedUser, roomAt, movementFo
     title, Boolean(view.active)), privateCard(me)];
   if (me.generator) {
     const { progress, total, working, secured, online } = me.generator;
-    output.push(el('div', { class: 'note' }, secured ? 'Generator secured by a live circuit.' :
+    output.push(el('div', { class: 'generator-status', role: 'status' }, secured ? 'Generator secured by a live circuit.' :
       online ? 'Generator online.' : working ? `On generator duty · ${progress}/${total} progress` :
         `Generator progress · ${progress}/${total}`));
   }
@@ -79,7 +79,8 @@ export function lockdownControls(view, { send, displayedUser, roomAt, movementFo
       me.allowance > me.die ? el('p', { class: 'muted' }, `Movement allowance · ${me.allowance}`) : null,
       destinations.length ? movementForm(destinations) : null,
       ...me.actions.filter(option => Object.hasOwn(labels, option)).map(option =>
-        button(labels[option], () => send('room', { option }), option === 'escape' ? 'button primary' : 'button')),
+        el('button', { type: 'button', class: option === 'escape' ? 'button primary' : 'button',
+          'data-command': option, onclick: () => send('room', { option }) }, labels[option])),
       me.actions.includes('searchContainer') ? targetForm('Search container', 'searchContainer',
         me.containers.filter(item => !item.searched).map(item => item.id),
         id => me.containers.find(item => item.id === id).label, send) : null,

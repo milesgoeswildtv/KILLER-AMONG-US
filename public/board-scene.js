@@ -334,7 +334,7 @@ export class BoardScene {
     this.groundFloor = this.floor;
   }
 
-  draw(camera, view, route, walking, lantern, heading, time) {
+  draw(camera, view, route, walking, lantern, heading, time, frame) {
     const ctx = this.context;
     const { width, height } = this.map;
     const ratio = this.pixelRatio;
@@ -352,7 +352,7 @@ export class BoardScene {
     const drawHighlights = target => drawBoardHighlights(target, lit, legal, route);
     const size = [this.width, this.height, this.canvas.width, this.canvas.height];
     const highlightKey = JSON.stringify([lit, legal, route]);
-    if (this.headquarters?.draw(ctx, camera, size, view.routing, lightStamp, highlightKey, drawHighlights)) return;
+    if (this.headquarters?.draw(ctx, camera, size, view.routing, lightStamp, highlightKey, drawHighlights, frame)) return true;
     this.floor ??= this.createFloor();
     const cameraChanged = camera.matrix.some((value, index) => value !== this.groundCamera?.[index]);
     if (cameraChanged || this.groundRouting !== view.routing || this.groundFloor !== this.floor) {

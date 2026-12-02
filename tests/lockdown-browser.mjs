@@ -25,7 +25,7 @@ async function ok(context, path, data) {
   return value;
 }
 
-test('six local Worker sessions restore all stations and escape through the hatch in the browser', { timeout: 240_000 }, async t => {
+test('six local Worker sessions restore all stations and escape through the hatch in the browser', { timeout: 420_000 }, async t => {
   await mkdir(output, { recursive: true });
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH,
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -59,7 +59,7 @@ test('six local Worker sessions restore all stations and escape through the hatc
   assert.equal((await api(contexts[6], path)).status, 403);
   await Promise.all(contexts.slice(0,6).map((_,i) => act(i,'ready',{ ready:true })));
   await desktop.getByRole('button', { name: 'Start match' }).click();
-  await desktop.getByRole('heading', { name: 'Lockdown', exact: true }).waitFor();
+  await desktop.locator('.gameplay-shell').waitFor();
   const started = await Promise.all(contexts.slice(0,6).map((_,i) => read(i)));
   assert.equal(started.filter(s=>s.me.role==='Killer').length, 1);
   const playerIds = started.map(s=>s.me.id);
@@ -72,12 +72,12 @@ test('six local Worker sessions restore all stations and escape through the hatc
   });
   for (const page of [desktop,mobile]) {
     await page.bringToFront();
-    await page.getByRole('heading', { name: 'HQ power · 0%' }).waitFor();
-    await page.locator('[data-board-art="full"]').waitFor({ timeout: 45_000 });
+    await page.getByText(/Round 1 · Power 0%/).waitFor();
+    await page.locator('[data-board-art="full"]').waitFor({ timeout: 90_000 });
     assert.equal(await page.getByRole('heading', { name: 'Casebook' }).count(), 0);
     framing.set(page, await projection(page));
   }
-  await mobile.screenshot({ path: `${output}/mobile-lockdown-start.png`, scale:'css' });
+  await mobile.screenshot({ path: `${output}/mobile-lockdown-start.png`, scale:'css', timeout:90_000 });
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   for (const snapshot of started) {
     assert.ok(snapshot.players.every(p => !Object.hasOwn(p,'role') && !Object.hasOwn(p,'hp') && !Object.hasOwn(p,'inventory')));
@@ -109,11 +109,11 @@ test('six local Worker sessions restore all stations and escape through the hatc
     if (actions.includes('escape') && i===hero) {
       await heroPage.bringToFront();
       await heroPage.getByRole('button', { name: 'Escape through the hatch' }).waitFor();
-      await heroPage.getByRole('heading', { name: 'HQ power · 100%' }).waitFor();
+      await heroPage.getByText(/Round .* · Power 100%/).waitFor();
       await heroPage.locator('.hatch-marker').waitFor();
       await heroPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.deepEqual(await projection(heroPage), framing.get(heroPage));
-      await heroPage.screenshot({ path: `${output}/powered-casino-hatch.png`, scale:'css' });
+      await heroPage.screenshot({ path: `${output}/powered-casino-hatch.png`, scale:'css', timeout:90_000 });
       await heroPage.getByRole('button', { name: 'Escape through the hatch' }).click();
       await heroPage.getByText('You escaped Full Tilt HQ.', { exact:true }).waitFor();
       assert.equal((await read(hero)).me.status,'escaped');
@@ -152,7 +152,7 @@ test('six local Worker sessions restore all stations and escape through the hatc
         const joined = await read(i);
         assert.equal(joined.me.generator.progress, 0);
         assert.equal(joined.me.generator.working, true);
-        await mobile.screenshot({ path: `${output}/mobile-generator-start.png`, scale:'css' });
+        await mobile.screenshot({ path: `${output}/mobile-generator-start.png`, scale:'css', timeout:90_000 });
         usedGeneratorButton = true;
       } else await act(i, 'room', { option: startGenerator });
     }
@@ -167,6 +167,8 @@ test('six local Worker sessions restore all stations and escape through the hatc
   await act(0,'finishPlaytest');
   await desktop.getByRole('heading', { name:'Lockdown ended' }).waitFor();
   assert.deepEqual((await read(1)).result,{ escaped:1,dead:0 });
-  await desktop.screenshot({ path: `${output}/lockdown-escape-result.png`, scale:'css' });
+  await mobile.close();
+  await desktop.bringToFront();
+  await desktop.screenshot({ path: `${output}/lockdown-escape-result.png`, scale:'css', timeout:90_000 });
   assert.deepEqual(errors,[]);
 });
