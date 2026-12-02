@@ -122,7 +122,9 @@ test('six Chromium identities play a full match and recover the same seat after 
   await host.getByRole('button', { name: 'Roll movement die' }).click();
   await host.getByLabel('Destination').waitFor();
   await host.screenshot({ path: screenshots + '/desktop-movement.png' });
+  await mobile.getByText('Case files', { exact: true }).click();
   await mobile.getByRole('button', { name: 'My hand', exact: true }).click();
+  await mobile.keyboard.press('Escape');
   await mobile.screenshot({ path: screenshots + '/mobile-casebook.png', fullPage: true });
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth === window.innerWidth));
 
@@ -294,7 +296,7 @@ test('mobile Suspects gallery and a solo match with five bots', { timeout: 45_00
   await page.context().setOffline(true);
   await wait(6000);
   await page.context().setOffline(false);
-  await page.getByText('Round 2', { exact: true }).waitFor();
+  await page.getByText(/^Round 2\b/).waitFor();
   await phase(page, 'Your turn');
   const current = await read();
   assert.equal(current.active, current.me.id);
@@ -409,6 +411,7 @@ test('restricted tabletop maintains identical scale and lets players tap a rotat
     for (const name of ['Zoom in', 'Zoom out', 'Fit', 'Center on your piece']) {
       assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0);
     }
+    assert.equal(await page.getByRole('button', { name: 'Recenter on player', exact: true }).count(), 1);
     await stage.scrollIntoViewIfNeeded();
 
     const before = await matrix(page);
@@ -430,7 +433,7 @@ test('restricted tabletop maintains identical scale and lets players tap a rotat
       await touch('touchMove', [{ x, y: y - 45 }]);
       await touch('touchMove', [{ x, y: y - 83 }]);
       await touch('touchEnd', []);
-      await page.waitForFunction(() => window.scrollY > 25);
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
     } else {
       await page.mouse.move(start.x, start.y);
       await page.mouse.down();

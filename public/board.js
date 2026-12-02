@@ -116,6 +116,10 @@ export class Board {
           el('span', { class: 'legend-dot self' }), 'You'),
         el('div', { class: 'board-tools', role: 'group', 'aria-label': 'Board rotation' },
           rotateButton('↶', 'Rotate left', () => rotate(-1)),
+          rotateButton('⌖', 'Recenter on player', () => {
+            this.camera.follow(this.walkPose(performance.now())?.point ?? cellCenter(this.view.me.position), performance.now(), true);
+            this.invalidate();
+          }),
           rotateButton('↷', 'Rotate right', () => rotate(1)))),
       this.floodStatus);
 
@@ -235,10 +239,11 @@ export class Board {
       if (!marker) {
         const node = el('div', { class: 'piece' + (mine ? ' mine' : ''), 'data-player': player.id },
           el('span', { class: 'piece-shadow' }),
-          player.piece ? el('img', { src: player.piece, alt: '', draggable: 'false' })
+          player.piece ? el('img', { class: 'piece-token', src: player.piece, alt: '', draggable: 'false' })
             : el('span', { class: 'piece-letter' }, player.character.slice(0, 1)),
-          el('span', { class: 'piece-label' }, mine ? 'You' : player.character));
-        marker = { node, mine };
+          el('span', { class: 'piece-label' }, mine ? 'You' : player.character,
+            player.piece ? el('img', { src: player.piece, alt: '', draggable: 'false' }) : null));
+        marker = { node, mine, character: player.character, heading: [0, 1] };
         this.markers.set(player.id, marker);
         this.sprites.append(node);
       }
@@ -246,7 +251,11 @@ export class Board {
       const index = stacks.get(player.position) ?? 0;
       stacks.set(player.position, index + 1);
       const [x, y] = cellCenter(player.position);
-      marker.point = [x + index * 0.23, y - index * 0.15];
+      const next = [x + index * 0.23, y - index * 0.15];
+      if (marker.point && next.some((value, axis) => value !== marker.point[axis])) {
+        marker.heading = next.map((value, axis) => value - marker.point[axis]);
+      }
+      marker.point = next;
     }
     this.invalidate();
   }
@@ -306,7 +315,15 @@ export class Board {
     }
     if (changed || pose || this.sceneDirty || this.drawnView !== this.view || this.drawnLightTime !== lightTime ||
         this.drawnRoute !== this.route || this.drawnWalking !== walking) {
-      this.scene.draw(camera, this.view, this.route, walking, point, this.lanternHeading, lightTime);
+      const units = [...this.markers].map(([id, marker]) => {
+        const moving = marker.mine && pose;
+        const [x, z] = moving ? pose.point : marker.point;
+        return { id, character: marker.character, mine: marker.mine, x, z, lift: moving ? pose.lift : 0,
+          heading: marker.mine && pose?.heading ? this.lanternHeading : marker.heading,
+          downed: marker.mine && this.view.me.status === 'downed' };
+      });
+      this.worldUnits = this.scene.draw(camera, this.view, this.route, walking, point, this.lanternHeading, lightTime,
+        { subject: point, units });
       this.sceneDirty = false;
       this.drawnView = this.view;
       this.drawnLightTime = lightTime;
@@ -320,7 +337,9 @@ export class Board {
     for (const marker of this.markers.values()) {
       const moving = marker.mine && pose;
       const [x, y] = moving ? pose.point : marker.point;
-      at(marker.node, ...camera.point(x, y, 0.08 + (moving ? pose.lift : 0)));
+      marker.node.classList.toggle('world-unit', Boolean(this.worldUnits));
+      const labelHeight = this.worldUnits ? marker.mine && this.view.me.status === 'downed' ? .33 : 1.02 : .08;
+      at(marker.node, ...camera.point(x, y, labelHeight + (moving ? pose.lift : 0)));
     }
   }
 

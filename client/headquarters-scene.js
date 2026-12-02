@@ -1,13 +1,17 @@
 import {
-  BoxGeometry, DirectionalLight, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  AgXToneMapping, BoxGeometry, DirectionalLight, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  PMREMGenerator, Vector3,
   InstancedMesh, Object3D, OrthographicCamera, PlaneGeometry, Scene, SRGBColorSpace, TextureLoader, WebGLRenderer,
 } from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { addCirculationArchitecture, staticPracticalField } from './circulation.js';
+import { buildUnits } from './hq-units.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EXPANDED_MAP } from '../server/maps.js';
 import { canvasTexture } from './room-scene.js';
 
 const INK_PER_TILE = 24;
-const STATIC_LAYERS = ['base-floor', 'fixed-partitions', 'below-grade-shell'];
+const STATIC_LAYERS = ['base-floor', 'below-grade-shell'];
 
 function ordered(value) {
   if (Array.isArray(value)) return value.map(ordered);
@@ -22,32 +26,54 @@ export function matchesHeadquarters(map) {
     .every(key => JSON.stringify(ordered(map[key])) === JSON.stringify(ordered(EXPANDED_MAP[key])));
 }
 
-// Match the existing tabletop canvas tint in display space. The bake is already
-// included in the material response before the per-viewer darkness is applied.
-function applyFog(material, uniforms) {
+// Personal lighting is an environmental response in linear space. Player
+// disclosure is handled by the server snapshot and never by this shader.
+function shadeEnvironment(material, uniforms, cutaway = true) {
+  material.customProgramCacheKey = () => cutaway ? 'hq-environment' : 'hq-unit';
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = 'varying vec2 vBoardXZ;\n' + shader.vertexShader.replace(
+    shader.vertexShader = 'varying vec3 vHQWorld;\n' + shader.vertexShader.replace(
       '#include <worldpos_vertex>',
       `#include <worldpos_vertex>
-      vec4 boardPosition = vec4(transformed, 1.0);
+      vec4 hqPosition = vec4(transformed, 1.0);
       #ifdef USE_INSTANCING
-        boardPosition = instanceMatrix * boardPosition;
+        hqPosition = instanceMatrix * hqPosition;
       #endif
-      vBoardXZ = (modelMatrix * boardPosition).xz;`,
+      vHQWorld = (modelMatrix * hqPosition).xyz;`,
     );
     shader.fragmentShader = `
-      varying vec2 vBoardXZ;
+      varying vec3 vHQWorld;
       uniform sampler2D boardShadow;
       uniform sampler2D boardLantern;
+      uniform sampler2D staticPractical;
       uniform vec2 boardDimensions;
-    ` + shader.fragmentShader.replace('#include <colorspace_fragment>', `
-      #include <colorspace_fragment>
-      vec2 uv = vec2(vBoardXZ.x / boardDimensions.x, 1.0 - vBoardXZ.y / boardDimensions.y);
-      vec4 shadow = texture2D(boardShadow, uv);
-      vec4 lantern = texture2D(boardLantern, uv);
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, shadow.rgb, shadow.a);
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, lantern.rgb, lantern.a);
+      uniform vec3 cutSubject;
+      uniform vec3 cutRay;
+      uniform vec3 cutRight;
+      uniform float cutEnabled;
+      uniform float visualDarkness;
+    ` + shader.fragmentShader.replace('#include <tonemapping_fragment>', `
+      vec2 hqUV = vec2(vHQWorld.x / boardDimensions.x, 1.0 - vHQWorld.z / boardDimensions.y);
+      float shade = texture2D(boardShadow, hqUV).a;
+      float glow = texture2D(boardLantern, hqUV).a;
+      gl_FragColor.rgb *= 1.0 - visualDarkness * pow(shade, 1.28);
+      gl_FragColor.rgb += vec3(0.20, 0.090, 0.030) * glow;
+      vec4 practical = texture2D(staticPractical, hqUV);
+      vec3 hue = pow(max(practical.rgb, vec3(0.0)), vec3(2.2));
+      gl_FragColor.rgb += hue * practical.a * (0.105 + 0.08 * gl_FragColor.rgb);
+      ${cutaway ? `
+      if (cutEnabled > 0.5 && vHQWorld.y > 0.045) {
+        vec3 difference = vHQWorld - cutSubject;
+        float depth = dot(difference, cutRay);
+        vec3 cutUp = cross(cutRay, cutRight);
+        vec2 offset = vec2(dot(difference, cutRight), dot(difference, cutUp));
+        float distanceToPawn = length(offset / vec2(0.79, 0.83));
+        float fade = (1.0 - smoothstep(0.55, 1.0, distanceToPawn)) *
+          smoothstep(0.03, 0.32, depth) * (1.0 - smoothstep(3.25, 4.45, depth));
+        float noise = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+        if (fade * 0.97 > noise) discard;
+      }` : ''}
+      #include <tonemapping_fragment>
     `);
   };
 }
@@ -60,25 +86,24 @@ export function headquartersParts(map, lod) {
       id: name, x: 0, z: 0, model: `${root}${name}-${lod}.glb`, bake: bakeMap(name),
     })),
     ...Object.entries(map.rooms).map(([id, [col, row]]) => {
-      const file = id === 'office' ? '/tabletop/back-office/room' :
-        id === 'vault' && lod === 'lod0' ? '/tabletop/vault/room' : `${root}${id}-${lod}`;
-      return {
-        id, x: col - 1, z: row - 1, model: file + '.glb',
-        bake: lod === 'lod0' && file.endsWith('/room') ? `${file.slice(0, -4)}irradiance.png` : bakeMap(id),
-      };
+      const file = `/tabletop/environment/${id}`;
+      return { id, x: col - 1, z: row - 1, model: file + '.glb', bake: file + '-irradiance.webp' };
     }),
   ];
 }
 
-export async function loadHeadquarters(map, doors, lighting, onContextLost, signal, lod,
-  parts = headquartersParts(map, lod)) {
+export async function loadHeadquarters(map, doors, lighting, onContextLost, signal, lod) {
+  const parts = headquartersParts(map, lod);
   if (signal.aborted || !matchesHeadquarters(map)) return null;
   const canvas = document.createElement('canvas');
   if (!canvas.getContext('webgl2', { alpha: true, antialias: true })) return null;
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
   renderer.setClearColor(0x000000, 0);
+  renderer.toneMapping = AgXToneMapping;
+  renderer.toneMappingExposure = 1.09;
   const scene = new Scene();
   const camera = new OrthographicCamera();
+  let reflectionTarget;
   const assets = { geometries: new Set(), materials: new Set(), textures: new Set() };
 
   function releaseAssets() {
@@ -97,6 +122,7 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
     signal.removeEventListener('abort', dispose);
     canvas.removeEventListener('webglcontextlost', lost);
     releaseAssets();
+    reflectionTarget?.dispose();
     renderer.dispose();
     if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
@@ -108,10 +134,18 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
   signal.addEventListener('abort', dispose, { once: true });
 
   try {
+    const practical = staticPracticalField(map);
+    assets.textures.add(practical);
     const fog = {
+      staticPractical: { value: practical },
       boardShadow: { value: canvasTexture(lighting.dark.texture, false) },
       boardLantern: { value: canvasTexture(lighting.warm.texture, false) },
       boardDimensions: { value: [map.width, map.height] },
+      cutSubject: { value: new Vector3() },
+      cutRay: { value: new Vector3() },
+      cutRight: { value: new Vector3() },
+      cutEnabled: { value: 0 },
+      visualDarkness: { value: .81 },
     };
     assets.textures.add(fog.boardShadow.value);
     assets.textures.add(fog.boardLantern.value);
@@ -127,6 +161,7 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
         bake.colorSpace = SRGBColorSpace;
         bake.channel = 1;
         bake.flipY = false;
+        bake.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
         bake.needsUpdate = true;
       }
       if (model.status === 'fulfilled') {
@@ -137,14 +172,18 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
         root.traverse(node => {
           if (!node.isMesh) return;
           assets.geometries.add(node.geometry);
-          const material = node.material;
-          assets.materials.add(material);
-          for (const value of Object.values(material)) if (value?.isTexture) assets.textures.add(value);
-          if (irradiance.status === 'fulfilled') {
-            material.lightMap = irradiance.value;
-            material.lightMapIntensity = 0.66;
+          for (const material of [].concat(node.material)) {
+            assets.materials.add(material);
+            for (const value of Object.values(material)) if (value?.isTexture) {
+              value.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+              assets.textures.add(value);
+            }
+            if (irradiance.status === 'fulfilled') {
+              material.lightMap = irradiance.value;
+              material.lightMapIntensity = part.model.includes('/environment/') ? .96 : .78;
+            }
+            shadeEnvironment(material, fog);
           }
-          applyFog(material, fog);
         });
       }
       if (model.status === 'rejected') throw model.reason;
@@ -157,11 +196,20 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
     const failure = loaded.find(item => item.status === 'rejected');
     if (failure) throw failure.reason;
 
-    scene.add(new HemisphereLight(0xffeee0, 0x65566a, 1.15));
-    const key = new DirectionalLight(0xffddba, 1.6);
+    const reflection = new RoomEnvironment();
+    const probe = new PMREMGenerator(renderer);
+    reflectionTarget = probe.fromScene(reflection, .045);
+    scene.environment = reflectionTarget.texture;
+    scene.environmentIntensity = .40;
+    reflection.dispose();
+    probe.dispose();
+    addCirculationArchitecture(scene, map, assets, material => shadeEnvironment(material, fog));
+    const updateUnits = buildUnits(scene, assets, material => shadeEnvironment(material, fog, false));
+    scene.add(new HemisphereLight(0xffe3c9, 0x5a5053, .52));
+    const key = new DirectionalLight(0xffddb5, 1.14);
     key.position.set(3, 8, 5);
     scene.add(key);
-    const fill = new DirectionalLight(0xc3d2fa, 0.45);
+    const fill = new DirectionalLight(0xc3d2fa, 0.28);
     fill.position.set(-4, 6, -3);
     scene.add(fill);
 
@@ -177,8 +225,8 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
     const brass = new MeshStandardMaterial({
       color: 0xa87946, emissive: 0x472810, roughness: 0.51, metalness: 0.35,
     });
-    applyFog(gate, fog);
-    applyFog(brass, fog);
+    shadeEnvironment(gate, fog);
+    shadeEnvironment(brass, fog);
     const thresholdGeometry = new BoxGeometry(1, 1, 1);
     assets.geometries.add(thresholdGeometry);
     const barriers = new InstancedMesh(thresholdGeometry, gate, doors.length);
@@ -222,7 +270,7 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
     return {
       dispose,
       lod,
-      draw(target, projection, [w, h, pixelsX, pixelsY], routing, lightStamp, highlightKey, drawHighlights) {
+      draw(target, projection, [w, h, pixelsX, pixelsY], routing, lightStamp, highlightKey, drawHighlights, frame) {
         if (disposed || !pixelsX || !pixelsY) return;
         if (lightStamp !== previousLight) {
           fog.boardShadow.value.needsUpdate = true;
@@ -245,6 +293,14 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
         const tilt = Math.hypot(projection.matrix[1], projection.matrix[3]) / projection.scale;
         const distance = 50 * Math.sqrt(1 - tilt * tilt);
         camera.position.set(focusX + distance * projection.sin, 50 * tilt, focusZ + distance * projection.cos);
+        const subject = frame?.subject;
+        fog.cutEnabled.value = subject && frame?.cutaway !== false ? 1 : 0;
+        if (subject) fog.cutSubject.value.set(subject[0], frame?.units?.find(unit => unit.mine)?.downed ? .27 : .54,
+          subject[1]);
+        fog.cutRay.value.set(projection.sin * distance / 50, tilt, projection.cos * distance / 50);
+        fog.cutRight.value.set(projection.cos, 0, -projection.sin);
+        fog.visualDarkness.value = frame?.lightingDiagnostic === 'legacy' ? .995 : .81;
+        updateUnits(frame?.units ?? []);
         camera.lookAt(focusX, 0, focusZ);
         camera.left = -w / (2 * projection.scale);
         camera.right = -camera.left;
