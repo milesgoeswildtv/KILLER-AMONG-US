@@ -188,14 +188,16 @@ test('production-intended HQ renders at 30° and hosts a fixed responsive match 
     const heading = Math.PI / 4;
     const p = projection(heading, Math.min(width / 51, height / 30), [17.5,16.5], width,height);
     const view=artState('19,17');
-    const draw = (camera, options={}) => {
-      art.scene.draw(camera,view,[],true,[18.5,16.5],[.7,.7],0,options);
+    const lantern = [18.5, 16.5];
+    const draw = (camera, lamp) => {
+      art.scene.draw(camera, view, [], true, lamp, [.7, .7], 0);
       return art.scene.canvas.toDataURL().split(',')[1];
     };
+    const match = projection(heading, art.renderedCamera.scale, lantern, width, height);
     return {
-      'full-board-diagnostic':draw(p),
-      'lighting-previous-darkness':draw(art.renderedCamera,{lightingDiagnostic:'legacy'}),
-      'lighting-linear-response':draw(art.renderedCamera),
+      'full-board-diagnostic': draw(p, lantern),
+      'lighting-outside-lantern': draw(match, [4.5, 3.5]),
+      'lighting-inside-lantern': draw(match, lantern),
     };
   });
   for (const [label,image] of Object.entries(compare)) {

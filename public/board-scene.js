@@ -339,15 +339,15 @@ export class BoardScene {
     const { width, height } = this.map;
     const ratio = this.pixelRatio;
     const power = view.power ?? null;
+    const lit = view.lights?.tiles ?? [];
     const vision = view.me.vision;
     const lightTime = !vision || vision.kind === 'lantern' ? time : 0;
-    const lightStamp = JSON.stringify([lantern, heading, view.routing, lightTime, power, vision]);
+    const lightStamp = JSON.stringify([lantern, heading, view.routing, lightTime, power, vision, lit]);
     if (this.lightStamp !== lightStamp) {
-      this.lighting.setPower(power);
+      this.lighting.setEnvironment(power, lit);
       this.lighting.update(lantern, vision?.heading ?? heading, view.routing, lightTime, vision);
       this.lightStamp = lightStamp;
     }
-    const lit = view.lights?.tiles ?? [];
     const legal = walking ? [] : Object.keys(view.me.routes);
     const drawHighlights = target => drawBoardHighlights(target, lit, legal, route);
     const size = [this.width, this.height, this.canvas.width, this.canvas.height];
