@@ -306,13 +306,14 @@ test('mobile Suspects gallery and a solo match with five bots', { timeout: 45_00
   await gallery.getByRole('heading', { name: 'Suspects' }).waitFor();
 });
 
-test('piece redemption is bound to the recipient account and equips only that seat', { timeout: 45_000 }, async t => {
+test('piece redemption equips the recipient’s original artwork on the 3D board', { timeout: 180_000 }, async t => {
   await mkdir(screenshots, { recursive: true });
-  const browser = await chromium.launch({ executablePath, headless: true });
+  const browser = await chromium.launch({ executablePath, headless: true,
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   t.after(() => browser.close());
   const [issuer, recipient, outsider] = await Promise.all([
     browser.newContext({ viewport: { width: 1440, height: 1000 } }),
-    browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }),
+    browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }),
     browser.newContext(),
   ]);
   const admin = await issuer.newPage();
@@ -320,6 +321,22 @@ test('piece redemption is bound to the recipient account and equips only that se
   const errors = [];
   admin.on('pageerror', error => errors.push(error.message));
   player.on('pageerror', error => errors.push(error.message));
+  player.on('console', message => {
+    if (message.type() === 'error' && /shader|webgl/i.test(message.text())) errors.push(message.text());
+  });
+  await player.addInitScript(() => {
+    window.boardPieceTextures = new Set();
+    for (const method of ['texImage2D', 'texSubImage2D']) {
+      const upload = WebGL2RenderingContext.prototype[method];
+      WebGL2RenderingContext.prototype[method] = function (...args) {
+        const image = args.at(-1);
+        if (image instanceof HTMLImageElement && image.src.endsWith('/token.webp')) {
+          window.boardPieceTextures.add(new URL(image.src).pathname);
+        }
+        return upload.apply(this, args);
+      };
+    }
+  });
   for (const context of [issuer, recipient, outsider]) await api(context, '/api/auth/local', {});
   await admin.goto(origin);
   await player.goto(origin);
@@ -363,7 +380,20 @@ test('piece redemption is bound to the recipient account and equips only that se
   const match = await api(recipient, '/api/lobbies/' + matchCode);
   assert.equal(match.players.find(p => p.id === match.me.id).character, 'Sam');
   assert.equal(match.players.filter(p => p.piece).length, 1);
-  await player.waitForFunction(() => document.querySelector('.piece.mine img')?.naturalWidth > 0);
+  await player.locator('.tabletop-surface[data-board-art="full"]').waitFor({ timeout: 90_000 });
+  await player.waitForFunction(() => window.boardPieceTextures.has('/characters/sam/token.webp'));
+  assert.deepEqual(await player.evaluate(() => [...window.boardPieceTextures]), ['/characters/sam/token.webp']);
+  assert.equal(await player.locator('.piece.mine.world-unit .piece-token').isVisible(), false);
+  await player.screenshot({ path: screenshots + '/equipped-firestarter-mobile.png' });
+  await player.getByRole('button', { name: 'Rotate right' }).tap();
+  await player.getByRole('button', { name: 'Roll movement die' }).tap();
+  const destination = player.locator('[data-tile="19,13"]');
+  await destination.tap();
+  await destination.waitFor({ state: 'detached' });
+  await player.locator('.stage.walking').waitFor({ state: 'hidden' });
+  assert.equal((await api(recipient, '/api/lobbies/' + matchCode)).me.position, '19,13');
+  assert.equal(await player.locator('.piece.mine .piece-token').getAttribute('src'), '/characters/sam/token.webp');
+  await player.screenshot({ path: screenshots + '/equipped-firestarter-after-move.png' });
   assert.deepEqual(errors, []);
 });
 

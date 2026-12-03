@@ -1,6 +1,6 @@
 import {
-  BoxGeometry, BufferAttribute, CanvasTexture, Color, CylinderGeometry, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, PlaneGeometry, SphereGeometry,
+  BoxGeometry, BufferAttribute, CanvasTexture, Color, CylinderGeometry, Group, Mesh, MeshBasicMaterial,
+  MeshStandardMaterial, PlaneGeometry, SphereGeometry, SRGBColorSpace, Texture,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -91,6 +91,7 @@ function silhouette(character) {
 export function buildUnits(scene, resources, shade) {
   const units = new Map();
   const meshes = new Map();
+  const pieceMaterials = new Map();
   const skin = new MeshStandardMaterial({ vertexColors: true, roughness: .73 });
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 64;
@@ -103,6 +104,7 @@ export function buildUnits(scene, resources, shade) {
   const shadowTexture = new CanvasTexture(canvas);
   const contact = new MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false });
   const shadowPlane = new PlaneGeometry(.71,.60);
+  const piecePlane = new PlaneGeometry(1, 1).translate(0, .5, 0);
   const base = new CylinderGeometry(.230,.257,.050,20);
   const ownBase = new MeshStandardMaterial({ color: 0xa87639, metalness: .50, roughness: .44, emissive: 0x281506 });
   const otherBase = new MeshStandardMaterial({ color: 0x695341, metalness: .45, roughness: .53 });
@@ -111,44 +113,72 @@ export function buildUnits(scene, resources, shade) {
     resources.materials.add(material);
   }
   resources.geometries.add(shadowPlane);
+  resources.geometries.add(piecePlane);
   resources.geometries.add(base);
   resources.textures.add(shadowTexture);
 
-  function update(visible) {
+  function pieceMaterial(image) {
+    if (!pieceMaterials.has(image.src)) {
+      const texture = new Texture(image);
+      texture.colorSpace = SRGBColorSpace;
+      texture.needsUpdate = true;
+      const material = new MeshBasicMaterial({ map: texture, alphaTest: .2, toneMapped: false });
+      shade(material);
+      resources.textures.add(texture);
+      resources.materials.add(material);
+      pieceMaterials.set(image.src, material);
+    }
+    return pieceMaterials.get(image.src);
+  }
+
+  function update(visible, cameraYaw) {
     const current = new Set(visible.map(unit => unit.id));
-    for (const [id, model] of units) if (!current.has(id)) {
+    for (const [id, { model }] of units) if (!current.has(id)) {
       scene.remove(model);
       units.delete(id);
     }
     for (const unit of visible) {
-      let model = units.get(unit.id);
-      if (!model) {
-        if (!meshes.has(unit.character)) {
-          const geometry = silhouette(unit.character);
-          resources.geometries.add(geometry);
-          meshes.set(unit.character,geometry);
-        }
-        model = new Mesh(base, unit.mine ? ownBase : otherBase);
-        model.name = 'Authorized character ' + unit.character;
-        const body = new Mesh(meshes.get(unit.character), skin);
+      let entry = units.get(unit.id);
+      const artwork = unit.artwork?.src;
+      if (!entry || entry.artwork !== artwork || entry.character !== unit.character) {
+        if (entry) scene.remove(entry.model);
+        const model = new Group();
         const shadow = new Mesh(shadowPlane, contact);
         shadow.rotation.x = -Math.PI / 2;
         shadow.position.y = -.022;
-        body.position.y = .002;
+        let body;
+        if (unit.artwork) {
+          // The original piece includes its own plinth. Keep the artwork upright
+          // toward the camera as a depth-tested object at the player's tile.
+          body = new Mesh(piecePlane, pieceMaterial(unit.artwork));
+          body.rotation.order = 'YXZ';
+          const aspect = unit.artwork.naturalWidth / unit.artwork.naturalHeight;
+          const height = Math.min(.94, .98 / aspect);
+          body.scale.set(height * aspect, height, 1);
+        } else {
+          if (!meshes.has(unit.character)) {
+            const geometry = silhouette(unit.character);
+            resources.geometries.add(geometry);
+            meshes.set(unit.character, geometry);
+          }
+          body = new Mesh(meshes.get(unit.character), skin);
+          model.add(new Mesh(base, unit.mine ? ownBase : otherBase));
+        }
         model.add(shadow, body);
-        model.userData.body = body;
-        units.set(unit.id, model);
+        entry = { model, body, artwork, character: unit.character };
+        units.set(unit.id, entry);
         scene.add(model);
       }
+      const { model, body } = entry;
       model.position.set(unit.x, .028, unit.z);
-      const body = model.userData.body;
       const h = unit.heading;
-      if (h) body.rotation.y = Math.atan2(h[0], h[1]);
+      if (artwork) body.rotation.y = cameraYaw;
+      else if (h) body.rotation.y = Math.atan2(h[0], h[1]);
       body.rotation.x = unit.lift ? -.10 : 0;
       body.position.y = .002 + (unit.lift ?? 0);
       if (unit.downed) {
         body.position.y = .06;
-        body.rotation.x = Math.PI / 2;
+        body.rotation.x = artwork ? Math.PI / 3 : Math.PI / 2;
       }
     }
   }
