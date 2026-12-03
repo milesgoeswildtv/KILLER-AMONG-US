@@ -78,6 +78,13 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
       const onEast = draw(east, [17.5,16.5]);
       const own = draw([], [10.5,10.5]);
       const room = draw([], [4.5,3.5]);
+      // Measure the underlying environmental light as well as the visible
+      // gold tile overlay. Expiry must restore the exact original shading.
+      draw(west, [17.5,16.5]);
+      const firstWest = points[0];
+      const flooded = scene.lighting.sample(...firstWest);
+      const restored = draw([], [17.5,16.5]);
+      const afterFlood = scene.lighting.sample(...firstWest);
       const gatePixels = routing => {
         const p = project(0, projection.scale * 3, [7, 3.5], scene.width, scene.height);
         scene.draw(p, { ...view, routing }, [], true, [6.5,3.5], [1,0], 0);
@@ -88,10 +95,12 @@ test('nine-room renderer preserves desktop/mobile darkness, exact spotlight tile
       const gateChanges = routeA.some((n,i)=>Math.abs(n - routeB[i])>6);
       window.headquarters.sceneDirty = true;
       window.headquarters.invalidate();
-      return { off, onWest, onEast, own, room, gateChanges };
+      return { off, onWest, onEast, own, room, flooded, restored, afterFlood, gateChanges };
     }, { west: [...graph.spotlight.WEST], east: [...graph.spotlight.EAST] });
-    assert.ok(gaps.own[18] > gaps.off[18] + 9, JSON.stringify(gaps));
-    assert.ok(gaps.room[20] > gaps.off[20] + 7, JSON.stringify(gaps));
+    assert.ok(gaps.off[18] < gaps.own[18] * .35, JSON.stringify(gaps));
+    assert.ok(gaps.room[20] > gaps.off[20] * 1.65 && gaps.off[20] > 7, JSON.stringify(gaps));
+    assert.ok(gaps.flooded > .65 && gaps.afterFlood === 0, JSON.stringify(gaps));
+    assert.deepEqual(gaps.restored, gaps.off);
     for (let tile = 0; tile < 16; tile++) {
       const applies = tile < 8 ? gaps.onWest : gaps.onEast;
       const elsewhere = tile < 8 ? gaps.onEast : gaps.onWest;

@@ -26,8 +26,9 @@ export function matchesHeadquarters(map) {
     .every(key => JSON.stringify(ordered(map[key])) === JSON.stringify(ordered(EXPANDED_MAP[key])));
 }
 
-// Personal lighting is an environmental response in linear space. Player
-// disclosure is handled by the server snapshot and never by this shader.
+// Light sources blend into the materials before tone mapping. The darkness
+// field is applied to the resulting colors so exposure cannot lift the shadows.
+// Player disclosure still comes exclusively from the server snapshot.
 function shadeEnvironment(material, uniforms, cutaway = true) {
   material.customProgramCacheKey = () => cutaway ? 'hq-environment' : 'hq-unit';
   material.onBeforeCompile = shader => {
@@ -51,12 +52,10 @@ function shadeEnvironment(material, uniforms, cutaway = true) {
       uniform vec3 cutRay;
       uniform vec3 cutRight;
       uniform float cutEnabled;
-      uniform float visualDarkness;
     ` + shader.fragmentShader.replace('#include <tonemapping_fragment>', `
       vec2 hqUV = vec2(vHQWorld.x / boardDimensions.x, 1.0 - vHQWorld.z / boardDimensions.y);
-      float shade = texture2D(boardShadow, hqUV).a;
+      vec4 shadow = texture2D(boardShadow, hqUV);
       float glow = texture2D(boardLantern, hqUV).a;
-      gl_FragColor.rgb *= 1.0 - visualDarkness * pow(shade, 1.28);
       gl_FragColor.rgb += vec3(0.20, 0.090, 0.030) * glow;
       vec4 practical = texture2D(staticPractical, hqUV);
       vec3 hue = pow(max(practical.rgb, vec3(0.0)), vec3(2.2));
@@ -74,6 +73,11 @@ function shadeEnvironment(material, uniforms, cutaway = true) {
         if (fade * 0.97 > noise) discard;
       }` : ''}
       #include <tonemapping_fragment>
+    `).replace('#include <colorspace_fragment>', `
+      #include <colorspace_fragment>
+      // Allow a small, localized lift at the core of an architectural light.
+      float practicalLift = .18 * smoothstep(.25, .82, practical.a);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, shadow.rgb, shadow.a * (1.0 - practicalLift));
     `);
   };
 }
@@ -145,7 +149,6 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
       cutRay: { value: new Vector3() },
       cutRight: { value: new Vector3() },
       cutEnabled: { value: 0 },
-      visualDarkness: { value: .81 },
     };
     assets.textures.add(fog.boardShadow.value);
     assets.textures.add(fog.boardLantern.value);
@@ -299,7 +302,6 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
           subject[1]);
         fog.cutRay.value.set(projection.sin * distance / 50, tilt, projection.cos * distance / 50);
         fog.cutRight.value.set(projection.cos, 0, -projection.sin);
-        fog.visualDarkness.value = frame?.lightingDiagnostic === 'legacy' ? .995 : .81;
         updateUnits(frame?.units ?? []);
         camera.lookAt(focusX, 0, focusZ);
         camera.left = -w / (2 * projection.scale);

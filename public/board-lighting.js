@@ -2,6 +2,7 @@ const SAMPLES = 7;
 const REACH = 6;
 const ROOM_SHADOW = 153;
 const HALL_SHADOW = 222;
+const FLOOD_SHADOW = 45;
 
 function field(width, height, color) {
   const texture = document.createElement('canvas');
@@ -48,12 +49,10 @@ export class BoardLighting {
       : { vertical: false, line: y + h / 2, start: x, end: x + w, side });
   }
 
-  setPower(power) {
-    const key = JSON.stringify(power);
-    if (key === this.powerKey) return;
-    this.powerKey = key;
-    if (!power && !this.power) return;
-    this.power = power;
+  setEnvironment(power, lit) {
+    const key = JSON.stringify([power, lit]);
+    if (key === this.environmentKey) return;
+    this.environmentKey = key;
     this.ambient.set(this.baseAmbient);
     if (power) {
       const { NW, NE, SW, SE } = power.quadrants;
@@ -77,6 +76,14 @@ export class BoardLighting {
         for (let row = (y-1) * SAMPLES; row < (y-1+height) * SAMPLES; row++) {
           this.ambient.fill(shadow, row * this.columns + (x-1)*SAMPLES, row * this.columns + (x-1+width)*SAMPLES);
         }
+      }
+    }
+    // Flood Lights affect the environment on the same tiles the server lights.
+    // Rebuilding from baseAmbient also restores the shadows when a wing expires.
+    for (const tile of lit) {
+      const [col, row] = tile.split(',').map(Number);
+      for (let y = (row - 1) * SAMPLES; y < row * SAMPLES; y++) {
+        this.ambient.fill(FLOOD_SHADOW, y * this.columns + (col - 1) * SAMPLES, y * this.columns + col * SAMPLES);
       }
     }
     for (const [i, alpha] of this.ambient.entries()) {
