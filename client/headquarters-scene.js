@@ -302,7 +302,7 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
           subject[1]);
         fog.cutRay.value.set(projection.sin * distance / 50, tilt, projection.cos * distance / 50);
         fog.cutRight.value.set(projection.cos, 0, -projection.sin);
-        updateUnits(frame?.units ?? []);
+        updateUnits(frame?.units ?? [], Math.atan2(projection.sin, projection.cos));
         camera.lookAt(focusX, 0, focusZ);
         camera.left = -w / (2 * projection.scale);
         camera.right = -camera.left;

@@ -236,14 +236,22 @@ export class Board {
     for (const player of visible) {
       const mine = player.id === view.me.id;
       let marker = this.markers.get(player.id);
-      if (!marker) {
+      if (!marker || marker.character !== player.character || marker.piece !== player.piece) {
+        marker?.node.remove();
+        const letter = el('span', { class: 'piece-letter' }, player.character.slice(0, 1));
+        const artwork = player.piece ? el('img', { class: 'piece-token', alt: '', draggable: 'false' }) : null;
+        if (artwork) {
+          artwork.addEventListener('load', () => {
+            this.sceneDirty = true;
+            this.invalidate();
+          }, { once: true });
+          artwork.addEventListener('error', () => artwork.replaceWith(letter), { once: true });
+          artwork.src = player.piece;
+        }
         const node = el('div', { class: 'piece' + (mine ? ' mine' : ''), 'data-player': player.id },
-          el('span', { class: 'piece-shadow' }),
-          player.piece ? el('img', { class: 'piece-token', src: player.piece, alt: '', draggable: 'false' })
-            : el('span', { class: 'piece-letter' }, player.character.slice(0, 1)),
-          el('span', { class: 'piece-label' }, mine ? 'You' : player.character,
-            player.piece ? el('img', { src: player.piece, alt: '', draggable: 'false' }) : null));
-        marker = { node, mine, character: player.character, heading: [0, 1] };
+          el('span', { class: 'piece-shadow' }), artwork ?? letter,
+          el('span', { class: 'piece-label' }, mine ? 'You' : player.character));
+        marker = { node, mine, character: player.character, piece: player.piece, artwork, heading: [0, 1] };
         this.markers.set(player.id, marker);
         this.sprites.append(node);
       }
@@ -318,7 +326,8 @@ export class Board {
       const units = [...this.markers].map(([id, marker]) => {
         const moving = marker.mine && pose;
         const [x, z] = moving ? pose.point : marker.point;
-        return { id, character: marker.character, mine: marker.mine, x, z, lift: moving ? pose.lift : 0,
+        return { id, character: marker.character, mine: marker.mine, x, z, lift: moving ? (pose.lift ?? 0) : 0,
+          artwork: marker.artwork?.complete && marker.artwork.naturalWidth ? marker.artwork : null,
           heading: marker.mine && pose?.heading ? this.lanternHeading : marker.heading,
           downed: marker.mine && this.view.me.status === 'downed' };
       });
@@ -338,7 +347,8 @@ export class Board {
       const moving = marker.mine && pose;
       const [x, y] = moving ? pose.point : marker.point;
       marker.node.classList.toggle('world-unit', Boolean(this.worldUnits));
-      const labelHeight = this.worldUnits ? marker.mine && this.view.me.status === 'downed' ? .33 : 1.02 : .08;
+      const downed = marker.mine && this.view.me.status === 'downed';
+      const labelHeight = this.worldUnits ? (downed ? (marker.artwork?.naturalWidth ? .55 : .33) : 1.02) : .08;
       at(marker.node, ...camera.point(x, y, labelHeight + (moving ? pose.lift : 0)));
     }
   }

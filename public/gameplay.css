@@ -132,7 +132,6 @@ body.in-match > .topbar { display: none; }
   font-size: .62rem;
 }
 .piece.world-unit > .piece-token { display: none; }
-.piece .piece-label img { position: static; translate: none; width: .8rem; height: .9rem; object-fit: contain; }
 
 @media (max-width: 720px) {
   .game-hud { min-height: 48px; }
