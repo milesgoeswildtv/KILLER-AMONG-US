@@ -14,7 +14,7 @@ export const RESOURCE_LOCKDOWN = {
   ...LOCKDOWN_V2,
   revision: 3,
   map: CONCURRENT_MAP,
-  bots: false,
+  bots: true,
   seats: 6,
   spawnSeparation: 7,
   stepMs: 180,

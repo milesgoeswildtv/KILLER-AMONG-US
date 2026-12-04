@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createMatch, joinMatch } from '../server/lobby.js';
 import { apply, concurrentConfig as config, view } from '../server/lockdown/concurrent/match.js';
+import { advanceWithBots, botMatchAlarmAt } from '../server/lockdown/concurrent/bots.js';
 import { advance, beginLockdown, nextRefresh, updatePower } from '../server/lockdown/concurrent/lifecycle.js';
 import { CONCURRENT_MAP as map, concurrentBoard as board, EGRESS, ENTRANCES, GATES, LOCKDOWN_ROOMS,
   OBJECTIVES, paths, UNDERBELLY } from '../server/lockdown/concurrent/geometry.js';
@@ -410,4 +411,44 @@ test('server snapshots omit hidden positions, private inventory, role data, loot
   assert.ok(!Object.hasOwn(data.me.resources, 'restricted'));
   assert.equal(f.project(b).gates.length, 0);
   assert.equal(f.project(b).map.layout, 'lockdown-hq');
+});
+
+
+test('the six-seat host can manage bots and a joining human can replace a lobby bot', () => {
+  const [host, guest, dropIn] = identities;
+  const state = createMatch('ABCD23', host);
+  const send = (who, action) => apply(state, who.subject, { action, epoch: state.epoch,
+    seq: state.players.find(player => player.subject === who.subject).seq }, config, board, startTime);
+  joinMatch(state, guest, config.seats);
+  assert.equal(view(state, host, config, board, startTime).bots, true);
+  assert.throws(() => send(guest, 'fillBots'), /Only the lobby host/);
+  send(host, 'fillBots');
+  assert.equal(state.players.length, 6);
+  assert.equal(state.players.filter(player => player.bot && player.ready).length, 4);
+  joinMatch(state, dropIn, config.seats);
+  assert.equal(state.players.length, 6);
+  assert.equal(state.players.filter(player => player.bot).length, 3);
+  send(host, 'removeBots');
+  assert.equal(state.players.length, 3);
+});
+
+test('five bots share the normal resource clock and open extraction with one idle human', () => {
+  const [host] = identities;
+  const state = createMatch('ABCD23', host);
+  const random = seeded(0);
+  for (const action of ['fillBots', 'ready', 'start']) {
+    apply(state, host.subject, { action, ready: true, seq: state.players[0].seq, epoch: state.epoch },
+      config, board, startTime, { random });
+  }
+  assert.equal(state.players.length, 6);
+  assert.equal(state.players.filter(player => player.role === 'Killer').length, 1);
+  assert.equal(botMatchAlarmAt(state, config), startTime + config.botDelayMs);
+  const first = state.players[1];
+  assert.equal(advanceWithBots(state, config, board, startTime + config.botDelayMs), true);
+  assert.ok(first.route || first.ap === 0 || first.kap === 0);
+  advanceWithBots(state, config, board, startTime + config.naturalMs);
+  assert.equal(fullPower(state), true);
+  assert.equal(state.exits.A.open, true);
+  assert.ok(state.players.some(player => player.bot && player.escaped));
+  assert.ok(state.players.every(player => player.ap >= 0 && player.kap >= 0 && player.mp >= 0));
 });

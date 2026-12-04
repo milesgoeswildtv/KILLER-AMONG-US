@@ -32,7 +32,7 @@ export function createMatch(code, identity) {
 export function joinMatch(state, identity, limit = MAX_PLAYERS) {
   if (findPlayer(state, identity.subject)) return false;
   requireRule(state.phase === 'lobby', 'This match has already started.');
-  if (state.players.length === MAX_PLAYERS) {
+  if (state.players.length === limit) {
     const replacement = state.players.findLastIndex(p => p.bot);
     if (replacement !== -1) state.players.splice(replacement, 1);
   }
@@ -62,7 +62,7 @@ export function applyLobbyAction(state, player, command, config) {
       requireRule(config.bots && state.phase === 'lobby' && state.host === subject,
         'Only the lobby host can manage bots.', 403);
       if (command.action === 'removeBots') state.players = state.players.filter(p => !p.bot);
-      else while (state.players.length < MIN_PLAYERS) {
+      else while (state.players.length < (config.seats ?? MIN_PLAYERS)) {
         const name = botNames.find(value => !state.players.some(p => p.bot && p.name === value));
         addPlayer(state, { subject: 'bot:' + crypto.randomUUID(), name }, true);
       }
