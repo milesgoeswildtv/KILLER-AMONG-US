@@ -206,6 +206,7 @@ export function drawBoardHighlights(context, lit, legal = [], route = []) {
   for (const key of lit) floorTile(context, key, '#d5b174b8', '#ffeccbba', 0.025);
   for (const key of legal) floorTile(context, key, '#5cc79821', '#a3e8b47f', 0.07);
   for (const key of route) floorTile(context, key, '#9fe9b295', '#dbfbd9bb', 0.06);
+  return lit.length + legal.length + route.length > 0;
 }
 
 export class BoardScene {

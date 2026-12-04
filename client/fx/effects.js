@@ -55,6 +55,8 @@ export class Effects {
     while (this.lights.length < this.limit.lights) {
       const point = new PointLight('#ff8b35', 0, 2.1, 2);
       const spot = new SpotLight('#ff8b35', 0, 2.1, .48, .62, 2);
+      point.visible = false;
+      spot.visible = false;
       this.lights.push({ point, spot });
       this.scene.add(point, spot, spot.target);
     }
@@ -132,11 +134,11 @@ export class Effects {
   }
 
   light(position, { color = '#ff8b35', radius = 2.1, intensity = 1, target } = {}) {
-    if (!this.within(position) || this.usedLights >= this.limit.lights) return;
+    if (intensity <= 0 || !this.within(position) || this.usedLights >= this.limit.lights) return;
     const index = this.usedLights++;
     const { point, spot } = this.lights[index];
-    point.intensity = 0;
-    spot.intensity = 0;
+    point.visible = !target;
+    spot.visible = Boolean(target);
     const light = target ? spot : point;
     if (target) spot.target.position.set(...target);
     light.position.set(...position);
@@ -150,8 +152,8 @@ export class Effects {
   end() {
     for (let i = this.usedSprites; i < this.sprites.length; i++) this.sprites[i].root.visible = false;
     for (let i = this.usedLights; i < this.lights.length; i++) {
-      this.lights[i].point.intensity = 0;
-      this.lights[i].spot.intensity = 0;
+      this.lights[i].point.visible = false;
+      this.lights[i].spot.visible = false;
     }
   }
 

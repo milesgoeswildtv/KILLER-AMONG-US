@@ -5,6 +5,59 @@ import { createCache, parsePreset, validateRegistry } from '../public/fx/registr
 import { atlasUV, clipFrame, sequenceFrame } from '../public/fx/timeline.js';
 import { MatchPresentation } from '../public/fx/match-presentation.js';
 import { objectPose } from '../client/fx/objects.js';
+import { PreviewFrameBudget } from '../public/fx/frame-budget.js';
+import { Effects } from '../client/fx/effects.js';
+import { drawBoardHighlights } from '../public/board-scene.js';
+import { OrthographicCamera, Scene } from 'three';
+
+test('FX preview raster adapts to sustained load and recovers gradually', () => {
+  const budget = new PreviewFrameBudget();
+  assert.equal(budget.scale, 1);
+  budget.observe(400, 30);
+  assert.equal(budget.scale, .72);
+  budget.observe(400, 30);
+  assert.equal(budget.scale, .5);
+  budget.observe(400, 30);
+  assert.equal(budget.scale, .5);
+  budget.observe(15_000, 30);
+  assert.equal(budget.scale, .5);
+  for (let i = 0; i < 5; i++) budget.observe(34, 30);
+  assert.equal(budget.scale, .5);
+  budget.observe(34, 30);
+  assert.equal(budget.scale, .6);
+  budget.reset();
+  assert.equal(budget.scale, 1);
+});
+
+test('only the pooled light type used in a frame participates in HQ lighting', () => {
+  const scene = new Scene();
+  const effects = new Effects(scene, new OrthographicCamera(), () => null, 'standard');
+  const visible = () => scene.children.filter(node => node.isLight && node.visible).map(node => node.type);
+  assert.deepEqual(visible(), []);
+  effects.begin([0, 0, 0]);
+  effects.light([0, .5, 0]);
+  effects.end();
+  assert.deepEqual(visible(), ['PointLight']);
+  effects.begin([0, 0, 0]);
+  effects.light([0, .5, 0], { target: [1, 0, 0] });
+  effects.end();
+  assert.deepEqual(visible(), ['SpotLight']);
+  effects.begin([0, 0, 0]);
+  effects.end();
+  assert.deepEqual(visible(), []);
+  effects.dispose();
+  assert.equal(scene.children.length, 0);
+});
+
+test('the board overlay reports when it has tiles to render', () => {
+  const fills = [];
+  const ink = { fillRect: (...rect) => fills.push(rect), strokeRect() {} };
+  assert.equal(drawBoardHighlights(ink, []), false);
+  assert.deepEqual(fills, []);
+  assert.equal(drawBoardHighlights(ink, ['2,2'], ['3,2']), true);
+  assert.equal(fills.length, 2);
+  assert.equal(drawBoardHighlights(ink, [], [], ['2,2']), true);
+});
 
 const document = JSON.parse(readFileSync(new URL('../public/fx/library/registry.json', import.meta.url)));
 const registry = validateRegistry(document);

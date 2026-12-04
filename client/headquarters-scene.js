@@ -309,8 +309,10 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
           ink.setTransform(1, 0, 0, 1, 0, 0);
           ink.clearRect(0, 0, overlay.width, overlay.height);
           ink.setTransform(INK_PER_TILE, 0, 0, INK_PER_TILE, 0, 0);
-          drawHighlights(ink);
-          marks.needsUpdate = true;
+          // Keep the transparent board-sized plane out of the render pass
+          // when there are no route or Flood Light tiles to display.
+          floor.visible = drawHighlights(ink) !== false;
+          if (floor.visible) marks.needsUpdate = true;
           previousMarks = highlightKey;
         }
         if (routing !== previousRouting) {
