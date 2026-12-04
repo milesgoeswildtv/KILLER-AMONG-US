@@ -81,3 +81,14 @@ Linux Playwright WebKit 26 loaded the HQ scene in a portrait touch viewport and 
 - The shared schemas, timeline, Web Audio engine, preset file and snapshot projection are in `public/fx/`. The generated registry and deduplicated presentation files are in `public/fx/library/`.
 - The feature gate, observation timestamp and local commands are in `worker.js`, `wrangler.toml`, `package.json`, and `scripts/build-rooms.mjs`. Match UI glue is in `public/app.js` and `public/board.js`.
 - The audit compiler is in `scripts/fx/audit.py`. Coverage is in `tests/fx.test.js` and `tests/fx-browser.mjs`.
+
+An independent six-seat progression check against the local Worker completed 108 turns. It observed 0%, 25%, 50%, 75%, and 100% power in order, then verified one Survivor escape and the final result. The flagless browser regression also verified redemption and board rendering for Sam’s original game piece.
+
+An unchanged preview poll now advances the snapshot-ordering watermark without rebuilding the HUD. The match browser test verifies DOM stability across that poll, then repeats the authorized search and reconnect checks. The longer visual regression initially timed out waiting for the Round 1 HUD. After the poll fix, the six-seat Chromium rerun passed in 129 seconds. It verified mobile movement, generator operation, all four restorations, the powered hatch, a Survivor escape, and reconnect before match completion.
+
+## Review priorities
+
+- Profile the actual gameplay and Lab on a representative phone and desktop GPU. Review frame pacing before increasing particle or dynamic light budgets.
+- Approve or refine the authored FX in context. Use the timeline export for Sam's final camera-facing placement, fire contact, impact timing, and audio levels.
+- Supply compatible production rigs for the established characters when skeletal match animations are approved.
+- Connect Sam’s timeline to an approved, recipient-filtered burn event and persistent charred state when those gameplay definitions exist.

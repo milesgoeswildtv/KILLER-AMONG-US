@@ -211,6 +211,10 @@ test('a real Lockdown match plays a searched-container cue only for the searchin
   actor.on('request', request => requested.push(new URL(request.url()).pathname));
   await actor.goto(origin + '/?lobby=' + create.code);
   await actor.locator('canvas[data-presentation="preview"]').waitFor({ timeout: 90_000 });
+  await actor.evaluate(() => { window.fxTestHud = document.querySelector('.game-clock h2'); });
+  await actor.waitForResponse(response => response.request().method() === 'GET' &&
+    new URL(response.url()).pathname === '/api/lobbies/' + create.code && response.ok());
+  assert.equal(await actor.evaluate(() => window.fxTestHud === document.querySelector('.game-clock h2')), true);
   await actor.getByText('Menu', { exact: true }).tap();
   await actor.getByRole('button', { name: 'Enable FX audio' }).tap();
   await actor.getByRole('button', { name: 'Mute FX audio' }).waitFor();
