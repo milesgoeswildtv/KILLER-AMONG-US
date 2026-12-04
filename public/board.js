@@ -66,6 +66,7 @@ function signal(className) {
 export class Board {
   constructor(view, move, { presentationPreview = false } = {}) {
     this.map = view.map;
+    this.concurrent = view.rulesVersion === 3;
     this.move = move;
     this.camera = new BoardCamera(this.map);
     this.motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -84,7 +85,7 @@ export class Board {
     this.distressArrow = el('span', { class: 'distress-arrow', 'aria-hidden': 'true' }, '↑');
     this.distress = el('div', { class: 'board-distress', role: 'status', hidden: true },
       this.distressArrow, el('span'));
-    this.stage = el('div', { class: 'stage', 'aria-label': 'Navigable Headquarters board' }, canvas, this.hits, this.sprites,
+    this.stage = el('div', { class: 'stage' + (this.concurrent ? ' concurrent-board' : ''), 'aria-label': 'Navigable Headquarters board' }, canvas, this.hits, this.sprites,
       this.curtain, this.distress,
       el('div', { class: 'board-alerts' }, this.lightActivation.node, this.lightExposure.node, this.infrastructure.node));
     this.scene = new BoardScene(this.map, canvas, () => {
@@ -191,11 +192,21 @@ export class Board {
   update(view) {
     const previous = this.view;
     this.view = view;
+    this.clockOffset = view.clock ? view.clock.now - performance.now() : 0;
     const cues = this.matchFX?.update(view, performance.now()) ?? [];
     for (const { key, asset, position } of cues) this.fx?.playCue(key, asset, position);
+    if (this.concurrent && previous) {
+      const previousSerial = previous.me.trace.at(-1)?.serial ?? 0;
+      const path = view.me.trace.filter(step => step.serial > previousSerial);
+      if (path.length && path[0].serial === previousSerial + 1 && !this.motion.matches) {
+        if (this.walk && this.walk.steps.length < 24) this.walk.steps.push(...path.map(step => cellCenter(step.tile)));
+        else if (this.walk) this.finishWalk();
+        else this.animate({ from: previous.me.position, path: path.map(step => step.tile) });
+      } else if (previous.me.position !== view.me.position) this.finishWalk();
+    }
     this.hatch.hidden = !view.hatch;
     this.status.textContent = view.routing ? 'Doors ' + view.routing + ' · Passages ' + (view.passageOpen ? 'open' : 'locked') : '';
-    const traps = view.active ? view.me.traps ?? [] : [];
+    const traps = view.active || this.concurrent ? view.me.traps ?? [] : [];
     const trapSignature = traps.join(';');
     if (trapSignature !== this.trapSignature) {
       this.trapSignature = trapSignature;
@@ -204,27 +215,29 @@ export class Board {
       }));
       this.trapLayer.replaceChildren(...this.trapMarkers.map(marker => marker.node));
     }
-    const containers = view.me.containers ?? [];
+    const containers = this.concurrent ? view.markers ?? [] : view.me.containers ?? [];
     const containerSignature = JSON.stringify(containers);
     if (this.containerSignature !== containerSignature) {
       this.containerSignature = containerSignature;
       this.containerMarkers = containers.map(({ tile, label, searched }) => ({
         point: cellCenter(tile),
         node: el('span', { class: 'container-marker' + (searched ? ' searched' : ''),
-          title: searched ? label + ' · Searched' : label }, searched ? '✓' : '◇'),
+          title: searched ? label + ' · Searched' : label },
+        searched ? '✓' : this.concurrent && (label.startsWith('Escape ') || label.endsWith('generator')) ? label : '◇'),
       }));
       this.containerLayer.replaceChildren(...this.containerMarkers.map(marker => marker.node));
     }
     const call = view.me.distress?.at(-1);
     this.distressDirection = DISTRESS_BEARINGS.get(call?.direction);
-    this.distress.hidden = !this.distressDirection;
-    const distressText = this.distressDirection ? 'Distress · ' + call.direction : '';
+    this.distress.hidden = !call;
+    this.distressArrow.hidden = !this.distressDirection;
+    const distressText = call ? 'Distress · ' + call.direction : '';
     if (this.distress.lastChild.textContent !== distressText) this.distress.lastChild.textContent = distressText;
     this.status.title = this.status.textContent;
     const { lights } = view;
     const wing = lights?.wing === 'WEST' ? 'West Wing' : 'East Wing';
     const turns = lights?.turnsRemaining;
-    this.floodStatus.textContent = lights
+    this.floodStatus.textContent = !this.concurrent && lights
       ? `Flood Lights · ${wing} · ${turns} ${turns === 1 ? 'turn' : 'turns'} left`
       : '';
     this.lightActivation.update(lights?.activation, `FLOOD LIGHTS ACTIVATED · ${wing}`);
@@ -232,14 +245,17 @@ export class Board {
     if (previous) {
       const revealed = view.phase === 'reveal' && previous.phase !== 'reveal'
         ? view.players.find(player => player.id === view.me.reveal?.killer) : null;
-      const event = revealed ? `KILLER REVEALED · ${revealed.character}`
+      const event = this.concurrent && view.status !== previous.status && view.revealedKiller ?
+        'LØCKDØWN · ' + view.players.find(player => player.id === view.revealedKiller).character :
+        this.concurrent && view.shutdown && !previous.shutdown ? 'AUXILIARY CIRCUITS SHUT DOWN' : revealed ? `KILLER REVEALED · ${revealed.character}`
         : view.phase === 'discussion' && previous.phase === 'turn' ? 'CASE CONFERENCE'
         : view.routing !== previous.routing ? `DOORS REROUTED · ${view.routing}`
           : view.passageOpen !== previous.passageOpen ? `SECRET PASSAGES ${view.passageOpen ? 'OPEN' : 'LOCKED'}` : null;
       if (event) this.infrastructure.update({ id: view.epoch + event, remainingMs: 2800 }, event);
     }
-    const keys = Object.keys(view.me.routes);
-    const signature = JSON.stringify(view.me.routes);
+    const routes = view.me.routes ?? view.me.destinations;
+    const keys = Object.keys(routes);
+    const signature = JSON.stringify(routes);
     if (signature !== this.routeSignature) {
       this.routeSignature = signature;
       this.route = [];
@@ -247,7 +263,7 @@ export class Board {
       this.hits.replaceChildren(...keys.map(key => {
         const [x, y] = cellCenter(key);
         const target = el('span', { class: 'tile target', 'data-tile': key,
-          title: (this.roomAt(key) ?? 'Corridor') + ' · ' + view.me.routes[key].length + ' spaces' });
+          title: (this.roomAt(key) ?? 'Corridor') + ' · ' + (this.concurrent ? routes[key] + ' MP' : routes[key].length + ' spaces') });
         target.style.left = (x - 0.5) * HIT_SIZE + 'px';
         target.style.top = (y - 0.5) * HIT_SIZE + 'px';
         return target;
@@ -287,6 +303,7 @@ export class Board {
         this.markers.set(player.id, marker);
         this.sprites.append(node);
       }
+      marker.node.classList.toggle('interacting', Boolean(player.interacting));
       marker.node.classList.toggle('exposed', litTiles.has(player.position));
       const index = stacks.get(player.position) ?? 0;
       stacks.set(player.position, index + 1);
@@ -348,14 +365,17 @@ export class Board {
       this.distressArrow.style.rotate = Math.atan2(a * x + c * z, -b * x - d * z) + 'rad';
     }
     this.curtain.style.opacity = pose?.curtain ?? 0;
-    const walking = this.stage.classList.contains('walking');
+    const walking = !this.concurrent && this.stage.classList.contains('walking');
     const lightTime = this.motion.matches ? 0 : Math.floor(now / LANTERN_TICK) * LANTERN_TICK;
     const effectsReady = this.fx && !this.fx.disposed;
     const effectFrame = effectsReady && (pose || this.matchFX.events.size) && now - (this.lastFXFrame ?? 0) >= 1000 / this.fx.limits.frameRate;
     if (pose?.heading) {
       this.lanternHeading = this.lanternHeading.map((value, axis) => value + (pose.heading[axis] - value) * 0.23);
     }
-    if (changed || pose || effectFrame || this.sceneDirty || this.drawnView !== this.view || this.drawnLightTime !== lightTime ||
+    const serverTime = now + this.clockOffset;
+    const gateMotion = !this.motion.matches && this.view.gates?.some(gate =>
+      ['opening', 'closing'].includes(gate.state) && serverTime <= gate.until);
+    if (changed || pose || gateMotion || effectFrame || this.sceneDirty || this.drawnView !== this.view || this.drawnLightTime !== lightTime ||
         this.drawnRoute !== this.route || this.drawnWalking !== walking) {
       const units = [...this.markers].map(([id, marker]) => {
         const moving = marker.mine && pose;
@@ -363,18 +383,20 @@ export class Board {
         return { id, character: marker.character, mine: marker.mine, x, z, lift: moving ? (pose.lift ?? 0) : 0,
           artwork: marker.artwork?.complete && marker.artwork.naturalWidth ? marker.artwork : null,
           heading: marker.mine && pose?.heading ? this.lanternHeading : marker.heading,
-          downed: marker.mine && this.view.me.status === 'downed' };
+          downed: marker.mine ? this.view.me.status === 'downed' : Boolean(this.view.players.find(player => player.id === id)?.downed) };
       });
       const presentation = effectsReady && this.matchFX.frame(point, pose, this.walk?.started, now);
       if (presentation) this.lastFXFrame = now;
       this.worldUnits = this.scene.draw(camera, this.view, this.route, walking, point, this.lanternHeading, lightTime,
-        { subject: point, units, presentation });
+        { subject: point, units, presentation, gateMotion, serverTime,
+          markers: this.view.markers?.filter(marker => ['Underbelly access', 'Access ladder', 'Emergency egress'].includes(marker.label)) });
       this.sceneDirty = false;
       this.drawnView = this.view;
       this.drawnLightTime = lightTime;
       this.drawnRoute = this.route;
       this.drawnWalking = walking;
     }
+    if (gateMotion) this.invalidate();
     if (this.view.hatch) at(this.hatch, ...camera.point(...cellCenter(this.view.hatch.tile), 0.08));
     for (const markers of [this.trapMarkers, this.containerMarkers]) {
       for (const marker of markers) at(marker.node, ...camera.point(...marker.point, 0.08));
@@ -392,7 +414,7 @@ export class Board {
   showRoute(key) {
     if (key === this.hotTile) return;
     this.hotTile = key;
-    this.route = this.view.me.routes[key] ?? [];
+    this.route = this.concurrent ? (key ? [key] : []) : this.view.me.routes[key] ?? [];
     this.invalidate();
   }
 
@@ -453,18 +475,21 @@ export class Board {
   }
 
   tileAt(point) {
-    if (!this.renderedCamera || this.stage.classList.contains('walking') ||
+    if (!this.renderedCamera || (!this.concurrent && this.stage.classList.contains('walking')) ||
         point[0] < 0 || point[1] < 0 || point[0] >= this.camera.width || point[1] >= this.camera.height) return null;
     const [x, y] = this.renderedCamera.ground(...point);
     const key = `${Math.floor(x) + 1},${Math.floor(y) + 1}`;
-    return Object.hasOwn(this.view.me.routes, key) ? key : null;
+    return Object.hasOwn(this.view.me.routes ?? this.view.me.destinations, key) ? key : null;
   }
 
   bindPicking() {
     this.stage.addEventListener('pointerdown', event => {
       if (event.button !== 0) return;
       if (!this.pointers.size) this.dragged = false;
-      this.pointers.set(event.pointerId, this.localPoint(event));
+      const point = this.localPoint(event);
+      const tile = event.target.closest('.tile.target');
+      const target = this.concurrent && tile && this.hits.contains(tile) ? tile.dataset.tile : this.tileAt(point);
+      this.pointers.set(event.pointerId, { point, target });
       if (this.pointers.size > 1) this.dragged = true;
       this.stage.setPointerCapture(event.pointerId);
     });
@@ -472,7 +497,7 @@ export class Board {
       const point = this.localPoint(event);
       const start = this.pointers.get(event.pointerId);
       if (start) {
-        if (Math.hypot(point[0] - start[0], point[1] - start[1]) >= DRAG_THRESHOLD) {
+        if (Math.hypot(point[0] - start.point[0], point[1] - start.point[1]) >= DRAG_THRESHOLD) {
           this.dragged = true;
           this.showRoute(null);
         }
@@ -485,9 +510,9 @@ export class Board {
       this.pointers.delete(event.pointerId);
       if (!start || this.dragged) return;
       const point = this.localPoint(event);
-      if (Math.hypot(point[0] - start[0], point[1] - start[1]) >= DRAG_THRESHOLD) return;
-      const key = this.tileAt(point);
-      if (key) this.move(key);
+      if (Math.hypot(point[0] - start.point[0], point[1] - start.point[1]) >= DRAG_THRESHOLD) return;
+      const key = this.concurrent ? start.target : this.tileAt(point);
+      if (key && Object.hasOwn(this.view.me.routes ?? this.view.me.destinations, key)) this.move(key);
     });
     this.stage.addEventListener('pointercancel', event => this.pointers.delete(event.pointerId));
     this.stage.addEventListener('lostpointercapture', event => this.pointers.delete(event.pointerId));

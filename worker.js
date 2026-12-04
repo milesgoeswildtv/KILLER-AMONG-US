@@ -8,6 +8,9 @@ import { authenticate, authStorage, isLocal, localLogin, logout } from './server
 import { handleNetworkOAuth, json, oauthAvailable } from './server/network-oauth.js';
 import { applyAction, createMatch, GameError, joinMatch, viewMatch } from './server/match.js';
 import { randomInt } from './server/random.js';
+import { concurrentBoard } from './server/lockdown/concurrent/geometry.js';
+import { concurrentConfig, apply as applyConcurrent, view as viewConcurrent } from './server/lockdown/concurrent/match.js';
+import { advance as advanceConcurrent, alarmAt as concurrentAlarmAt } from './server/lockdown/concurrent/lifecycle.js';
 import { handlePieceSettings, piecePlayerId, pieceRegistry } from './server/pieces.js';
 import { LOCKDOWN, LOCKDOWN_V2 } from './server/lockdown/config.js';
 import { applyLockdownAction, viewLockdown } from './server/lockdown/match.js';
@@ -28,7 +31,11 @@ const route = /^\/api\/lobbies\/([A-HJ-NP-Z2-9]{6})(?:\/(join|action))?$/i;
 const deduction = { advance: advanceMatch, alarmAt: matchAlarmAt, apply: applyAction, view: viewMatch };
 const lockdown = { advance: advanceLockdown, alarmAt: lockdownAlarmAt, apply: applyLockdownAction, view: viewLockdown };
 
+const concurrent = { config: concurrentConfig, advance: advanceConcurrent, alarmAt: concurrentAlarmAt,
+  apply: applyConcurrent, view: viewConcurrent };
+
 function matchEngine(record, env) {
+  if (record.local && record.mode === 'lockdown-v3') return concurrent;
   if (record.local && record.mode === 'lockdown-v2') return { ...lockdown, config: LOCKDOWN_V2 };
   if (record.local && record.mode === 'lockdown') return { ...lockdown, config: LOCKDOWN };
   return { ...deduction, config: gameConfig(record.local, env.HOSTED_PLAYTEST === 'true') };
@@ -68,7 +75,7 @@ async function commandBody(req) {
 
 async function handleAPI(req, env, url) {
   const local = isLocal(url, env);
-  const mode = !local ? 'deduction' : env.LOCKDOWN_V2_PLAYTEST === 'true' ? 'lockdown-v2' :
+  const mode = !local ? 'deduction' : env.LOCKDOWN_V3_PLAYTEST === 'true' ? 'lockdown-v3' : env.LOCKDOWN_V2_PLAYTEST === 'true' ? 'lockdown-v2' :
     env.LOCKDOWN_PLAYTEST === 'true' ? 'lockdown' : 'deduction';
   const { config } = matchEngine({ local, mode }, env);
   const prefix = !local ? 'release' : mode === 'deduction' ? 'local' : `local:${mode}`;
@@ -82,7 +89,7 @@ async function handleAPI(req, env, url) {
       player: player ? { name: player.name } : null, local, playable: Boolean(config), provisional: Boolean(config && !config.approved),
       networkAvailable: oauthAvailable(env, url.origin),
       ...(mode !== 'deduction' && { mode: 'lockdown', rulesVersion: config.revision ?? 1 }),
-      ...(local && mode === 'lockdown-v2' && env.FX_LAB === 'true' && { presentationPreview: true }),
+      ...(local && ['lockdown-v2', 'lockdown-v3'].includes(mode) && env.FX_LAB === 'true' && { presentationPreview: true }),
     });
   }
   if (url.pathname === '/api/auth/local' && req.method === 'POST') return localLogin(req, env);
@@ -161,6 +168,7 @@ export class GameRoom extends DurableObject {
   }
 
   boardFor(state, config) {
+    if (config.revision === 3) return concurrentBoard;
     const map = mapForMatch(state, config.map);
     if (!this.boards.has(map.id)) this.boards.set(map.id, makeBoard(map));
     return this.boards.get(map.id);
@@ -203,13 +211,19 @@ export class GameRoom extends DurableObject {
     const previousAlarm = engine.alarmAt(state, config);
     let changed = engine.advance(state, config, board, now);
     try {
-      if (action === 'join') changed = joinMatch(state, identity) || changed;
+      if (action === 'join') changed = joinMatch(state, identity, config.seats) || changed;
       if (action === 'action') {
-        engine.apply(state, identity.subject, command, config, board, now, { equipped });
+        if (config.revision === 3) {
+          // A rejected command must preserve clock work without persisting any
+          // partial interaction. No awaits between read, validation and commit.
+          const staged = structuredClone(state);
+          engine.apply(staged, identity.subject, command, config, board, now, { equipped });
+          record.state = staged;
+        } else engine.apply(state, identity.subject, command, config, board, now, { equipped });
         changed = true;
       }
       const left = action === 'action' && command.action === 'leave';
-      const data = left ? { left: true } : engine.view(state, identity, config, board, now);
+      const data = left ? { left: true } : engine.view(record.state, identity, config, board, now);
       // Timestamp each projection, including polls with no changes. This
       // orders snapshots without exposing when any other seat performed an action.
       if (!left && local && record.mode === 'lockdown-v2' && this.env.FX_LAB === 'true') data.fxObservedAt = now;

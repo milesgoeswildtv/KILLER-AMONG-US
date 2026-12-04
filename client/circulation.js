@@ -248,9 +248,10 @@ export function staticPracticalField(map) {
     ['workshop',1,0,red,.59], ['back',-1,1,red,.53],
   ];
   for (const [id,x,z,color,intensity] of roomPools) {
+    if (!map.rooms[id]) continue;
     const [col,row,w,d] = map.rooms[id];
     pool(col-1+w/2+x*(w/2+.35),row-1+d/2+z*(d/2-.2),1.65,color,intensity);
   }
-  for (const [, , x, z] of Object.values(map.doors.casino).flat()) pool(x-.5,z-.5,1.02,amber,.58);
+  for (const [, , x, z] of Object.values(map.doors.casino ?? {}).flat()) pool(x-.5,z-.5,1.02,amber,.58);
   return new CanvasTexture(sheet);
 }

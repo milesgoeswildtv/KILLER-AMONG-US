@@ -39,11 +39,13 @@ export function gameplayShell(board, dossier, actions, navigation) {
 
 export function updateGameplayShell(shell, view, displayedUser, room) {
   const active = view.active === view.me.id;
-  const turnText = view.phase === 'turn' ? active ? 'Your turn' :
+  const concurrent = view.rulesVersion === 3;
+  const turnText = concurrent && view.phase === 'playing' ?
+    ({ pre: 'Pre-Lockdown', survivor: 'Survivor advantage', killer: 'Killer advantage' })[view.status] : view.phase === 'turn' ? active ? 'Your turn' :
     view.active ? displayedUser(view.active) + '’s turn' : 'Waiting' :
     ({ discussion: 'Discussion', testimony: 'Testimony', voting: 'Voting',
       reveal: 'Reveal ceremony', finished: 'Match complete' })[view.phase] ?? view.phase;
-  const global = view.power ? `Power ${view.power.percent}%` :
+  const global = concurrent ? `Power ${(view.lights?.powered.length ?? 0) * 25}% · ${view.me.floor}` : view.power ? `Power ${view.power.percent}%` :
     `Doors ${view.routing ?? 'A'}${view.lights ? ' · Flood Lights active' : ''}`;
   shell.mode.textContent = view.mode === 'lockdown' ? 'Lockdown' : 'The investigation';
   shell.match.replaceChildren(
@@ -52,22 +54,24 @@ export function updateGameplayShell(shell, view, displayedUser, room) {
   shell.turn.hidden = !view.deadline;
 
   const me = view.me;
-  const health = me.status === 'downed' ? `Downed · ${me.downedRemaining} left` :
+  const health = concurrent ? (me.status === 'active' ? `${me.hp}/${me.maxHP} HP` : me.status) : me.status === 'downed' ? `Downed · ${me.downedRemaining} left` :
     me.status === 'dead' || me.status === 'escaped' ? me.status :
       me.hp != null ? `${me.hp}/${me.maxHp} HP` : null;
   const movement = active && (me.remaining ?? me.die)
     ? `${me.remaining ?? me.die} move` : null;
   shell.identity.replaceChildren(el('strong', {}, me.character),
-    el('span', { title: room ?? 'Corridor' }, [me.role, health, movement].filter(Boolean).join(' · ')));
-  shell.secondary.querySelector('summary').textContent = view.power ? 'Objectives' : 'Case files';
+    el('span', { title: room ?? 'Corridor' }, [me.role, health, movement].filter(Boolean).join(' · ')),
+    concurrent && me.downed ? el('time', { 'data-concurrent-downed': true, class: 'muted' }) : null);
+  shell.secondary.querySelector('summary').textContent = concurrent || view.power ? 'Objectives' : 'Case files';
 
-  const key = JSON.stringify([view.active, view.players.map(({ id, character, name, bot }) => [id, character, name, bot])]);
+  const key = JSON.stringify([view.active, view.revealedKiller, view.players.map(({ id, character, name, bot }) => [id, character, name, bot])]);
   if (key === shell.portraitKey) return;
   shell.portraitKey = key;
   shell.portraits.replaceChildren(...view.players.map(player => {
     const character = suspects.find(suspect => suspect.name === player.character);
-    return el('span', { class: 'game-portrait' + (view.active === player.id ? ' current' : ''),
-      'aria-label': displayedUser(player.id), title: displayedUser(player.id) },
+    return el('span', { class: 'game-portrait' + (view.active === player.id ? ' current' : '') +
+        (view.revealedKiller === player.id ? ' identified-killer' : ''),
+      'aria-label': displayedUser(player.id), title: displayedUser(player.id) + (view.revealedKiller === player.id ? ' · Killer' : '') },
       character ? el('img', { src: character.cover, alt: '' }) : displayedUser(player.id).slice(0, 1));
   }));
 }
@@ -92,7 +96,7 @@ export function layoutGameActions(content, previous) {
         optional = false;
       }
       else more.push(node);
-    } else if (node.matches('.move-form')) quick.push(node);
+    } else if (node.matches('.move-form,.resource-summary')) quick.push(node);
     else if (node.matches('.die-result,.movement-die')) {
       node.classList.add('game-die-result');
       quick.push(node);
