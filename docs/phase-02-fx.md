@@ -92,3 +92,20 @@ An unchanged preview poll now advances the snapshot-ordering watermark without r
 - Approve or refine the authored FX in context. Use the timeline export for Sam's final camera-facing placement, fire contact, impact timing, and audio levels.
 - Supply compatible production rigs for the established characters when skeletal match animations are approved.
 - Connect Sam’s timeline to an approved, recipient-filtered burn event and persistent charred state when those gameplay definitions exist.
+
+## Rendering follow-up
+
+The FX Lab now offers **Adaptive** and **Full quality** resolution. Adaptive playback lowers only the WebGL backing resolution when the measured frame interval repeatedly misses the selected quality tier's budget. The viewport, 30° camera projection, scene geometry, animation clock, and effect authorization stay fixed. Full quality uses the tier's regular resolution at any time for visual inspection.
+
+The renderer also leaves parked point and spot lights out of the scene's light list. Active lights still use the existing pool, and unused slots leave the light list when an effect ends. The HQ renderer skips its transparent route and Flood Light plane on frames with no tiles to mark.
+
+Controlled Chromium 156 SwiftShader samples used the gameplay camera, steam and two additional effect layers.
+
+| Test | Regular raster | Adaptive raster |
+| --- | --- | --- |
+| Desktop standard, 1440 × 900 browser viewport | 0.3 FPS at 1104 × 681 on the deployed Phase 02 build | 0.7–0.8 FPS at 552 × 341 |
+| Emulated portrait low, 390 × 844 browser viewport | 0.8 FPS at 390 × 456 in the initial window | 2.2–3.8 FPS at 195 × 228 |
+
+The results remain below the production target on software rendering. Desktop and phone GPU measurements remain open. The texture estimate stayed at 8 MiB for this comparison and the scene geometry stayed fixed. The empty-plane optimization removed one draw call and two triangles. The before-and-after logs retain each sampled window, including the resize transition.
+
+The follow-up passed 81 unit tests and a Wrangler dry run. Chromium verified that the Lab releases idle light slots, renders point and spot cues, adapts its backing resolution, and restores full quality without moving the viewport. The desktop and portrait HQ regression passed for darkness, exact spotlight tiles, door routing, board rotation, movement, and fallback rendering.

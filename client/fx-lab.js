@@ -4,7 +4,8 @@ import { EXPANDED_MAP } from '../server/maps.js';
 import { BoardCamera, projection } from '../public/board-camera.js';
 import { BoardLighting } from '../public/board-lighting.js';
 import { boardEdges, drawBoardHighlights } from '../public/board-scene.js';
-import { APPROVALS, parsePreset, presentationSettings, QUALITY } from '../public/fx/registry.js';
+import { APPROVALS, parsePreset, presentationSettings } from '../public/fx/registry.js';
+import { PreviewFrameBudget } from '../public/fx/frame-budget.js';
 import { el } from '../public/ui.js';
 import { objectStates } from './fx/objects.js';
 
@@ -16,6 +17,7 @@ const edges = boardEdges(map);
 const lighting = new BoardLighting(map, edges);
 const camera = new BoardCamera(map);
 const session = new AbortController();
+const frameBudget = new PreviewFrameBudget();
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const room = [18.5, 16.5];
 const corridor = [4.5, 10.5];
@@ -34,7 +36,7 @@ const controls = {
   distance: ['Audio distance', .4, 12, .1], fade: ['Animation blend', 0, 1, .01],
 };
 const measures = {
-  fps: 'FPS', frame: 'Frame time', cpu: 'Render CPU', calls: 'Draw calls', triangles: 'Triangles', particles: 'Particles',
+  fps: 'FPS', frame: 'Frame time', cpu: 'Render CPU', resolution: 'Resolution', calls: 'Draw calls', triangles: 'Triangles', particles: 'Particles',
   lights: 'Lights', animations: 'Animations', audio: 'Audio', textures: 'FX textures', instances: 'Instances',
 };
 const metricValues = {};
@@ -239,7 +241,9 @@ function draw(now) {
   const { point, destination, lit, mode } = environment();
   const { width, height } = canvas.getBoundingClientRect();
   if (!width || !height) return;
-  const ratio = Math.min(devicePixelRatio || 1, presentation.limits.pixelRatio);
+  const autoResolution = dom('resolution').value === 'auto';
+  const qualityScale = autoResolution ? frameBudget.scale : 1;
+  const ratio = Math.min(devicePixelRatio || 1, presentation.limits.pixelRatio) * qualityScale;
   const pixelsX = Math.round(width * ratio);
   const pixelsY = Math.round(height * ratio);
   camera.resize(width, height);
@@ -271,8 +275,10 @@ function draw(now) {
       const frameTime = (now - measuredAt) / frames;
       lastPerformance = { fps: (1000 / frameTime).toFixed(1), frame: frameTime.toFixed(1) + ' ms',
         cpu: (durationTotal / frames).toFixed(1) + ' ms' };
+      if (autoResolution) frameBudget.observe(frameTime, presentation.limits.frameRate);
     }
-    const metrics = { ...lastPerformance, ...numbers, textures: ((textures ?? 0) / 1048576).toFixed(1) + ' MiB' };
+    const metrics = { ...lastPerformance, ...numbers, resolution: `${pixelsX}×${pixelsY}`,
+      textures: ((textures ?? 0) / 1048576).toFixed(1) + ' MiB' };
     for (const [key, value] of Object.entries(metrics)) if (metricValues[key]) metricValues[key].textContent = value;
     measuredAt = now;
     frames = 0;
@@ -316,6 +322,13 @@ function connectControls() {
   dom('ambience').onchange = invalidate;
   dom('quality').onchange = () => {
     presentation.setTier(dom('quality').value);
+    frameBudget.reset();
+    measuredAt = 0;
+    invalidate();
+  };
+  dom('resolution').onchange = () => {
+    frameBudget.reset();
+    measuredAt = 0;
     invalidate();
   };
   dom('loose').onchange = () => {
