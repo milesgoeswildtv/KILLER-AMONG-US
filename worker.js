@@ -10,7 +10,7 @@ import { applyAction, createMatch, GameError, joinMatch, viewMatch } from './ser
 import { randomInt } from './server/random.js';
 import { concurrentBoard } from './server/lockdown/concurrent/geometry.js';
 import { concurrentConfig, apply as applyConcurrent, view as viewConcurrent } from './server/lockdown/concurrent/match.js';
-import { advance as advanceConcurrent, alarmAt as concurrentAlarmAt } from './server/lockdown/concurrent/lifecycle.js';
+import { advanceWithBots as advanceConcurrent, botMatchAlarmAt as concurrentAlarmAt } from './server/lockdown/concurrent/bots.js';
 import { handlePieceSettings, piecePlayerId, pieceRegistry } from './server/pieces.js';
 import { LOCKDOWN, LOCKDOWN_V2 } from './server/lockdown/config.js';
 import { applyLockdownAction, viewLockdown } from './server/lockdown/match.js';

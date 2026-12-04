@@ -189,13 +189,13 @@ function renderLobby() {
         el('strong', {}, view.code)), button('Copy code', () => copyCode(view.code))),
       el('h2', {}, 'Players ', el('small', {}, view.players.length + ' / ' + capacity)),
       roster(view.players),
-      el('p', { class: 'muted' }, view.rulesVersion === 3 ? 'Share the lobby code. All six players must be ready.' :
+      el('p', { class: 'muted' }, view.rulesVersion === 3 ? 'Invite players or fill empty seats with bots. All six seats must be ready.' :
         'Share the lobby code. The host can start once six to eight players are ready.'),
       el('div', { class: 'actions' }, button(ready ? 'Unready' : 'Ready up', () => send('ready', { ready: !ready }), 'button'),
         view.me.host ? button('Start match', () => send('start'), 'button primary', !readyToStart) : null,
         button('Leave lobby', () => send('leave'), 'text-button')),
       view.me.host && view.bots ? el('div', { class: 'actions bot-actions' },
-        view.players.length < 6 ? button('Fill with bots', () => send('fillBots')) : null,
+        view.players.length < (view.capacity ?? 6) ? button('Fill with bots', () => send('fillBots')) : null,
         view.players.some(p => p.bot) ? button('Remove bots', () => send('removeBots'), 'text-button') : null) : null),
     el('div', { class: 'lobby-art', 'aria-hidden': 'true' })));
 }

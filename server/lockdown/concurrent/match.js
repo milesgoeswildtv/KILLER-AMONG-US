@@ -431,7 +431,7 @@ export function view(state, identity, config, board, now = Date.now()) {
       { position: seat.position, piece: seat.piece, downed: downed(seat),
         ...(seat.gesture?.tile === seat.position && seat.gesture.until > now && { interacting: true }) }),
   }));
-  const data = { ...matchEnvelope(state, player, config, seats), mode: 'lockdown', rulesVersion: 3, bots: false, capacity: config.seats };
+  const data = { ...matchEnvelope(state, player, config, seats), mode: 'lockdown', rulesVersion: 3, bots: config.bots, capacity: config.seats };
   if (state.phase === 'lobby') return data;
   const hasRadio = observing && owns(state, player, 'walkie');
   const hasNotes = observing && owns(state, player, 'notepad');

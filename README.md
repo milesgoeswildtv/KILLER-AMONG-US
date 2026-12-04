@@ -4,7 +4,7 @@ A multiplayer investigation game set inside Full Tilt Headquarters. Six to eight
 
 ## Play the concurrent Lockdown development build
 
-Run `npm ci` and `npm run dev:lockdown:v3 -- --port 3011`, then open `http://127.0.0.1:3011` in six independent browser profiles. Start a lobby after all six players are ready. Move with MP, use AP on contextual actions, and restore power to open extraction. See the [Phase 01–05 implementation report](docs/lockdown-concurrent.md) for rules, navigation diagrams and verification commands.
+Run `npm ci` and `npm run dev:lockdown:v3 -- --port 3011`, then open `http://127.0.0.1:3011` and create a lobby. Invite other players or use **Fill with bots** to take the remaining seats. Start after all six seats are ready. Move with MP, use AP on contextual actions, and restore power to open extraction. See the [Phase 01–05 implementation report](docs/lockdown-concurrent.md) for rules, navigation diagrams and verification commands.
 
 The previous local playtests remain available through `npm run dev:lockdown` and `npm run dev:lockdown:v2`. Their rules and outstanding design decisions are documented in [Lockdown](docs/LOCKDOWN.md) and [Lockdown Protocol v2](docs/LOCKDOWN_V2.md).
 
