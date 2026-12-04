@@ -1,4 +1,5 @@
 import { Board } from './board.js';
+import { concurrentControls, formatTime, renderNetwork } from './concurrent-lockdown.js';
 import { gameplayShell, layoutGameActions, updateGameplayShell } from './gameplay-shell.js';
 import { Casebook } from './casebook.js';
 import { movementDie } from './die.js';
@@ -102,7 +103,7 @@ async function signOut() {
 
 function home() {
   const localNotice = session?.provisional ? el('p', { class: 'local-notice' },
-    session.mode === 'lockdown' ? (session.rulesVersion === 2 ? 'Local Lockdown Protocol v2 playtest.' :
+    session.mode === 'lockdown' ? (session.rulesVersion === 3 ? (session.local ? 'Local concurrent Lockdown playtest.' : 'Hosted concurrent Lockdown playtest.') : session.rulesVersion === 2 ? 'Local Lockdown Protocol v2 playtest.' :
       'Local Lockdown playtest · provisional survival rules.') :
       session.local ? 'Local playtest · provisional layout and filing rules.' : 'Hosted playtest · provisional layout and filing rules.') : null;
   let actions;
@@ -140,7 +141,7 @@ function home() {
       el('p', { class: 'intro' }, session?.mode === 'lockdown' ? 'Restore the power. Trust nobody. Get out alive.' :
         'Search the headquarters, build your case, and expose the killer before they cover their tracks.'),
       actions, localNotice,
-      el('div', { class: 'opening-meta' }, el('span', {}, '6–8 PLAYERS'), el('span', {}, 'ONE HIDDEN KILLER'))),
+      el('div', { class: 'opening-meta' }, el('span', {}, session?.rulesVersion === 3 ? '6 PLAYERS' : '6–8 PLAYERS'), el('span', {}, 'ONE HIDDEN KILLER'))),
     el('div', { class: 'opening-art', 'aria-hidden': 'true' })));
 }
 
@@ -178,6 +179,7 @@ function roster(players) {
 function renderLobby() {
   clearBoard();
   const ready = view.players.find(player => player.id === view.me.id).ready;
+  const capacity = view.capacity ?? 8;
   const readyToStart = view.players.length >= 6 && view.players.every(p => p.ready);
   app.replaceChildren(el('div', { class: 'lobby-layout' },
     el('section', { class: 'panel lobby' },
@@ -185,9 +187,10 @@ function renderLobby() {
       el('h1', {}, view.mode === 'lockdown' ? 'Lockdown lobby' : 'Case lobby'),
       el('div', { class: 'lobby-code' }, el('div', {}, el('span', { class: 'kicker' }, 'LOBBY CODE'),
         el('strong', {}, view.code)), button('Copy code', () => copyCode(view.code))),
-      el('h2', {}, 'Players ', el('small', {}, view.players.length + ' / 8')),
+      el('h2', {}, 'Players ', el('small', {}, view.players.length + ' / ' + capacity)),
       roster(view.players),
-      el('p', { class: 'muted' }, 'Share the lobby code. The host can start once six to eight players are ready.'),
+      el('p', { class: 'muted' }, view.rulesVersion === 3 ? 'Share the lobby code. All six players must be ready.' :
+        'Share the lobby code. The host can start once six to eight players are ready.'),
       el('div', { class: 'actions' }, button(ready ? 'Unready' : 'Ready up', () => send('ready', { ready: !ready }), 'button'),
         view.me.host ? button('Start match', () => send('start'), 'button primary', !readyToStart) : null,
         button('Leave lobby', () => send('leave'), 'text-button')),
@@ -199,11 +202,12 @@ function renderLobby() {
 
 function setupDesk() {
   clearBoard();
-  board = new Board(view, to => send('move', { to }), { presentationPreview: session?.presentationPreview === true });
+  board = new Board(view, to => send('move', view.rulesVersion === 3 ? { target: to } : { to }), { presentationPreview: session?.presentationPreview === true });
   const isLockdown = view.mode === 'lockdown';
   if (!isLockdown) casebook = new Casebook();
   desk = {
     matchId: view.matchId,
+    floor: view.me.floor,
     controls: el('section', { class: 'controls game-actions', 'aria-label': 'Match actions' }),
     power: isLockdown ? el('section', { class: 'panel lockdown-power', 'aria-label': 'Headquarters power' }) : null,
   };
@@ -221,10 +225,15 @@ function setupDesk() {
 }
 
 function renderDesk(effect) {
-  if (desk?.matchId !== view.matchId) setupDesk();
+  if (desk?.matchId !== view.matchId || desk?.floor !== view.me.floor) {
+    const orientation = desk?.matchId === view.matchId ? board.camera.heading : null;
+    setupDesk();
+    if (orientation !== null) board.camera.heading = board.camera.angle = orientation;
+  }
   updateGameplayShell(desk.shell, view, displayedUser, board.roomAt(view.me.position));
   board.update(view);
-  if (desk.power) updatePowerPanel(desk.power, view);
+  if (view.rulesVersion === 3) renderNetwork(desk.power, view);
+  else if (desk.power) updatePowerPanel(desk.power, view);
   else casebook.update(view, displayedUser);
   renderControls(effect);
   updateTimer();
@@ -352,13 +361,15 @@ function renderControls(effect) {
   const current = document.activeElement;
   const restore = desk.controls.contains(current) && current.name;
   const draft = Object.fromEntries([...desk.controls.querySelectorAll('input[name], select[name]')].map(node => [node.name, node.value]));
-  const content = view.mode === 'lockdown' ? lockdownControls(view, { send, displayedUser,
+  const content = view.rulesVersion === 3 ? concurrentControls(view, { send, roomAt: key => board.roomAt(key), heading,
+    returnHome: () => returnHome() }) : view.mode === 'lockdown' ? lockdownControls(view, { send, displayedUser,
     roomAt: key => board.roomAt(key), movementForm, heading, returnHome, effect }) :
     view.phase === 'turn' ? turnControls(effect) : view.phase === 'finished' ? resultControls() : conferenceControls(effect);
   const previous = desk.controls.querySelector('.game-context');
   desk.controls.replaceChildren(...layoutGameActions(content.filter(Boolean), previous).filter(Boolean));
   for (const node of desk.controls.querySelectorAll('input[name], select[name]')) {
-    if (Object.hasOwn(draft, node.name)) node.value = draft[node.name];
+    if (Object.hasOwn(draft, node.name) && (node.tagName !== 'SELECT' ||
+      [...node.options].some(option => option.value === draft[node.name]))) node.value = draft[node.name];
     if (restore === node.name) node.focus();
   }
   const chat = desk.controls.querySelector('.chat');
@@ -367,13 +378,42 @@ function renderControls(effect) {
 
 function updateTimer() {
   const timer = $('[data-countdown]');
+  if (timer && view?.clock) {
+    const clock = view.clock;
+    const now = clock.now + performance.now() - clockAcceptedAt;
+    timer.textContent = view.phase === 'finished' ? 'Ended' :
+      `AP/MP ${formatTime(clock.refreshAt - now)}` + (clock.lockoutAt ? ` · Exit ${formatTime(clock.lockoutAt - now)}` : '');
+    timer.title = [
+      'Match ' + formatTime(now - clock.startedAt),
+      clock.graceAt && 'Identification ' + formatTime(clock.graceAt - now),
+      !clock.lockoutAt && 'Natural Lockdown ' + formatTime(clock.naturalAt - now),
+      'Shutdown ' + formatTime(clock.shutdownAt - now),
+      'Absolute Lockout ' + formatTime(clock.absoluteAt - now),
+    ].filter(Boolean).join(' · ');
+    const deadlines = $('[data-concurrent-deadlines]');
+    if (deadlines) deadlines.textContent = timer.title;
+    const downed = $('[data-concurrent-downed]');
+    if (downed && view.me.downUntil) downed.textContent = 'Downed · ' + formatTime(view.me.downUntil - now);
+    return;
+  }
   if (timer && view?.deadline) {
     const seconds = Math.max(0, Math.ceil((view.deadline - Date.now()) / 1000));
     timer.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
   }
 }
 
+let clockAcceptedAt = 0;
 function accept(next, effect) {
+  if (next.clock) {
+    if (view?.matchId === next.matchId && view.clock?.now > next.clock.now) return;
+    clockAcceptedAt = performance.now();
+    const { clock, ...incoming } = next;
+    const { clock: previousClock, ...previous } = view ?? {};
+    if (JSON.stringify(incoming) === JSON.stringify(previous)) {
+      view.clock = clock;
+      return;
+    }
+  }
   if (view && next.fxObservedAt !== undefined) {
     if (view.matchId === next.matchId && view.fxObservedAt > next.fxObservedAt) return;
     const { fxObservedAt, ...incoming } = next;
@@ -418,7 +458,7 @@ async function send(action, params = {}) {
     if (viewGeneration !== generation) return false;
     if (next.left) returnHome();
     else {
-      const travel = action === 'move' ? board.animate(next.me.travel) : null;
+      const travel = action === 'move' && next.rulesVersion !== 3 ? board.animate(next.me.travel) : null;
       accept(next, action);
       await travel;
     }
@@ -437,7 +477,7 @@ async function poll() {
       if (generation === viewGeneration) accept(next);
     }
   } catch (error) { processError(error); }
-  finally { setTimeout(poll, 1100); }
+  finally { setTimeout(poll, view?.rulesVersion === 3 && view.phase === 'playing' ? 350 : 1100); }
 }
 
 async function initialize() {

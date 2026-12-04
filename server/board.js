@@ -25,8 +25,15 @@ export function makeBoard(map) {
     }
   }
   const tiles = new Map();
+  const walkable = map.walkable && new Set(map.walkable);
   for (let y = 2; y < height; y++) {
-    for (let x = 2; x < width; x++) tiles.set(cell(x, y), { x, y, room: rooms.get(cell(x, y)) ?? null });
+    for (let x = 2; x < width; x++) {
+      const key = cell(x, y);
+      if (!walkable || walkable.has(key)) tiles.set(key, { x, y, room: rooms.get(key) ?? null });
+    }
+  }
+  if (walkable && (walkable.size !== tiles.size || [...rooms.keys()].some(key => !tiles.has(key)))) {
+    throw new Error('Invalid walkable tile mask');
   }
   const doorEdges = new Map();
   for (const id of Object.keys(ROOMS)) {
@@ -80,7 +87,7 @@ export function makeBoard(map) {
       const next = cell(tile.x + dx, tile.y + dy);
       if (!tiles.has(next) || walls.has(edge(position, next))) continue;
       const door = doorEdges.get(edge(position, next));
-      if (rooms.get(position) === rooms.get(next) || door === 'both' || door === side) result.push(next);
+      if (rooms.get(position) === rooms.get(next) || door === 'both' || door === side || (door && side === 'all')) result.push(next);
     }
     if (passageOpen && passages[tile.room]) result.push(anchors[passages[tile.room]]);
     return result;
@@ -161,6 +168,7 @@ export function makeBoard(map) {
     anchor: room => anchors[room],
     roomAt: position => rooms.get(position) ?? null,
     canSearch: position => DOMAINS.includes(rooms.get(position)),
-    publicMap: { width, height, rooms: map.rooms, doors: map.doors, walls: map.walls ?? [], rotations: map.rotations ?? {} },
+    publicMap: { width, height, rooms: map.rooms, doors: map.doors, walls: map.walls ?? [], rotations: map.rotations ?? {},
+      ...(map.layout && { layout: map.layout }), ...(walkable && { walkable: [...walkable] }) },
   };
 }

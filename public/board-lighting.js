@@ -26,6 +26,11 @@ function stopsRay(walls, ox, oy, dx, dy) {
   return false;
 }
 
+function lightingWall({ x, y, w, h, side, room }) {
+  return w < h ? { vertical: true, line: x + w / 2, start: y, end: y + h, side, room } :
+    { vertical: false, line: y + h / 2, start: x, end: x + w, side, room };
+}
+
 export class BoardLighting {
   constructor(map, edges) {
     this.map = map;
@@ -44,16 +49,25 @@ export class BoardLighting {
     this.baseAmbient = this.ambient.slice();
     for (const [i, alpha] of this.ambient.entries()) this.dark.pixels.data[i * 4 + 3] = alpha;
     this.dark.context.putImageData(this.dark.pixels, 0, 0);
-    this.walls = edges.map(({ x, y, w, h, side }) => w < h
-      ? { vertical: true, line: x + w / 2, start: y, end: y + h, side }
-      : { vertical: false, line: y + h / 2, start: x, end: x + w, side });
+    this.walls = edges.map(lightingWall);
   }
 
-  setEnvironment(power, lit) {
-    const key = JSON.stringify([power, lit]);
+  setEnvironment(power, lit, emergency, underground) {
+    const key = JSON.stringify([power, lit, emergency, underground]);
     if (key === this.environmentKey) return;
     this.environmentKey = key;
     this.ambient.set(this.baseAmbient);
+    if (underground) this.ambient.fill(({ powered: 199, emergency: 229, blackout: 249 })[underground]);
+    const hue = emergency === 'survivor' ? [6, 17, 13] :
+      emergency === 'killer' || underground === 'emergency' ? [21, 6, 9] : [3, 7, 11];
+    for (let i = 0; i < this.dark.pixels.data.length; i += 4) this.dark.pixels.data.set(hue, i);
+    if (emergency) for (const [x,y,w,h] of Object.values(this.map.rooms)) {
+      for (let row = (y - 1) * SAMPLES; row < (y - 1 + h) * SAMPLES; row++) {
+        for (let col = (x - 1) * SAMPLES; col < (x - 1 + w) * SAMPLES; col++) {
+          this.dark.pixels.data.set([3,7,11], (row * this.columns + col) * 4);
+        }
+      }
+    }
     if (power) {
       const { NW, NE, SW, SE } = power.quadrants;
       const smooth = amount => {
@@ -95,7 +109,7 @@ export class BoardLighting {
     this.previous = null;
   }
 
-  update([x, y], [fx, fy], routing, time, vision) {
+  update([x, y], [fx, fy], routing, time, vision, doorStates, gates = []) {
     const range = vision?.reach ?? REACH;
     const left = Math.max(0, Math.floor((x - range) * SAMPLES));
     const top = Math.max(0, Math.floor((y - range) * SAMPLES));
@@ -107,8 +121,10 @@ export class BoardLighting {
       : [left, top, right, bottom];
     this.previous = [left, top, right, bottom];
 
-    const walls = this.walls.filter(wall => {
-      if (wall.side === 'both' || wall.side === routing) return false;
+    const mechanical = gates.filter(gate => ['closed', 'opening', 'manual override'].includes(gate.state)).map(lightingWall);
+    const walls = [...this.walls, ...mechanical].filter(wall => {
+      if (wall.side && doorStates?.[wall.room] !== false &&
+        (wall.side === 'both' || wall.side === routing || routing === 'all')) return false;
       const line = wall.vertical ? x : y;
       const along = wall.vertical ? y : x;
       return Math.abs(wall.line - line) < range && wall.end >= along - range && wall.start <= along + range;

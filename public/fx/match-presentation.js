@@ -1,7 +1,7 @@
 import { cellCenter } from '../board-camera.js';
 
 const inactive = new Set(['dead', 'escaped']);
-const playable = view => ['turn', 'reveal'].includes(view.phase) && Boolean(view.active) &&
+const playable = view => (view.rulesVersion === 3 ? view.phase === 'playing' : ['turn', 'reveal'].includes(view.phase) && Boolean(view.active)) &&
   !inactive.has(view.me.status) && Boolean(view.me.position);
 const position = (tile, height = .02) => {
   const [x, z] = cellCenter(tile);
@@ -13,6 +13,7 @@ const base = {
   damage: { fx: 'p06.damage', sound: 'p12.damage', length: .85, height: .48, opacity: .68 },
   searched: { fx: 'p06.activation', sound: 'p12.container_open', length: .65, height: .035, opacity: .43 },
   generator: { fx: 'p03.power_surge', sound: 'p12.generator_start', length: 1.2, height: .03, light: true, opacity: .55 },
+  gate: { sound: 'p12.door_open', length: .7, height: .15 },
   hatch: { sound: 'p12.hatch_unlock', length: .9, height: .05 },
   reveal: { sound: 'p12.killer_reveal', length: 3, height: .65 },
   turn: { sound: 'p12.turn_start', length: .55, height: .05 },
@@ -50,6 +51,22 @@ export class MatchPresentation {
       this.events.set(key, { key, cue, started: now, tile });
       audio.push({ key: key + ':audio', asset: cue.sound, position: position(tile, cue.height) });
     };
+    if (view.rulesVersion === 3) {
+      if (view.me.seq > before.me.seq && view.me.feedback) {
+        const feedback = view.me.feedback;
+        if (feedback === 'Generator online.') add('generator');
+        if (feedback === 'The container was empty.' || feedback.startsWith('Found ')) add('searched');
+        if (feedback === 'Exit opened.') add('hatch');
+      }
+      for (const gate of view.gates ?? []) {
+        const previousGate = before.gates?.find(value => value.id === gate.id);
+        if (previousGate?.state !== gate.state && previousGate && ['closing', 'opening'].includes(gate.state)) {
+          add('gate', gate.switches[0], gate.id);
+        }
+      }
+      if (view.status !== before.status && view.revealedKiller) add('reveal');
+      if (view.clock.cycle !== before.clock.cycle) add('turn', view.me.position, view.clock.cycle);
+    }
     if (view.me.hp > before.me.hp) add('heal');
     else if (view.me.hp < before.me.hp) add('damage');
     if (view.active === view.me.id && before.active === view.me.id && view.me.seq > before.me.seq) {
@@ -96,7 +113,7 @@ export class MatchPresentation {
       const step = walkStart + ':' + pose.step;
       if (step !== this.lastStep) {
         this.lastStep = step;
-        const surface = ['workshop', 'control', 'back'].includes(room) ? 'metal' :
+        const surface = this.view.me.floor === 'B1' || ['workshop', 'control', 'back'].includes(room) ? 'metal' :
           ['high', 'office'].includes(room) ? 'wood' : 'marble';
         const variant = 1 + pose.step % 2;
         const cue = { sound: `p12.step_${surface}_0${variant}`, length: .32, height: .08, foot: true };
@@ -119,8 +136,8 @@ export class MatchPresentation {
         time, playing: true, settings: { volume: cue.foot ? .45 : .65 } });
     }
     const phase = this.view.phase;
-    const restored = Object.values(this.view.power?.quadrants ?? {}).filter(Boolean).length;
-    const target = phase === 'reveal' ? .82 : Math.min(.67, .15 + restored * .07 + (this.view.me.status === 'injured' ? .17 : 0));
+    const restored = this.view.lights?.powered?.length ?? Object.values(this.view.power?.quadrants ?? {}).filter(Boolean).length;
+    const target = phase === 'reveal' || this.view.status === 'killer' ? .82 : Math.min(.67, .15 + restored * .07 + (this.view.me.status === 'injured' ? .17 : 0));
     const delta = Math.max(0, now - (this.lastFrame ?? now));
     this.lastFrame = now;
     this.tension += (target - this.tension) * Math.min(1, delta / 1800);

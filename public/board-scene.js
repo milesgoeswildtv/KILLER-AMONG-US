@@ -1,3 +1,4 @@
+import { boundaryEdges, edgeOpen, visibleGateEdges } from './board-architecture.js';
 import { BoardLighting } from './board-lighting.js';
 import { HeadquartersArt } from './headquarters-art.js';
 import { RoomArt } from './room-art.js';
@@ -21,7 +22,6 @@ const faces = [
 ];
 const xy = key => key.split(',').map(Number);
 const cellEdge = ([x, y, tx, ty]) => [x, y, tx, ty].join(',');
-const isOpen = (edge, routing) => edge.side === 'both' || edge.side === routing;
 const WALL_WIDTH = 0.14;
 const shaded = new Map();
 
@@ -135,7 +135,7 @@ function glow(ctx, x, y, radius, color, alpha) {
 function casinoRunners(map, ctx) {
   const footprints = Object.values(map.rooms);
   const inRoom = (x, y) => footprints.some(([rx, ry, w, h]) => x >= rx && x < rx + w && y >= ry && y < ry + h);
-  for (const [x, y, tx, ty] of Object.values(map.doors.casino).flat()) {
+  for (const [x, y, tx, ty] of Object.values(map.doors.casino ?? {}).flat()) {
     const dx = tx - x;
     const dy = ty - y;
     let endX = tx;
@@ -199,12 +199,18 @@ export function boardEdges(map) {
       w: vertical ? WALL_WIDTH : 1, h: vertical ? 1 : WALL_WIDTH, nx: 0, ny: 0,
     });
   }
-  return edges;
+  return [...edges, ...boundaryEdges(map)];
 }
 
-export function drawBoardHighlights(context, lit, legal = [], route = []) {
+export function drawBoardHighlights(context, lit, legal = [], route = [], restrained = false) {
   for (const key of lit) floorTile(context, key, '#d5b174b8', '#ffeccbba', 0.025);
-  for (const key of legal) floorTile(context, key, '#5cc79821', '#a3e8b47f', 0.07);
+  for (const key of legal) {
+    if (restrained) {
+      const [x,y] = xy(key);
+      context.fillStyle = '#d4c39670';
+      context.fillRect(x - .525, y - .525, .05, .05);
+    } else floorTile(context, key, '#5cc79821', '#a3e8b47f', 0.07);
+  }
   for (const key of route) floorTile(context, key, '#9fe9b295', '#dbfbd9bb', 0.06);
   return lit.length + legal.length + route.length > 0;
 }
@@ -224,12 +230,12 @@ export class BoardScene {
     this.lighting = new BoardLighting(map, this.edges);
     this.roomArt = new Map();
     const loadRoomFallback = () => {
-      for (const room of ['office', 'vault']) {
+      for (const room of ['office', 'vault'].filter(id => map.rooms[id])) {
         this.roomArt.set(room, new RoomArt(room, map, canvas,
           this.thresholds.filter(edge => edge.room === room), this.lighting, invalidate));
       }
     };
-    if (map.width === 35 && map.height === 33) {
+    if (map.layout || map.width === 35 && map.height === 33) {
       this.headquarters = new HeadquartersArt(map, canvas, this.thresholds, this.lighting, invalidate, loadRoomFallback);
     } else {
       loadRoomFallback();
@@ -270,7 +276,7 @@ export class BoardScene {
     const pixelsPerTile = 52;
     floor.width = width * pixelsPerTile;
     floor.height = height * pixelsPerTile;
-    const ctx = floor.getContext('2d', { alpha: false });
+    const ctx = floor.getContext('2d', { alpha: Boolean(this.map.walkable) });
     ctx.scale(pixelsPerTile, pixelsPerTile);
     const texture = (name, x, y, w, h, opacity) => {
       const image = this.images.get(name);
@@ -318,24 +324,33 @@ export class BoardScene {
     ctx.lineWidth = 0.018;
     ctx.strokeStyle = '#b8bbb22e';
     ctx.stroke();
+    if (this.map.walkable) {
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.beginPath();
+      for (const tile of this.map.walkable) {
+        const [x,y] = xy(tile);
+        ctx.rect(x - 1, y - 1, 1, 1);
+      }
+      ctx.fill();
+    }
     return floor;
   }
 
-  drawGround(camera, routing) {
+  drawGround(camera, routing, doorStates, groundKey) {
     const ctx = this.groundContext;
     const { width, height } = this.map;
     const ratio = this.pixelRatio;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
-    box(ctx, camera, { x: -0.22, y: -0.22, w: width + 0.44, h: height + 0.44 }, -0.65, -0.04, '#72644f', '#544b3e', 0.67);
-    box(ctx, camera, { x: -0.09, y: -0.09, w: width + 0.18, h: height + 0.18 }, -0.17, 0, '#18201c');
+    if (!this.map.walkable) box(ctx, camera, { x: -0.22, y: -0.22, w: width + 0.44, h: height + 0.44 }, -0.65, -0.04, '#72644f', '#544b3e', 0.67);
+    if (!this.map.walkable) box(ctx, camera, { x: -0.09, y: -0.09, w: width + 0.18, h: height + 0.18 }, -0.17, 0, '#18201c');
     ctx.save();
     ctx.transform(...camera.matrix);
     ctx.drawImage(this.floor, 0, 0, width, height);
-    for (const edge of this.thresholds) threshold(ctx, edge, isOpen(edge, routing));
+    for (const edge of this.thresholds) threshold(ctx, edge, edgeOpen(edge, routing, doorStates));
     ctx.restore();
     this.groundCamera = camera.matrix;
-    this.groundRouting = routing;
+    this.groundRouting = groundKey;
     this.groundFloor = this.floor;
   }
 
@@ -343,28 +358,40 @@ export class BoardScene {
     const ctx = this.context;
     const { width, height } = this.map;
     const ratio = this.pixelRatio;
-    const power = view.power ?? null;
+    const concurrent = view.rulesVersion === 3;
+    const powered = new Set(view.lights?.powered ?? []);
+    const power = concurrent && view.me.floor === 'L0' ? {
+      quadrants: { NW: powered.has('vault'), NE: powered.has('high'), SW: powered.has('workshop'), SE: powered.has('back') },
+      rooms: {},
+    } : view.power ?? null;
+    const emergency = concurrent && view.me.floor === 'L0' && view.status !== 'pre' ? view.status : null;
+    const underground = view.undergroundLighting ?? null;
+    const gateEdges = visibleGateEdges(view.gates);
+    const groundKey = JSON.stringify([view.routing, view.doorStates, view.gates]);
     const lit = view.lights?.tiles ?? [];
     const vision = view.me.vision;
     const lightTime = !vision || vision.kind === 'lantern' ? time : 0;
-    const lightStamp = JSON.stringify([lantern, heading, view.routing, lightTime, power, vision, lit]);
+    const lightStamp = JSON.stringify([lantern, heading, view.routing, lightTime, power, vision, lit, groundKey, emergency, underground]);
     if (this.lightStamp !== lightStamp) {
-      this.lighting.setEnvironment(power, lit);
-      this.lighting.update(lantern, vision?.heading ?? heading, view.routing, lightTime, vision);
+      this.lighting.setEnvironment(power, lit, emergency, underground);
+      this.lighting.update(lantern, vision?.heading ?? heading, view.routing, lightTime, vision, view.doorStates, gateEdges);
       this.lightStamp = lightStamp;
     }
-    const legal = walking ? [] : Object.keys(view.me.routes);
-    const drawHighlights = target => drawBoardHighlights(target, lit, legal, route);
+    const legal = concurrent ? Object.keys(view.me.destinations).filter(tile => view.me.destinations[tile] <= 5) :
+      walking ? [] : Object.keys(view.me.routes);
+    const drawHighlights = target => drawBoardHighlights(target, lit, legal, route, concurrent);
     const size = [this.width, this.height, this.canvas.width, this.canvas.height];
     const highlightKey = JSON.stringify([lit, legal, route]);
-    if (this.headquarters?.draw(ctx, camera, size, view.routing, lightStamp, highlightKey, drawHighlights, frame)) return true;
+    if (this.headquarters?.draw(ctx, camera, size, view.routing, lightStamp, highlightKey, drawHighlights, { ...frame, doorStates: view.doorStates, gateEdges, groundKey })) return true;
     this.floor ??= this.createFloor();
     const cameraChanged = camera.matrix.some((value, index) => value !== this.groundCamera?.[index]);
-    if (cameraChanged || this.groundRouting !== view.routing || this.groundFloor !== this.floor) {
-      this.drawGround(camera, view.routing);
+    if (cameraChanged || this.groundRouting !== groundKey || this.groundFloor !== this.floor) {
+      this.drawGround(camera, view.routing, view.doorStates, groundKey);
     }
-    if (cameraChanged) {
-      this.layers = [...this.edges.map(edge => ({ edge, x: edge.x + edge.w / 2, y: edge.y + edge.h / 2 })),
+    if (cameraChanged || this.layerKey !== groundKey) {
+      this.layerKey = groundKey;
+      const closedGates = gateEdges.filter(edge => ['closed', 'opening', 'manual override'].includes(edge.state));
+      this.layers = [...[...this.edges, ...closedGates].map(edge => ({ edge, x: edge.x + edge.w / 2, y: edge.y + edge.h / 2 })),
         ...this.props.map(prop => ({ prop, x: prop.x, y: prop.y }))];
       for (const layer of this.layers) layer.depth = camera.point(layer.x, layer.y)[1];
       this.layers.sort((a, b) => a.depth - b.depth);
@@ -375,7 +402,20 @@ export class BoardScene {
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.save();
     ctx.transform(...camera.matrix);
+    ctx.save();
+    if (this.map.walkable) {
+      this.walkableClip ??= new Path2D();
+      if (!this.clipReady) {
+        for (const key of this.map.walkable) {
+          const [x,y] = xy(key);
+          this.walkableClip.rect(x - 1, y - 1, 1, 1);
+        }
+        this.clipReady = true;
+      }
+      ctx.clip(this.walkableClip);
+    }
     this.lighting.draw(ctx, width, height);
+    ctx.restore();
     drawHighlights(ctx);
     ctx.restore();
 
@@ -389,7 +429,7 @@ export class BoardScene {
         this.lighting.sample(x, y - 0.13), this.lighting.sample(x, y + 0.13));
       const brightness = (edge.room ? 0.49 : 0.32) + light * 0.5;
       const height = edge.room === 'casino' ? 0.23 : 0.32 + 0.55 * (1 - (camera.sin * edge.nx + camera.cos * edge.ny)) / 2;
-      if (edge.side && isOpen(edge, view.routing)) {
+      if (edge.side && edgeOpen(edge, view.routing, view.doorStates)) {
         const foot = edge.nx ? { w: edge.w + 0.06, h: 0.12 } : { w: 0.12, h: edge.h + 0.06 };
         for (const end of [0, 1]) box(ctx, camera, {
           x: edge.x + (edge.nx ? -0.03 : end * (edge.w - foot.w)),

@@ -29,13 +29,14 @@ export function createMatch(code, identity) {
   return state;
 }
 
-export function joinMatch(state, identity) {
+export function joinMatch(state, identity, limit = MAX_PLAYERS) {
   if (findPlayer(state, identity.subject)) return false;
   requireRule(state.phase === 'lobby', 'This match has already started.');
   if (state.players.length === MAX_PLAYERS) {
     const replacement = state.players.findLastIndex(p => p.bot);
     if (replacement !== -1) state.players.splice(replacement, 1);
   }
+  requireRule(state.players.length < limit, 'This lobby is full.');
   addPlayer(state, identity);
   if (!state.host) state.host = identity.subject;
   return true;

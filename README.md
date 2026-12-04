@@ -2,9 +2,11 @@
 
 A multiplayer investigation game set inside Full Tilt Headquarters. Six to eight players investigate the same case. One is secretly the Killer and must reconstruct their own crime before an Investigator solves it.
 
-## Play the Lockdown development build
+## Play the concurrent Lockdown development build
 
-Run `npm ci` and `npm run dev:lockdown`, then open `http://127.0.0.1:8787`. Create a local lobby with six to eight seats or fill it with bots. Restore the power stations, survive, and reach the Casino hatch. See the [Lockdown implementation report](docs/LOCKDOWN.md) for the rules under test, unresolved decisions and verification commands.
+Run `npm ci` and `npm run dev:lockdown:v3 -- --port 3011`, then open `http://127.0.0.1:3011` in six independent browser profiles. Start a lobby after all six players are ready. Move with MP, use AP on contextual actions, and restore power to open extraction. See the [Phase 01–05 implementation report](docs/lockdown-concurrent.md) for rules, navigation diagrams and verification commands.
+
+The previous local playtests remain available through `npm run dev:lockdown` and `npm run dev:lockdown:v2`. Their rules and outstanding design decisions are documented in [Lockdown](docs/LOCKDOWN.md) and [Lockdown Protocol v2](docs/LOCKDOWN_V2.md).
 
 ## Play the legacy local build
 
@@ -37,7 +39,7 @@ The hosted project has clients for Poker and SHYST. KILLER AMONG US needs its ow
 
 `wrangler.toml` targets the existing `killer-among-us` Worker. The v1 migration records its legacy `MatchLobby` namespace. The additive v2 migration creates separate `GameRoom` and `GameIdentity` namespaces and keeps legacy match data intact. Existing lobbies do not transfer to v0.3. Drain active legacy matches before the cutover. Cloudflare requires a direct deployment for this migration, so plan the cutover after login configuration and live sign-in verification. CI runs verification and has no deploy step. The existing Worker configuration opts into the approved hosted playtest with provisional rules using `HOSTED_PLAYTEST=true`. Hosted play uses the real CrashØut login. The loopback development identity stays local. The project version and lockfile are independent of CrashØut Network.
 
-## Remaining manifesto inputs
+## Legacy investigation notes
 
 New matches use the expanded 35×33 Headquarters. Each active doorway has at least seven walkable steps between its exterior tile and the exterior tile of any other room’s active entrance on A and B, with passages excluded. Both settings connect all 1,023 playable tiles. Existing matches retain their original 29×27 map until the next match begins.
 

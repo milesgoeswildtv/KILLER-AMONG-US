@@ -156,3 +156,15 @@ body.in-match > .topbar { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .gameplay-shell .stage { scroll-behavior: auto; }
 }
+
+.resource-summary { margin: 0; color: var(--hud-ink); font-size: .82rem; white-space: nowrap; }
+
+.piece.interacting .piece-label::after {
+  content: ' ·';
+  color: #eeb678;
+  font-weight: 700;
+}
+
+.game-portrait.identified-killer { outline: 1px solid #d4836d; outline-offset: 1px; }
+
+.concurrent-board.walking .hit-plane .tile { pointer-events: auto; cursor: pointer; }

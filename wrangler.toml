@@ -5,6 +5,7 @@ workers_dev = true
 
 [vars]
 HOSTED_PLAYTEST = "true"
+HOSTED_LOCKDOWN_V3 = "true"
 CRASHOUT_OIDC_REDIRECT_URI = "https://killer-among-us.afterdarklabs.workers.dev/api/auth/network/callback"
 
 [assets]

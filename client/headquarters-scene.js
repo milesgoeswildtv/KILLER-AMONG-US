@@ -7,6 +7,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { addCirculationArchitecture, staticPracticalField } from './circulation.js';
 import { buildUnits } from './hq-units.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { addLockdownArchitecture } from './lockdown-architecture.js';
+import { edgeOpen, gateHeight } from '../public/board-architecture.js';
 import { EXPANDED_MAP } from '../server/maps.js';
 import { canvasTexture } from './room-scene.js';
 
@@ -22,6 +24,7 @@ function ordered(value) {
 }
 
 export function matchesHeadquarters(map) {
+  if (['lockdown-hq', 'underbelly'].includes(map.layout)) return Array.isArray(map.walkable);
   return ['width', 'height', 'rooms', 'doors', 'walls']
     .every(key => JSON.stringify(ordered(map[key])) === JSON.stringify(ordered(EXPANDED_MAP[key])));
 }
@@ -95,7 +98,7 @@ export function headquartersParts(map, lod) {
   const root = '/tabletop/headquarters/';
   const bakeMap = id => `${root}${id}-${lod}.${lod === 'lod1' ? 'webp' : 'png'}`;
   return [
-    ...STATIC_LAYERS.map(name => ({
+    ...(map.layout ? [] : STATIC_LAYERS).map(name => ({
       id: name, x: 0, z: 0, model: `${root}${name}-${lod}.glb`, bake: bakeMap(name),
     })),
     ...Object.entries(map.rooms).map(([id, [col, row]]) => {
@@ -219,7 +222,12 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
     scene.environmentIntensity = .40;
     reflection.dispose();
     probe.dispose();
-    addCirculationArchitecture(scene, map, assets, material => shadeEnvironment(material, fog));
+    if (map.layout) await addLockdownArchitecture(scene, map, assets, material => shadeEnvironment(material, fog), textureLoader);
+    else addCirculationArchitecture(scene, map, assets, material => shadeEnvironment(material, fog));
+    if (disposed) {
+      releaseAssets();
+      return null;
+    }
     const updateUnits = buildUnits(scene, assets, material => shadeEnvironment(material, fog, false));
     scene.add(new HemisphereLight(0xffe3c9, 0x5a5053, .52));
     const key = new DirectionalLight(0xffddb5, 1.14);
@@ -245,25 +253,42 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
     shadeEnvironment(brass, fog);
     const thresholdGeometry = new BoxGeometry(1, 1, 1);
     assets.geometries.add(thresholdGeometry);
-    const barriers = new InstancedMesh(thresholdGeometry, gate, doors.length);
-    const sills = new InstancedMesh(thresholdGeometry, brass, doors.length);
+    const capacity = doors.length + (map.layout === 'underbelly' ? 8 : 0);
+    const barriers = new InstancedMesh(thresholdGeometry, gate, capacity);
+    const sills = new InstancedMesh(thresholdGeometry, brass, capacity);
     assets.materials.add(gate);
     assets.materials.add(brass);
     barriers.frustumCulled = false;
     sills.frustumCulled = false;
     scene.add(barriers, sills);
+    const accessHardware = map.layout ? new InstancedMesh(thresholdGeometry, brass, 64) : null;
+    if (accessHardware) {
+      accessHardware.count = 0;
+      accessHardware.frustumCulled = false;
+      scene.add(accessHardware);
+    }
     const thresholdPose = new Object3D();
-    function updateThresholds(routing) {
+    function updateThresholds(routing, frame) {
       barriers.count = 0;
       sills.count = 0;
       for (const edge of doors) {
-        const open = edge.side === 'both' || edge.side === routing;
+        const open = edgeOpen(edge, routing, frame?.doorStates);
         const batch = open ? sills : barriers;
         thresholdPose.position.set(edge.x + edge.w / 2, open ? 0.004 : 0.255, edge.y + edge.h / 2);
         if (open) thresholdPose.scale.set(edge.nx ? 0.09 : 0.84, 0.008, edge.nx ? 0.84 : 0.09);
         else thresholdPose.scale.set(edge.w, 0.51, edge.h);
         thresholdPose.updateMatrix();
         batch.setMatrixAt(batch.count++, thresholdPose.matrix);
+      }
+      for (const edge of frame?.gateEdges ?? []) {
+        const opened = edge.state === 'open';
+        if (opened) continue;
+        const height = gateHeight(edge, frame.serverTime);
+        if (height < .01) continue;
+        thresholdPose.position.set(edge.x + edge.w / 2, height / 2, edge.y + edge.h / 2);
+        thresholdPose.scale.set(edge.w, height, edge.h);
+        thresholdPose.updateMatrix();
+        barriers.setMatrixAt(barriers.count++, thresholdPose.matrix);
       }
       barriers.instanceMatrix.needsUpdate = true;
       sills.instanceMatrix.needsUpdate = true;
@@ -282,7 +307,31 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
       map.width / 2, 0.012, map.height / 2);
     floor.rotation.x = -Math.PI / 2;
 
-    let previousLight, previousMarks, previousRouting;
+    function updateAccess(markers) {
+      accessHardware.count = 0;
+      const add = (x,y,z,w,h,d) => {
+        thresholdPose.position.set(x,y,z);
+        thresholdPose.scale.set(w,h,d);
+        thresholdPose.updateMatrix();
+        accessHardware.setMatrixAt(accessHardware.count++, thresholdPose.matrix);
+      };
+      for (const marker of markers.slice(0, 7)) {
+        const [x,z] = marker.tile.split(',').map(value => Number(value) - .5);
+        if (map.layout === 'underbelly') {
+          for (const side of [-.22,.22]) add(x + side,.51,z-.39,.041,1.02,.048);
+          for (let i = 1; i < 6; i++) add(x,.16*i,z-.39,.45,.028,.045);
+        } else {
+          for (const side of [-.28,.28]) {
+            add(x+side,.009,z,.035,.018,.59);
+            add(x,.009,z+side,.55,.018,.035);
+          }
+          for (let i = -2; i <= 2; i++) add(x,.006,z+i*.082,.46,.012,.018);
+        }
+      }
+      accessHardware.instanceMatrix.needsUpdate = true;
+    }
+
+    let previousLight, previousMarks, previousRouting, previousAccess;
     return {
       dispose,
       lod,
@@ -315,9 +364,18 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
           if (floor.visible) marks.needsUpdate = true;
           previousMarks = highlightKey;
         }
-        if (routing !== previousRouting) {
-          updateThresholds(routing);
-          previousRouting = routing;
+        const thresholdKey = frame?.groundKey ?? routing;
+        if (thresholdKey !== previousRouting || frame?.gateMotion) {
+          updateThresholds(routing, frame);
+          previousRouting = thresholdKey;
+        }
+        if (accessHardware) {
+          const markers = frame?.markers ?? [];
+          const key = markers.map(marker => marker.tile).join(';');
+          if (key !== previousAccess) {
+            updateAccess(markers);
+            previousAccess = key;
+          }
         }
         const [focusX, focusZ] = projection.ground(w / 2, h / 2);
         const tilt = Math.hypot(projection.matrix[1], projection.matrix[3]) / projection.scale;
