@@ -199,7 +199,7 @@ function renderLobby() {
 
 function setupDesk() {
   clearBoard();
-  board = new Board(view, to => send('move', { to }));
+  board = new Board(view, to => send('move', { to }), { presentationPreview: session?.presentationPreview === true });
   const isLockdown = view.mode === 'lockdown';
   if (!isLockdown) casebook = new Casebook();
   desk = {
@@ -209,6 +209,7 @@ function setupDesk() {
   };
   const navigation = [
     suspectsButton, settingsButton,
+    ...(board.presentationAudio ? [board.presentationAudio] : []),
     button('Copy lobby code', () => copyCode(view.code)),
     button('Return home', () => returnHome(true)),
     button('Sign out', signOut),
@@ -373,7 +374,16 @@ function updateTimer() {
 }
 
 function accept(next, effect) {
-  if (JSON.stringify(next) === JSON.stringify(view)) return;
+  if (view && next.fxObservedAt !== undefined) {
+    if (view.matchId === next.matchId && view.fxObservedAt > next.fxObservedAt) return;
+    const { fxObservedAt, ...incoming } = next;
+    const { fxObservedAt: previousObservation, ...previous } = view;
+    if (JSON.stringify(incoming) === JSON.stringify(previous)) {
+      // Keep the ordering watermark without rebuilding the HUD for an unchanged poll.
+      view.fxObservedAt = Math.max(previousObservation ?? 0, fxObservedAt);
+      return;
+    }
+  } else if (JSON.stringify(next) === JSON.stringify(view)) return;
   view = next;
   if (view.phase === 'lobby') renderLobby();
   else renderDesk(effect);

@@ -10,7 +10,7 @@ CRASHOUT_OIDC_REDIRECT_URI = "https://killer-among-us.afterdarklabs.workers.dev/
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/api/*", "/fx-lab", "/fx-lab/", "/fx-lab.html"]
 
 [durable_objects]
 bindings = [
