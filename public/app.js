@@ -199,7 +199,7 @@ function renderLobby() {
 
 function setupDesk() {
   clearBoard();
-  board = new Board(view, to => send('move', { to }));
+  board = new Board(view, to => send('move', { to }), { presentationPreview: session?.presentationPreview === true });
   const isLockdown = view.mode === 'lockdown';
   if (!isLockdown) casebook = new Casebook();
   desk = {
@@ -209,6 +209,7 @@ function setupDesk() {
   };
   const navigation = [
     suspectsButton, settingsButton,
+    ...(board.presentationAudio ? [board.presentationAudio] : []),
     button('Copy lobby code', () => copyCode(view.code)),
     button('Return home', () => returnHome(true)),
     button('Sign out', signOut),

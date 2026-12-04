@@ -1,6 +1,6 @@
 import {
   AgXToneMapping, BoxGeometry, DirectionalLight, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  PMREMGenerator, Vector3,
+  PMREMGenerator, Vector3, Vector4,
   InstancedMesh, Object3D, OrthographicCamera, PlaneGeometry, Scene, SRGBColorSpace, TextureLoader, WebGLRenderer,
 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -52,6 +52,8 @@ function shadeEnvironment(material, uniforms, cutaway = true) {
       uniform vec3 cutRay;
       uniform vec3 cutRight;
       uniform float cutEnabled;
+      uniform vec4 effectLight[3];
+      uniform float effectIntensity[3];
     ` + shader.fragmentShader.replace('#include <tonemapping_fragment>', `
       vec2 hqUV = vec2(vHQWorld.x / boardDimensions.x, 1.0 - vHQWorld.z / boardDimensions.y);
       vec4 shadow = texture2D(boardShadow, hqUV);
@@ -77,7 +79,14 @@ function shadeEnvironment(material, uniforms, cutaway = true) {
       #include <colorspace_fragment>
       // Allow a small, localized lift at the core of an architectural light.
       float practicalLift = .18 * smoothstep(.25, .82, practical.a);
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, shadow.rgb, shadow.a * (1.0 - practicalLift));
+      float eventLift = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        if (effectIntensity[i] <= 0.0) continue;
+        float reach = max(.10, effectLight[i].w);
+        float local = 1.0 - smoothstep(.12, reach, distance(vHQWorld, effectLight[i].xyz));
+        eventLift = max(eventLift, local * local * effectIntensity[i]);
+      }
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, shadow.rgb, shadow.a * (1.0 - max(practicalLift, eventLift)));
     `);
   };
 }
@@ -108,6 +117,7 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
   const scene = new Scene();
   const camera = new OrthographicCamera();
   let reflectionTarget;
+  let presentation;
   const assets = { geometries: new Set(), materials: new Set(), textures: new Set() };
 
   function releaseAssets() {
@@ -125,6 +135,7 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
     disposed = true;
     signal.removeEventListener('abort', dispose);
     canvas.removeEventListener('webglcontextlost', lost);
+    presentation?.dispose();
     releaseAssets();
     reflectionTarget?.dispose();
     renderer.dispose();
@@ -149,6 +160,8 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
       cutRay: { value: new Vector3() },
       cutRight: { value: new Vector3() },
       cutEnabled: { value: 0 },
+      effectLight: { value: Array.from({ length: 3 }, () => new Vector4()) },
+      effectIntensity: { value: [0, 0, 0] },
     };
     assets.textures.add(fog.boardShadow.value);
     assets.textures.add(fog.boardLantern.value);
@@ -273,6 +286,18 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
     return {
       dispose,
       lod,
+      canvas,
+      async enablePresentation(options) {
+        if (disposed) return null;
+        const { createPresentation } = await import('./fx/runtime.js');
+        presentation ??= await createPresentation(scene, camera, { ...options, signal,
+          shade: material => shadeEnvironment(material, fog) });
+        return presentation;
+      },
+      metrics() {
+        const { calls, triangles } = renderer.info.render;
+        return { calls, triangles, ...presentation?.stats };
+      },
       draw(target, projection, [w, h, pixelsX, pixelsY], routing, lightStamp, highlightKey, drawHighlights, frame) {
         if (disposed || !pixelsX || !pixelsY) return;
         if (lightStamp !== previousLight) {
@@ -310,11 +335,27 @@ export async function loadHeadquarters(map, doors, lighting, onContextLost, sign
         camera.bottom = -camera.top;
         camera.far = 150;
         camera.updateProjectionMatrix();
+        fog.effectIntensity.value.fill(0);
+        if (presentation && frame?.presentation) {
+          try {
+            presentation.draw(frame.presentation);
+            presentation.effects.illuminance.forEach(({ position, radius, intensity }, index) => {
+              fog.effectLight.value[index].set(...position, radius);
+              fog.effectIntensity.value[index] = Math.min(.56, intensity * .15);
+            });
+          } catch (error) {
+            presentation.onError('FX scene', error);
+            presentation.dispose();
+            presentation = null;
+          }
+        }
         if (canvas.width !== pixelsX || canvas.height !== pixelsY) renderer.setSize(pixelsX, pixelsY, false);
         renderer.render(scene, camera);
-        target.setTransform(1, 0, 0, 1, 0, 0);
-        target.clearRect(0, 0, pixelsX, pixelsY);
-        target.drawImage(canvas, 0, 0);
+        if (target) {
+          target.setTransform(1, 0, 0, 1, 0, 0);
+          target.clearRect(0, 0, pixelsX, pixelsY);
+          target.drawImage(canvas, 0, 0);
+        }
       },
     };
   } catch (error) {

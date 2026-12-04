@@ -250,6 +250,10 @@ export class BoardScene {
     for (const art of this.roomArt.values()) art.disconnect();
   }
 
+  enablePresentation(options) {
+    return this.headquarters?.enablePresentation(options);
+  }
+
   resize(width, height) {
     this.width = width;
     this.height = height;

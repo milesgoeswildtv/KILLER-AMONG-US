@@ -13,7 +13,7 @@ export class HeadquartersArt {
       invalidate();
     };
     const mobile = typeof matchMedia === 'function' && matchMedia('(max-width: 720px)').matches;
-    import('/generated/headquarters-scene.js')
+    this.ready = import('/generated/headquarters-scene.js')
       .then(({ loadHeadquarters }) => loadHeadquarters(map, doors, lighting, this.fail, this.abort.signal, mobile ? 'lod1' : 'lod0'))
       .then(renderer => {
         if (this.abort.signal.aborted) return;
@@ -21,8 +21,14 @@ export class HeadquartersArt {
         this.renderer = renderer;
         canvas.dataset.boardLod = renderer.lod;
         invalidate();
+        return renderer;
       })
       .catch(this.fail);
+  }
+
+  async enablePresentation(options) {
+    const renderer = await this.ready;
+    return renderer?.enablePresentation(options);
   }
 
   draw(...args) {

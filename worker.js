@@ -82,6 +82,7 @@ async function handleAPI(req, env, url) {
       player: player ? { name: player.name } : null, local, playable: Boolean(config), provisional: Boolean(config && !config.approved),
       networkAvailable: oauthAvailable(env, url.origin),
       ...(mode !== 'deduction' && { mode: 'lockdown', rulesVersion: config.revision ?? 1 }),
+      ...(local && mode === 'lockdown-v2' && env.FX_LAB === 'true' && { presentationPreview: true }),
     });
   }
   if (url.pathname === '/api/auth/local' && req.method === 'POST') return localLogin(req, env);
@@ -121,6 +122,11 @@ async function handleAPI(req, env, url) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (['/fx-lab', '/fx-lab/', '/fx-lab.html'].includes(url.pathname)) {
+      if (env.FX_LAB !== 'true') return new Response('Not found', { status: 404 });
+      if (url.pathname !== '/fx-lab') return Response.redirect(new URL('/fx-lab', url), 302);
+      return env.ASSETS.fetch(req);
+    }
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
     try {
       return await handleAPI(req, env, url);
@@ -204,6 +210,9 @@ export class GameRoom extends DurableObject {
       }
       const left = action === 'action' && command.action === 'leave';
       const data = left ? { left: true } : engine.view(state, identity, config, board, now);
+      // Timestamp each projection, including polls with no changes. This
+      // orders snapshots without exposing when any other seat performed an action.
+      if (!left && local && record.mode === 'lockdown-v2' && this.env.FX_LAB === 'true') data.fxObservedAt = now;
       if (changed) await this.save(record, previousAlarm, engine);
       return { data, status: 200 };
     } catch (error) {

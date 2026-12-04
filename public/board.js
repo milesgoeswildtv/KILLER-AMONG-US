@@ -1,6 +1,7 @@
 import { BoardCamera, cellCenter } from './board-camera.js';
 import { BoardScene } from './board-scene.js';
 import { button, el, roomNames } from './ui.js';
+import { MatchPresentation } from './fx/match-presentation.js';
 
 const HIT_SIZE = 32;
 const STEP_MS = 158;
@@ -63,7 +64,7 @@ function signal(className) {
 }
 
 export class Board {
-  constructor(view, move) {
+  constructor(view, move, { presentationPreview = false } = {}) {
     this.map = view.map;
     this.move = move;
     this.camera = new BoardCamera(this.map);
@@ -90,6 +91,35 @@ export class Board {
       this.sceneDirty = true;
       this.invalidate();
     });
+    if (presentationPreview) {
+      this.matchFX = new MatchPresentation({ reducedMotion: this.motion.matches });
+      this.presentationAudio = button('Enable FX audio', async () => {
+        const audio = this.fx?.audio;
+        if (!audio) return;
+        try {
+          if (audio.ready) await audio.suspend();
+          else await audio.resume();
+          this.presentationAudio.textContent = audio.ready ? 'Mute FX audio' : 'Enable FX audio';
+          this.sceneDirty = true;
+          this.invalidate();
+        } catch {
+          this.presentationAudio.textContent = 'FX audio unavailable';
+        }
+      }, 'button', true);
+      const tier = matchMedia('(max-width: 720px)').matches ? 'low' : 'standard';
+      this.scene.enablePresentation({ tier, allowPrototype: true, invalidate: () => {
+        this.sceneDirty = true;
+        this.invalidate();
+      } })?.then(fx => {
+        if (this.disconnected || !fx) return;
+        this.fx = fx;
+        for (const cue of ['p06.healing', 'p06.damage', 'p06.activation', 'p03.power_surge']) this.fx.preload(cue);
+        canvas.dataset.presentation = 'preview';
+        this.presentationAudio.disabled = false;
+        this.sceneDirty = true;
+        this.invalidate();
+      }).catch(() => { this.presentationAudio.textContent = 'FX preview unavailable'; });
+    }
     this.rooms = Object.entries(this.map.rooms).map(([room, [x, y, w, h]]) => {
       const label = el('span', { class: 'room-name' }, el('span', {}, roomNames[room]));
       this.sprites.append(label);
@@ -161,6 +191,8 @@ export class Board {
   update(view) {
     const previous = this.view;
     this.view = view;
+    const cues = this.matchFX?.update(view, performance.now()) ?? [];
+    for (const { key, asset, position } of cues) this.fx?.playCue(key, asset, position);
     this.hatch.hidden = !view.hatch;
     this.status.textContent = view.routing ? 'Doors ' + view.routing + ' · Passages ' + (view.passageOpen ? 'open' : 'locked') : '';
     const traps = view.active ? view.me.traps ?? [] : [];
@@ -289,7 +321,7 @@ export class Board {
         const following = this.camera.follow(point, now, snap);
         this.trackedTile = tile;
         this.paint(this.camera.transform, pose, point, now);
-        if (rotating || following || this.walk) this.invalidate();
+        if (rotating || following || this.walk || (this.fx && !this.fx.disposed && this.matchFX.events.size)) this.invalidate();
       });
     }
   }
@@ -318,10 +350,12 @@ export class Board {
     this.curtain.style.opacity = pose?.curtain ?? 0;
     const walking = this.stage.classList.contains('walking');
     const lightTime = this.motion.matches ? 0 : Math.floor(now / LANTERN_TICK) * LANTERN_TICK;
+    const effectsReady = this.fx && !this.fx.disposed;
+    const effectFrame = effectsReady && (pose || this.matchFX.events.size) && now - (this.lastFXFrame ?? 0) >= 1000 / this.fx.limits.frameRate;
     if (pose?.heading) {
       this.lanternHeading = this.lanternHeading.map((value, axis) => value + (pose.heading[axis] - value) * 0.23);
     }
-    if (changed || pose || this.sceneDirty || this.drawnView !== this.view || this.drawnLightTime !== lightTime ||
+    if (changed || pose || effectFrame || this.sceneDirty || this.drawnView !== this.view || this.drawnLightTime !== lightTime ||
         this.drawnRoute !== this.route || this.drawnWalking !== walking) {
       const units = [...this.markers].map(([id, marker]) => {
         const moving = marker.mine && pose;
@@ -331,8 +365,10 @@ export class Board {
           heading: marker.mine && pose?.heading ? this.lanternHeading : marker.heading,
           downed: marker.mine && this.view.me.status === 'downed' };
       });
+      const presentation = effectsReady && this.matchFX.frame(point, pose, this.walk?.started, now);
+      if (presentation) this.lastFXFrame = now;
       this.worldUnits = this.scene.draw(camera, this.view, this.route, walking, point, this.lanternHeading, lightTime,
-        { subject: point, units });
+        { subject: point, units, presentation });
       this.sceneDirty = false;
       this.drawnView = this.view;
       this.drawnLightTime = lightTime;
@@ -402,7 +438,7 @@ export class Board {
         }
         return {
           point: from.map((value, axis) => value + heading[axis] * progress),
-          heading, lift: Math.sin(progress * Math.PI) * 0.025,
+          heading, step: index, lift: Math.sin(progress * Math.PI) * 0.025,
         };
       }
       elapsed -= duration;
