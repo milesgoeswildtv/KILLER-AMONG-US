@@ -1,6 +1,6 @@
 # Killeя Amøng Us · Concurrent LØCKDØWN
 
-Development handoff for Phase 01–05. The implementation lives on `feature/lockdown-concurrent`. The rollback branch `checkpoint/pre-lockdown-concurrent` points to `f80116c751c53fb041afff0c9891553f02af8674`, the audited hosted baseline. This revision uses a separate local match namespace. The hosted namespace retains its release configuration.
+Development handoff for Phase 01–05. The implementation lives on `feature/lockdown-concurrent`. The rollback branch `checkpoint/pre-lockdown-concurrent` points to `f80116c751c53fb041afff0c9891553f02af8674`, the audited hosted baseline. Separate local and hosted namespaces isolate concurrent Lockdown from prior matches. With `HOSTED_LOCKDOWN_V3=true`, new authenticated hosted lobbies use the concurrent rules. Existing hosted lobby codes continue using their stored rules.
 
 ## Run the playtest
 

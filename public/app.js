@@ -103,7 +103,7 @@ async function signOut() {
 
 function home() {
   const localNotice = session?.provisional ? el('p', { class: 'local-notice' },
-    session.mode === 'lockdown' ? (session.rulesVersion === 3 ? 'Local concurrent Lockdown playtest.' : session.rulesVersion === 2 ? 'Local Lockdown Protocol v2 playtest.' :
+    session.mode === 'lockdown' ? (session.rulesVersion === 3 ? (session.local ? 'Local concurrent Lockdown playtest.' : 'Hosted concurrent Lockdown playtest.') : session.rulesVersion === 2 ? 'Local Lockdown Protocol v2 playtest.' :
       'Local Lockdown playtest · provisional survival rules.') :
       session.local ? 'Local playtest · provisional layout and filing rules.' : 'Hosted playtest · provisional layout and filing rules.') : null;
   let actions;

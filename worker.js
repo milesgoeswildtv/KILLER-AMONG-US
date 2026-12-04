@@ -35,7 +35,7 @@ const concurrent = { config: concurrentConfig, advance: advanceConcurrent, alarm
   apply: applyConcurrent, view: viewConcurrent };
 
 function matchEngine(record, env) {
-  if (record.local && record.mode === 'lockdown-v3') return concurrent;
+  if (record.mode === 'lockdown-v3') return concurrent;
   if (record.local && record.mode === 'lockdown-v2') return { ...lockdown, config: LOCKDOWN_V2 };
   if (record.local && record.mode === 'lockdown') return { ...lockdown, config: LOCKDOWN };
   return { ...deduction, config: gameConfig(record.local, env.HOSTED_PLAYTEST === 'true') };
@@ -75,10 +75,14 @@ async function commandBody(req) {
 
 async function handleAPI(req, env, url) {
   const local = isLocal(url, env);
-  const mode = !local ? 'deduction' : env.LOCKDOWN_V3_PLAYTEST === 'true' ? 'lockdown-v3' : env.LOCKDOWN_V2_PLAYTEST === 'true' ? 'lockdown-v2' :
-    env.LOCKDOWN_PLAYTEST === 'true' ? 'lockdown' : 'deduction';
+  const mode = local ?
+    env.LOCKDOWN_V3_PLAYTEST === 'true' ? 'lockdown-v3' :
+      env.LOCKDOWN_V2_PLAYTEST === 'true' ? 'lockdown-v2' : env.LOCKDOWN_PLAYTEST === 'true' ? 'lockdown' : 'deduction' :
+    env.HOSTED_LOCKDOWN_V3 === 'true' ? 'lockdown-v3' : 'deduction';
   const { config } = matchEngine({ local, mode }, env);
-  const prefix = !local ? 'release' : mode === 'deduction' ? 'local' : `local:${mode}`;
+  const prefix = local ? mode === 'deduction' ? 'local' : `local:${mode}` :
+    mode === 'lockdown-v3' ? 'release:lockdown-v3' : 'release';
+  const lobbyAt = (namespace, code) => env.MATCHES.getByName(`${namespace}:${code}`);
   if (req.method === 'POST') requireOrigin(req, url);
   if (url.pathname === '/api/health' && req.method === 'GET') {
     return json({ ok: true, approvedRules: Boolean(config?.approved), hostedPlaytest: !local && Boolean(config && !config.approved) });
@@ -113,16 +117,27 @@ async function handleAPI(req, env, url) {
   if (create) {
     for (let attempts = 0; attempts < 4; attempts++) {
       const candidate = code();
-      const lobby = env.MATCHES.getByName(`${prefix}:${candidate}`);
+      if (!local) {
+        const other = prefix === 'release' ? 'release:lockdown-v3' : 'release';
+        if (await lobbyAt(other, candidate).exists()) continue;
+      }
+      const lobby = lobbyAt(prefix, candidate);
       const created = await lobby.create(candidate, identity, local, mode);
       if (created) return json(created, 201);
     }
     return json({ error: 'Could not reserve a lobby code. Try again.' }, 503);
   }
-  const lobby = env.MATCHES.getByName(`${prefix}:${match[1].toUpperCase()}`);
+  const lobbyCode = match[1].toUpperCase();
   const action = match[2] ?? 'state';
   if (req.method !== (action === 'state' ? 'GET' : 'POST')) return json({ error: 'Method not allowed.' }, 405);
-  const result = await lobby.request(identity, action, action === 'action' ? await commandBody(req) : null);
+  const command = action === 'action' ? await commandBody(req) : null;
+  const result = await lobbyAt(prefix, lobbyCode).request(identity, action, command);
+  // Persisted lobbies are readable on either side of a hosted cutover.
+  if (!local && result.status === 404) {
+    const previous = prefix === 'release' ? 'release:lockdown-v3' : 'release';
+    const existing = await lobbyAt(previous, lobbyCode).request(identity, action, command);
+    return json(existing.data, existing.status);
+  }
   return json(result.data, result.status);
 }
 
@@ -172,6 +187,10 @@ export class GameRoom extends DurableObject {
     const map = mapForMatch(state, config.map);
     if (!this.boards.has(map.id)) this.boards.set(map.id, makeBoard(map));
     return this.boards.get(map.id);
+  }
+
+  exists() {
+    return Boolean(this.read());
   }
 
   async create(lobbyCode, identity, local, mode) {
