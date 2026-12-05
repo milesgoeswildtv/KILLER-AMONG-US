@@ -28,7 +28,8 @@ export const RESOURCE_LOCKDOWN = {
   actions: { general: 1, restricted: 1 },
   // Keep the former five-own-turn recovery window in global cycle units.
   downedMs: LOCKDOWN_V2.downedTurns * 120_000,
-  downedMovement: LOCKDOWN_V2.crawl.max,
+  downedMovement: 5,
+  inventoryCapacity: 4,
   roomMaximum: LOCKDOWN_V2.roomCapacity.maximum,
   generatorCost: 3,
   extractionCost: 7,

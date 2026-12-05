@@ -245,9 +245,7 @@ export class Board {
     if (previous) {
       const revealed = view.phase === 'reveal' && previous.phase !== 'reveal'
         ? view.players.find(player => player.id === view.me.reveal?.killer) : null;
-      const event = this.concurrent && view.status !== previous.status && view.revealedKiller ?
-        'LØCKDØWN · ' + view.players.find(player => player.id === view.revealedKiller).character :
-        this.concurrent && view.shutdown && !previous.shutdown ? 'AUXILIARY CIRCUITS SHUT DOWN' : revealed ? `KILLER REVEALED · ${revealed.character}`
+      const event = this.concurrent && view.shutdown && !previous.shutdown ? 'AUXILIARY CIRCUITS SHUT DOWN' : revealed ? `KILLER REVEALED · ${revealed.character}`
         : view.phase === 'discussion' && previous.phase === 'turn' ? 'CASE CONFERENCE'
         : view.routing !== previous.routing ? `DOORS REROUTED · ${view.routing}`
           : view.passageOpen !== previous.passageOpen ? `SECRET PASSAGES ${view.passageOpen ? 'OPEN' : 'LOCKED'}` : null;

@@ -9,6 +9,7 @@
     "dev:lockdown": "node scripts/build-rooms.mjs && wrangler dev --ip 127.0.0.1 --var LOCAL_PLAY:true --var LOCKDOWN_PLAYTEST:true",
     "dev:lockdown:v2": "node scripts/build-rooms.mjs && wrangler dev --ip 127.0.0.1 --var LOCAL_PLAY:true --var LOCKDOWN_V2_PLAYTEST:true",
     "dev:lockdown:v3": "node scripts/build-rooms.mjs && wrangler dev --ip 127.0.0.1 --var LOCAL_PLAY:true --var LOCKDOWN_V3_PLAYTEST:true --var FX_LAB:true",
+    "dev:hud": "node scripts/build-rooms.mjs && node scripts/hud-lab.mjs",
     "dev:fx": "node scripts/build-rooms.mjs && wrangler dev --ip 127.0.0.1 --port 3004 --var LOCAL_PLAY:true --var LOCKDOWN_V2_PLAYTEST:true --var FX_LAB:true",
     "test": "node --test tests/*.test.js",
     "test:browser": "node --test tests/browser.mjs tests/room-browser.mjs tests/headquarters-browser.mjs",

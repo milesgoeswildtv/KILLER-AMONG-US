@@ -8,6 +8,10 @@ Run `npm ci` and `npm run dev:lockdown:v3 -- --port 3011`, then open `http://127
 
 The previous local playtests remain available through `npm run dev:lockdown` and `npm run dev:lockdown:v2`. Their rules and outstanding design decisions are documented in [Lockdown](docs/LOCKDOWN.md) and [Lockdown Protocol v2](docs/LOCKDOWN_V2.md).
 
+## Preview the Lockdown HUD
+
+Run `npm run dev:hud` and open `http://127.0.0.1:3017`. The local HUD Lab exercises role, phase, recovery, item and interaction states over the game renderer. See the [HUD specification](docs/lockdown-hud.md) for the state contract and verification commands.
+
 ## Play the legacy local build
 
 ```sh

@@ -372,7 +372,7 @@ test('weighted loot is finite, capacity survives full searches, pickup is atomic
   assert.notDeepEqual(items.map(item => item.container), Object.values(fixture(44).state.items).map(item => item.container));
   const juice = items.find(item => item.type === 'tiltJuice');
   const site = lootSites.find(value => value.id === juice.container);
-  for (const item of items.filter(value => value.id !== juice.id).slice(0,2)) Object.assign(item, { status: 'held', owner: a.id });
+  for (const item of items.filter(value => value.id !== juice.id).slice(0, config.inventoryCapacity)) Object.assign(item, { status: 'held', owner: a.id });
   f.put(a, site.tile, site.floor);
   f.put(b, site.tile, site.floor);
   f.send(a, 'search', { target: site.id });
@@ -451,4 +451,53 @@ test('five bots share the normal resource clock and open extraction with one idl
   assert.equal(state.exits.A.open, true);
   assert.ok(state.players.some(player => player.bot && player.escaped));
   assert.ok(state.players.every(player => player.ap >= 0 && player.kap >= 0 && player.mp >= 0));
+});
+
+test('HUD reports only its seat’s permissions, recovery and timers', () => {
+  const f = fixture();
+  const [local, remote] = f.survivors;
+  assert.equal(config.inventoryCapacity, 4);
+  assert.equal(config.downedMovement, 5);
+  assert.equal(f.project(local).me.hud.abilities.exclusive.state, 'locked');
+  assert.equal(f.project(f.killer).me.hud.abilities.exclusive.state, 'locked');
+  assert.ok(!('attack' in f.project(f.killer).me.hud.abilities));
+  assert.ok(f.project(local).players.every(player => !('hud' in player) && !('inventory' in player)));
+
+  f.put(local, OBJECTIVES.generators.vault);
+  const contribution = f.project(local).me.interactions.find(entry => entry.action === 'generator');
+  assert.deepEqual(contribution.cost, { amount: 1, resource: 'AP' });
+  f.send(local, 'generator', { target: 'vault' });
+  assert.ok(f.project(local).me.hud.blocked.some(entry => entry.reason === 'Requires 1 AP'));
+  f.get(remote).statusEffects = [{ id: 'silenced', untilRefresh: true }];
+  assert.equal(f.project(remote).me.hud.effects[0].id, 'silenced');
+  assert.equal(f.project(local).me.hud.effects.length, 0);
+  assert.throws(() => f.send(remote, 'radio', { text: 'Hello' }), /Communications are blocked/);
+  f.refresh();
+  assert.equal(f.project(remote).me.hud.effects.length, 0);
+
+  Object.assign(f.get(local), { dead: true, deaths: 1, hp: 0 });
+  assert.equal(f.project(local).me.hud.recovery.state, 'knocked-out');
+  power(f, ['vault','workshop']);
+  assert.equal(f.project(local).me.hud.recovery.state, 'revivable');
+  Object.assign(f.get(local), { dead: false, hp: 1 });
+  assert.equal(f.project(local).me.hud.lastChance, true);
+  beginLockdown(f.state, 'survivor', f.now, config);
+  assert.equal(f.project(f.killer).me.hud.abilities.attack.state, 'unavailable');
+  assert.ok(!('attack' in f.project(local).me.hud.abilities));
+});
+
+test('HUD caps identification grace at natural Lockdown and projects actual release timing', () => {
+  const f = fixture();
+  const player = f.survivors[0];
+  const natural = f.state.startedAt + config.naturalMs;
+  f.seek(natural - 45_000);
+  power(f);
+  assert.equal(f.project(player).clock.graceAt, natural);
+  const gate = GATES[0];
+  f.put(player, gate.switches[0], 'B1');
+  f.state.gates[gate.id].state = 'closed';
+  f.send(player, 'manual', { target: gate.id });
+  assert.equal(f.project(player).me.hud.manual.end - f.project(player).me.hud.manual.start, config.manualMs);
+  assert.deepEqual(f.project(player).me.hud.manual.cost, { amount: 1, resource: 'AP', timing: 'on completion' });
+  assert.equal(f.project(f.survivors[1]).me.hud.manual, null);
 });

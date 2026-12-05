@@ -31,6 +31,7 @@ export function refresh(state, config) {
     player.resting = false;
     player.yelled = false;
     player.crawled = false;
+    if (player.statusEffects) player.statusEffects = player.statusEffects.filter(effect => !effect.untilRefresh);
     if (player.manual && player.ap < player.manual.cost) player.manual = null;
   }
 }

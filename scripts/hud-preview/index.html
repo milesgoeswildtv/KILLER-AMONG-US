@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Full Tilt HQ · HUD Lab</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/gameplay.css">
+  <link rel="stylesheet" href="/lockdown-hud.css">
+  <style>
+    #lab-control { position: fixed; z-index: 8; inset: auto auto 12px 12px; padding: 5px;
+      color: #e8d4b4; background: #181410; border: 1px solid #826747; font: 12px system-ui, sans-serif; }
+    #lab-control select { background: #22201b; color: #f5e4ca; }
+    #lab-control[hidden] { display: none; }
+  </style>
+  <script type="module" src="/__hud-client.js"></script>
+</head>
+<body class="in-match">
+  <main id="lab-mount"></main>
+  <label id="lab-control">HUD Lab <select aria-label="Preview state" id="lab-state"></select></label>
+</body>
+</html>
