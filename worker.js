@@ -8,6 +8,7 @@ import { authenticate, authStorage, isLocal, localLogin, logout } from './server
 import { handleNetworkOAuth, json, oauthAvailable } from './server/network-oauth.js';
 import { applyAction, createMatch, GameError, joinMatch, viewMatch } from './server/match.js';
 import { randomInt } from './server/random.js';
+import { economyEnabled, economyRequest, NetworkEconomyOutbox } from './server/network-economy.js';
 import { concurrentBoard } from './server/lockdown/concurrent/geometry.js';
 import { concurrentConfig, apply as applyConcurrent, view as viewConcurrent } from './server/lockdown/concurrent/match.js';
 import { advanceWithBots as advanceConcurrent, botMatchAlarmAt as concurrentAlarmAt } from './server/lockdown/concurrent/bots.js';
@@ -73,7 +74,7 @@ async function commandBody(req) {
   }
 }
 
-async function handleAPI(req, env, url) {
+async function handleAPI(req, env, url, ctx) {
   const local = isLocal(url, env);
   const mode = local ?
     env.LOCKDOWN_V3_PLAYTEST === 'true' ? 'lockdown-v3' :
@@ -99,7 +100,20 @@ async function handleAPI(req, env, url) {
   if (url.pathname === '/api/auth/local' && req.method === 'POST') return localLogin(req, env);
   if (url.pathname === '/api/auth/logout' && req.method === 'POST') return logout(req, env);
   if (url.pathname.startsWith('/api/auth/network/')) {
-    return await handleNetworkOAuth(req, env, authStorage(env)) ?? json({ error: 'Unknown route.' }, 404);
+    const onVerified = !local && economyEnabled(env) ? (identity, id_token) => {
+      ctx.waitUntil(economyRequest(env, identity.subject, 'bind', { id_token }).then(result => {
+        if (!result.data?.ok) console.warn('Network economy identity registration was not confirmed.');
+      }));
+    } : undefined;
+    return await handleNetworkOAuth(req, env, authStorage(env), { onVerified }) ?? json({ error: 'Unknown route.' }, 404);
+  }
+
+  if (url.pathname === '/api/network-economy' && req.method === 'GET') {
+    if (local || !economyEnabled(env)) return json({ error: 'Network economy unavailable.' }, 503);
+    const identity = await authenticate(req, env);
+    if (!identity) return json({ error: 'Sign in to read your Network items.' }, 401);
+    const { status, data } = await economyRequest(env, identity.subject, 'snapshot');
+    return json(data, status);
   }
 
   if (url.pathname === '/api/settings' || url.pathname.startsWith('/api/settings/')) {
@@ -142,7 +156,7 @@ async function handleAPI(req, env, url) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (['/fx-lab', '/fx-lab/', '/fx-lab.html'].includes(url.pathname)) {
       if (env.FX_LAB !== 'true') return new Response('Not found', { status: 404 });
@@ -151,7 +165,7 @@ export default {
     }
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
     try {
-      return await handleAPI(req, env, url);
+      return await handleAPI(req, env, url, ctx);
     } catch (error) {
       if (error instanceof GameError) return json({ error: error.message }, error.status);
       console.error('Game API operation failed');
@@ -167,6 +181,7 @@ export class GameRoom extends DurableObject {
     this.boards = new Map();
     this.sql = ctx.storage.sql;
     this.sql.exec('CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
+    if (economyEnabled(env)) this.economyOutbox = new NetworkEconomyOutbox(this.storage, env);
   }
 
   read() {
@@ -175,11 +190,30 @@ export class GameRoom extends DurableObject {
   }
 
   async save(record, previousAlarm, engine) {
+    if (this.economyOutbox && !record.local) {
+      this.storage.transactionSync(() => {
+        const previous = this.read()?.state;
+        this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)', JSON.stringify(record));
+        if (previous?.phase !== 'finished' || previous.matchId !== record.state.matchId) {
+          this.economyOutbox.enqueue(record, Date.now());
+        }
+      });
+      await this.armGameAndEconomy(record, engine);
+      return;
+    }
     this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)', JSON.stringify(record));
     const deadline = engine.alarmAt(record.state, engine.config);
     // Alarm operations are enqueued before another RPC can enter this object.
     if (deadline && deadline !== previousAlarm) await this.storage.setAlarm(deadline);
     else if (!deadline && previousAlarm) await this.storage.deleteAlarm();
+  }
+
+  async armGameAndEconomy(record, engine) {
+    const game = engine.alarmAt(record.state, engine.config);
+    const economy = this.economyOutbox.nextAlarm();
+    const next = Math.min(game ?? Infinity, economy ?? Infinity);
+    if (Number.isFinite(next)) await this.storage.setAlarm(Math.max(next, Date.now()+25));
+    else await this.storage.deleteAlarm();
   }
 
   boardFor(state, config) {
@@ -264,6 +298,11 @@ export class GameRoom extends DurableObject {
     const board = this.boardFor(record.state, config);
     const previousAlarm = engine.alarmAt(record.state, config);
     if (engine.advance(record.state, config, board, Date.now())) await this.save(record, previousAlarm, engine);
-    else if (previousAlarm) await this.storage.setAlarm(previousAlarm);
+    else if (previousAlarm && (!this.economyOutbox || record.local)) await this.storage.setAlarm(previousAlarm);
+    if (this.economyOutbox && !record.local) {
+      await this.economyOutbox.flush();
+      const latest = this.read();
+      if (latest) await this.armGameAndEconomy(latest, matchEngine(latest, this.env));
+    }
   }
 }

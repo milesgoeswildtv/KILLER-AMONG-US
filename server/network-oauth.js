@@ -104,7 +104,7 @@ export async function refreshNetworkSession(env, session, now, { fetcher = fetch
   return tokenRecord(tokens, session.identity, now);
 }
 
-export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, keys = remoteKeys } = {}) {
+export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, keys = remoteKeys, onVerified } = {}) {
   const url = new URL(req.url);
   const isStart = url.pathname === '/api/auth/network/start';
   if (!isStart && url.pathname !== callbackPath) return null;
@@ -148,6 +148,7 @@ export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, k
     const name = [claims.preferred_username, claims.name].find(value => typeof value === 'string' && value.trim());
     const identity = { subject: claims.sub.toLowerCase(), name: name?.trim().slice(0, 32) ?? '' };
     const session = await storage.openSession(tokenRecord(tokens, identity, Date.now()));
+    onVerified?.(identity, tokens.id_token);
     return redirect(flow.lobby ? '/?lobby=' + flow.lobby : '/', session, clearFlow);
   } catch {
     return fail('failed');

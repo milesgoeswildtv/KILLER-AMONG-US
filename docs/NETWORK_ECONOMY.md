@@ -1,0 +1,7 @@
+# Network economy adapter
+
+This development bridge is opt-in. It requires a Network economy gateway URL and the experience-specific server credential, plus `NETWORK_ECONOMY_ENABLED=true`. The gateway must register this game's existing OAuth client ID. The authenticated OAuth callback registers the verified Network subject using the signed ID token, with no effect on the game's own sign-in if the economy service is temporarily unavailable.
+
+`GET /api/network-economy` reads the current verified player's scoped entitlements and loadout from the Network. Feed only known assets at supported versions into cosmetic renderers, and use defaults for missing or retired assets. This bridge leaves the existing legacy piece registry available until its mapped owner and equipment records are reconciled.
+
+The room Durable Object persists terminal match results and outbox items in one storage transaction. It emits `match_completed` for verified human seats and `survivor_escaped` for recorded escaped Lockdown v3 seats after match completion. It ignores local sessions, bots, and already-finished matches inherited at cutover. Match IDs are stable across retries and the existing alarm also schedules delivery. The relay preserves original event payloads, retries temporary errors, and retains permanent or expired failures for review. It cannot issue currency. HTTP performance and prize configuration pertain to staging validation before enablement.
