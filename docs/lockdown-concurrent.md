@@ -96,7 +96,7 @@ Generator-to-generator and corner-to-hub distances are above target on L0. The e
 
 ## Inventory and existing abilities
 
-The two-slot v2 capacity remains. The 13-instance stock is three Health Packs, one Flashlight, one Lockpick, two Notepads, three Walkies and three Tilt Juices. Distribution selects from 58 unique container sites using room, corridor and underground weights of 3, 2 and 1. An exhausted container cannot generate another item. Capacity prevents automatic pickup but leaves a discovered item available locally. Dropping and picking up visible items are free. Escape removes held items. Death drops them in the player's floor and tile.
+The v3 HUD directive increases inventory capacity to four slots. The 13-instance stock is three Health Packs, one Flashlight, one Lockpick, two Notepads, three Walkies and three Tilt Juices. Distribution selects from 58 unique container sites using room, corridor and underground weights of 3, 2 and 1. An exhausted container cannot generate another item. Capacity prevents automatic pickup but leaves a discovered item available locally. Dropping and picking up visible items are free. Escape removes held items. Death drops them in the player's floor and tile.
 
 | Item | Cost and behavior |
 | --- | --- |
@@ -107,7 +107,7 @@ The two-slot v2 capacity remains. The 13-instance stock is three Health Packs, o
 | Walkie | Available to living owners of either alignment. One shared channel with history starting when the item is obtained |
 | Notepad | One general AP to place. Nearby authorized players can read anonymously for free |
 
-Health retains two HP, one standard trap damage, Downed crawling, directional distress, and the existing first-death Afterhours revival. The five-own-turn Downed window becomes ten minutes, or five default resource-cycle durations. The playable Greatlegs, Squeaky and Highsmokezz signatures retain their existing roles. Their old turn-based restrictions use the shared cycle. Rest Assured uses the cycle's movement and general AP. No character-specific Killer abilities were added.
+Health retains two HP, one standard trap damage, Downed crawling with up to five MP per refresh, directional distress, and the existing first-death Afterhours revival. The five-own-turn Downed window becomes ten minutes, or five default resource-cycle durations. The playable Greatlegs, Squeaky and Highsmokezz signatures retain their existing roles. Their old turn-based restrictions use the shared cycle. Rest Assured uses the cycle's movement and general AP. No character-specific Killer abilities were added.
 
 ## State, files and rendering
 

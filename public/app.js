@@ -1,5 +1,5 @@
 import { Board } from './board.js';
-import { concurrentControls, formatTime, renderNetwork } from './concurrent-lockdown.js';
+import { createLockdownHUD } from './lockdown-hud.js';
 import { gameplayShell, layoutGameActions, updateGameplayShell } from './gameplay-shell.js';
 import { Casebook } from './casebook.js';
 import { movementDie } from './die.js';
@@ -57,8 +57,9 @@ function notify(message) {
 }
 
 function clearBoard() {
+  desk?.hud?.disconnect();
   board?.disconnect();
-  if (desk?.shell) {
+  if (desk?.shell || desk?.hud) {
     document.body.classList.remove('in-match');
     $('#suspects').append(suspectsButton);
     if (session?.player) renderAccount();
@@ -205,12 +206,7 @@ function setupDesk() {
   board = new Board(view, to => send('move', view.rulesVersion === 3 ? { target: to } : { to }), { presentationPreview: session?.presentationPreview === true });
   const isLockdown = view.mode === 'lockdown';
   if (!isLockdown) casebook = new Casebook();
-  desk = {
-    matchId: view.matchId,
-    floor: view.me.floor,
-    controls: el('section', { class: 'controls game-actions', 'aria-label': 'Match actions' }),
-    power: isLockdown ? el('section', { class: 'panel lockdown-power', 'aria-label': 'Headquarters power' }) : null,
-  };
+  desk = { matchId: view.matchId, floor: view.me.floor };
   const navigation = [
     suspectsButton, settingsButton,
     ...(board.presentationAudio ? [board.presentationAudio] : []),
@@ -218,10 +214,15 @@ function setupDesk() {
     button('Return home', () => returnHome(true)),
     button('Sign out', signOut),
   ];
-  desk.shell = gameplayShell(board, desk.power ?? casebook.root, desk.controls, navigation);
+  if (view.rulesVersion === 3) desk.hud = createLockdownHUD(board, { send, navigation, returnHome: () => returnHome() });
+  else {
+    desk.controls = el('section', { class: 'controls game-actions', 'aria-label': 'Match actions' });
+    desk.power = isLockdown ? el('section', { class: 'panel lockdown-power', 'aria-label': 'Headquarters power' }) : null;
+    desk.shell = gameplayShell(board, desk.power ?? casebook.root, desk.controls, navigation);
+  }
   controlsKey = '';
   document.body.classList.add('in-match');
-  app.replaceChildren(desk.shell.root);
+  app.replaceChildren((desk.hud ?? desk.shell).root);
 }
 
 function renderDesk(effect) {
@@ -230,12 +231,14 @@ function renderDesk(effect) {
     setupDesk();
     if (orientation !== null) board.camera.heading = board.camera.angle = orientation;
   }
-  updateGameplayShell(desk.shell, view, displayedUser, board.roomAt(view.me.position));
   board.update(view);
-  if (view.rulesVersion === 3) renderNetwork(desk.power, view);
-  else if (desk.power) updatePowerPanel(desk.power, view);
-  else casebook.update(view, displayedUser);
-  renderControls(effect);
+  if (desk.hud) desk.hud.update(view);
+  else {
+    updateGameplayShell(desk.shell, view, displayedUser, board.roomAt(view.me.position));
+    if (desk.power) updatePowerPanel(desk.power, view);
+    else casebook.update(view, displayedUser);
+    renderControls(effect);
+  }
   updateTimer();
 }
 
@@ -361,8 +364,7 @@ function renderControls(effect) {
   const current = document.activeElement;
   const restore = desk.controls.contains(current) && current.name;
   const draft = Object.fromEntries([...desk.controls.querySelectorAll('input[name], select[name]')].map(node => [node.name, node.value]));
-  const content = view.rulesVersion === 3 ? concurrentControls(view, { send, roomAt: key => board.roomAt(key), heading,
-    returnHome: () => returnHome() }) : view.mode === 'lockdown' ? lockdownControls(view, { send, displayedUser,
+  const content = view.mode === 'lockdown' ? lockdownControls(view, { send, displayedUser,
     roomAt: key => board.roomAt(key), movementForm, heading, returnHome, effect }) :
     view.phase === 'turn' ? turnControls(effect) : view.phase === 'finished' ? resultControls() : conferenceControls(effect);
   const previous = desk.controls.querySelector('.game-context');
@@ -378,22 +380,8 @@ function renderControls(effect) {
 
 function updateTimer() {
   const timer = $('[data-countdown]');
-  if (timer && view?.clock) {
-    const clock = view.clock;
-    const now = clock.now + performance.now() - clockAcceptedAt;
-    timer.textContent = view.phase === 'finished' ? 'Ended' :
-      `AP/MP ${formatTime(clock.refreshAt - now)}` + (clock.lockoutAt ? ` · Exit ${formatTime(clock.lockoutAt - now)}` : '');
-    timer.title = [
-      'Match ' + formatTime(now - clock.startedAt),
-      clock.graceAt && 'Identification ' + formatTime(clock.graceAt - now),
-      !clock.lockoutAt && 'Natural Lockdown ' + formatTime(clock.naturalAt - now),
-      'Shutdown ' + formatTime(clock.shutdownAt - now),
-      'Absolute Lockout ' + formatTime(clock.absoluteAt - now),
-    ].filter(Boolean).join(' · ');
-    const deadlines = $('[data-concurrent-deadlines]');
-    if (deadlines) deadlines.textContent = timer.title;
-    const downed = $('[data-concurrent-downed]');
-    if (downed && view.me.downUntil) downed.textContent = 'Downed · ' + formatTime(view.me.downUntil - now);
+  if (desk?.hud && view?.clock) {
+    desk.hud.tick(view.clock.now + performance.now() - clockAcceptedAt);
     return;
   }
   if (timer && view?.deadline) {

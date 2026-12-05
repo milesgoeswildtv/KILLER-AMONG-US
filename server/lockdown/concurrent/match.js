@@ -6,6 +6,7 @@ import { EGRESS, ENTRANCES, GATES, OBJECTIVES, paths, pickSpawns } from './geome
 import { discover, setupIntelligence, siteLabels } from './intelligence.js';
 import { held, inventoryView, lootSites, owns, releaseItem, setupLoot, takeItem } from './items.js';
 import { applyHealing, canMark, placeMarker, signature, signatureTargets } from './signatures.js';
+import { activeStatuses, interactionCost, privateHud } from './hud.js';
 import { ITEM_LABELS, RESOURCE_LOCKDOWN } from './config.js';
 import { at, circuit, clearAbandoned, exitEligible, generatorArea, extractionArea, fullPower, online, protectedStation, roomOpen } from './network.js';
 import { beginLockdown, beginManual, cancelManual, canEnter, finish, maxMP, nextRefresh, refresh, revive, shutdownAt, startingGates, updatePower } from './lifecycle.js';
@@ -299,6 +300,9 @@ export function apply(state, subject, command, config, board, now, { equipped, r
   requireRule(!player.manual || ['cancel', 'radio'].includes(command.action), 'You must remain stationary during the release.');
   requireRule(!player.resting || ['radio', 'face', 'drop', 'pickup', 'use'].includes(command.action),
     'You must remain at rest until the next resource refresh.');
+  if (['radio', 'note'].includes(command.action)) {
+    requireRule(!activeStatuses(player, now).some(effect => effect.id === 'silenced'), 'Communications are blocked.');
+  }
   player.feedback = null;
   if (command.action === 'move') {
     const route = legalRoutes(state, player, config, board).get(command.target);
@@ -337,7 +341,11 @@ export function apply(state, subject, command, config, board, now, { equipped, r
 
 function contextual(state, player, config, board) {
   const result = [];
-  const offer = (action, label, target, item) => result.push({ action, label, target, ...(item && { item }) });
+  const inventory = held(state, player);
+  const offer = (action, label, target, item) => result.push({
+    action, label, target, ...(item && { item }),
+    cost: interactionCost(action, item && inventory.find(entry => entry.id === item), player, config),
+  });
   if (player.manual) {
     offer('cancel', 'Cancel emergency release');
     return result;
@@ -355,7 +363,6 @@ function contextual(state, player, config, board) {
   for (const point of transitions(state, player)) if (player.mp >= config.transitionMP) {
     offer('transition', player.floor === 'L0' ? 'Enter the Underbelly' : 'Climb to Full Tilt HQ', point.id);
   }
-  const inventory = held(state, player);
   for (const entry of inventory) {
     offer('drop', `Drop ${ITEM_LABELS[entry.type]}`, undefined, entry.id);
     if (entry.type === 'tiltJuice') offer('use', 'Drink Tilt Juice', undefined, entry.id);
@@ -433,7 +440,10 @@ export function view(state, identity, config, board, now = Date.now()) {
   }));
   const data = { ...matchEnvelope(state, player, config, seats), mode: 'lockdown', rulesVersion: 3, bots: config.bots, capacity: config.seats };
   if (state.phase === 'lobby') return data;
-  const hasRadio = observing && owns(state, player, 'walkie');
+  const interactions = observing ? contextual(state, player, config, board) : [];
+  const hud = privateHud(state, player, config, board, interactions, observing, now);
+  const silenced = hud.effects.some(effect => effect.id === 'silenced');
+  const hasRadio = observing && owns(state, player, 'walkie') && !silenced;
   const hasNotes = observing && owns(state, player, 'notepad');
   const nearest = observing ? (player.floor === 'L0' ?
     (!state.shutdown && circuit(state, 'control') ? ENTRANCES : []) :
@@ -457,8 +467,8 @@ export function view(state, identity, config, board, now = Date.now()) {
     clock: { now, startedAt: state.startedAt, refreshAt: nextRefresh(state, config), cycle: state.cycle,
       shutdownAt: shutdownAt(state, config), absoluteAt: state.startedAt + config.absoluteMs,
       naturalAt: state.startedAt + config.naturalMs,
-      ...(state.lockdown === 'pre' && state.firstFullPowerAt !== null && { graceAt: state.firstFullPowerAt + config.graceMs }), ...(state.lockdown !== 'pre' && { lockoutAt: state.deadline }) },
-    shutdown: state.shutdown, finishReason: state.finishReason,
+      ...(state.lockdown === 'pre' && state.firstFullPowerAt !== null && { graceAt: Math.min(state.startedAt + config.naturalMs, state.firstFullPowerAt + config.graceMs) }), ...(state.lockdown !== 'pre' && { lockoutAt: state.deadline }) },
+    shutdown: state.shutdown, finishReason: state.finishReason, finishedAt: state.finishedAt,
     ...(player.floor === 'B1' && { undergroundLighting: !observing || !circuit(state, 'control') ?
       'blackout' : state.shutdown ? 'emergency' : 'powered' }),
     markers: [...access, ...localFixtures, ...(observing && player.floor === 'L0' ? Object.entries(config.exitTiles)
@@ -487,14 +497,15 @@ export function view(state, identity, config, board, now = Date.now()) {
       moving: Boolean(player.route), trace: observing ? player.trace : [], vision: observing ? visionFor(player, config) : { kind: 'none', reach: 0 },
       destinations: observing ? Object.fromEntries([...legalRoutes(state, player, config, board)]
         .map(([tile, route]) => [tile, route.length])) : {},
-      interactions: observing ? contextual(state, player, config, board) : [],
+      interactions, hud,
       inventory: observing ? inventoryView(state, player) : [], inventoryCapacity: config.inventoryCapacity,
       intelligence: player.intelligence, observations: observing ? player.observations : [],
       className: signature(player)?.title, submitted: player.submitted, feedback: player.feedback,
       distress: observing ? player.distress.filter(alert => alert.until > now).map(({ direction }) => ({ direction })) : [],
       ...(hasRadio && { radio: state.radio.messages.filter(message => message.id >= player.radioSince) }),
-      canWriteNote: hasNotes && standing(player) && player.ap >= config.itemCost.notepad,
-      notes: observing ? state.notes.filter(note => sees(note.floor, note.tile) && at(player, note.floor, note.tile, config.note.range))
+      noteCost: interactionCost('note', null, player, config),
+      canWriteNote: !silenced && hasNotes && standing(player) && player.ap >= config.itemCost.notepad,
+      notes: observing && !silenced ? state.notes.filter(note => sees(note.floor, note.tile) && at(player, note.floor, note.tile, config.note.range))
         .map(({ id, text }) => ({ id, text })) : [],
     },
   };

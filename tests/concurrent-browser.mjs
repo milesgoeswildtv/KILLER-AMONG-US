@@ -73,7 +73,8 @@ test('six independent sessions join v3, move simultaneously, render HQ and recon
     await page.locator('.gameplay-shell').waitFor({ timeout: 20_000 });
     await page.locator('canvas[data-board-art="full"]').waitFor({ timeout: 55_000 });
     assert.equal(await page.getByRole('button', { name: 'Roll movement die' }).count(), 0);
-    assert.ok(await page.getByText('18/20 MP · 1 AP', { exact: false }).count());
+    assert.equal(await page.locator('[aria-label="18 of 20 movement points"]').count(), 1);
+    assert.equal(await page.locator('[aria-label="1 action points"]').count(), 1);
     await page.screenshot({ path: output + (i ? '/mobile-hq.png' : '/desktop-hq.png') });
     await page.getByRole('button', { name: 'Rotate right' }).click();
     await page.waitForTimeout(450);
