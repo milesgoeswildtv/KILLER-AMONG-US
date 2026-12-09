@@ -85,8 +85,9 @@ async function exercise() {
   await page.keyboard.press('c');
   await wait(page,y=>Math.abs(lockdown.snapshot.yaw-y-Math.PI/2)<.025,startYaw);
   const before=await snap(page);
-  await page.keyboard.down('w');await page.waitForTimeout(320);await page.keyboard.up('w');
-  assert.ok((await snap(page)).x<before.x,'W tracks the rotated camera');
+  await page.keyboard.down('w');
+  await wait(page,x=>lockdown.snapshot.x<x-.09,before.x);
+  await page.keyboard.up('w');
   await drive(page,4.75,-4.05,.31);
   await page.keyboard.press('e');
   await wait(page,()=>lockdown.snapshot.gate);
@@ -110,7 +111,7 @@ async function exercise() {
   await send('touchStart',[stick,flash]);
   await phone.waitForTimeout(130);
   await send('touchEnd',[stick]);
-  await phone.waitForTimeout(420);
+  await wait(phone,position=>Math.hypot(lockdown.snapshot.x-position.x,lockdown.snapshot.z-position.z)>.18,origin);
   await send('touchEnd',[]);
   const after=await snap(phone);
   assert.ok(Math.hypot(after.x-origin.x,after.z-origin.z)>.17,'analog touch moves');
@@ -135,6 +136,7 @@ async function exercise() {
 async function benchmark() {
   const seconds=Number(process.env.DURATION||900);
   const preset=process.env.BENCH_PRESET||'low';
+  const destination=process.env.BENCH_OUTPUT||'evidence/sustained-chromium.json';
   const page=await open({viewport:{width:1920,height:1080}},'&quality='+preset);
   await page.keyboard.press('F3');
   await page.waitForTimeout(3000);
@@ -153,8 +155,13 @@ async function benchmark() {
     if(intervals.length%5===1) await page.locator('#debug-fire').click();
     if(intervals.length%6===2) await page.keyboard.press('c');
     await page.evaluate(()=>{
-      window.measure=[];
-      const tick=t=>{window.measure.push(t);if(window.measure.length<1500)requestAnimationFrame(tick);};
+      const measurements=[];
+      window.measure=measurements;
+      const tick=t=>{
+        if(window.measure!==measurements)return;
+        measurements.push(t);
+        if(measurements.length<1500)requestAnimationFrame(tick);
+      };
       requestAnimationFrame(tick);
     });
     await page.waitForTimeout(Math.min(15000,Math.max(1000,duration-elapsed)));
@@ -167,7 +174,7 @@ async function benchmark() {
       };
     });
     intervals.push({wallSeconds:(performance.now()-start)/1000,...result});
-    await writeFile('evidence/sustained-chromium.json',JSON.stringify({
+    await writeFile(destination,JSON.stringify({
       targetSeconds:seconds, viewport:[1920,1080], preset, chromium:browser.version(), backend:'SwiftShader software WebGL', intervals, errors,
     },null,2));
     console.log(intervals.at(-1).wallSeconds.toFixed(0),mode,result.fps.toFixed(1),result.metrics.calls);

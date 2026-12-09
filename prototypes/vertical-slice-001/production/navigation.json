@@ -241,7 +241,7 @@
   "targets": [
     {
       "id": "generator",
-      "label": "Generator NW",
+      "label": "Generator SW",
       "x": -4.4,
       "z": -3.8,
       "useX": -4.4,

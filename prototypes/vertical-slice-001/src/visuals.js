@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+const nominalPace={walk:2.5,run:4,injured_walk:1.875,flashlight_walk:2.5,crawl:.625};
 const front=new T.Vector3(), look=new T.Vector3(), beamAxis=new T.Vector3(), q=new T.Quaternion(), mountQ=new T.Quaternion(), aimQ=new T.Quaternion(), up=new T.Vector3(0,1,0);
 export async function loadActors(scene, initialLOD=0) {
   const loader=new GLTFLoader();
@@ -80,7 +81,7 @@ export async function loadActors(scene, initialLOD=0) {
       actor.active=next;actor.name=name;
     }
     if(actor.active){
-      const normal={walk:2.5,run:4,injured_walk:1.875,flashlight_walk:2.5,crawl:.625}[name];
+      const normal=nominalPace[name];
       actor.active.timeScale=normal?Math.max(name==='crawl'?0:.56,speed/normal):1;
       actor.mixer.update(dt);
     }
@@ -99,7 +100,7 @@ export async function loadActors(scene, initialLOD=0) {
       if(hero.name==='stop'&&speed<.08&&hero.active?.time<.15)clip='stop';
       if(name==='idle'&&Math.abs(delta)>.65)clip='turn';
       if(hero.name==='turn'&&name==='idle'&&hero.active?.time<.28)clip='turn';
-      play(hero,clip,inspectionClip?2.5:speed,dt);
+      play(hero,clip,inspectionClip?(nominalPace[clip]??0):speed,dt);
     }
     const ignition=state.action?.kind==='ignite';
     hero.props.flash.visible=state.flashlight&&!ignition;

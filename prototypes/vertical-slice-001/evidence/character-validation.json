@@ -1,0 +1,265 @@
+{
+  "meshPrimitives": 5,
+  "triangles": 14370,
+  "vertices": 7527,
+  "maximumWeightSumError": 2.9802322387695312e-8,
+  "bones": [
+    "root",
+    "hips",
+    "spine",
+    "chest",
+    "neck",
+    "head",
+    "clavicle_L",
+    "clavicle_R",
+    "upper_arm_L",
+    "upper_arm_R",
+    "forearm_L",
+    "forearm_R",
+    "hand_L",
+    "hand_R",
+    "fingers_L",
+    "fingers_R",
+    "thigh_L",
+    "thigh_R",
+    "shin_L",
+    "shin_R",
+    "foot_L",
+    "foot_R",
+    "toe_L",
+    "toe_R",
+    "equipment_L",
+    "equipment_R",
+    "flashlight_mount",
+    "lighter_mount",
+    "inventory",
+    "fx_head",
+    "fx_chest",
+    "fx_ground"
+  ],
+  "units": "meters",
+  "clips": [
+    {
+      "name": "idle",
+      "seconds": 2,
+      "footJointHeight": [
+        0.054,
+        0.111
+      ],
+      "handJointHeight": [
+        0.928,
+        0.934
+      ],
+      "maxHandForwardReach": 0.021
+    },
+    {
+      "name": "walk",
+      "seconds": 0.867,
+      "footJointHeight": [
+        0.037,
+        0.298
+      ],
+      "handJointHeight": [
+        0.917,
+        1.01
+      ],
+      "maxHandForwardReach": 0.254
+    },
+    {
+      "name": "run",
+      "seconds": 0.667,
+      "footJointHeight": [
+        0.036,
+        0.457
+      ],
+      "handJointHeight": [
+        0.922,
+        1.033
+      ],
+      "maxHandForwardReach": 0.311
+    },
+    {
+      "name": "start",
+      "seconds": 0.233,
+      "footJointHeight": [
+        0.039,
+        0.192
+      ],
+      "handJointHeight": [
+        0.922,
+        0.965
+      ],
+      "maxHandForwardReach": 0.156
+    },
+    {
+      "name": "stop",
+      "seconds": 0.2,
+      "footJointHeight": [
+        0.034,
+        0.172
+      ],
+      "handJointHeight": [
+        0.917,
+        0.963
+      ],
+      "maxHandForwardReach": 0.143
+    },
+    {
+      "name": "turn",
+      "seconds": 0.467,
+      "footJointHeight": [
+        0.054,
+        0.111
+      ],
+      "handJointHeight": [
+        0.928,
+        0.934
+      ],
+      "maxHandForwardReach": 0.107
+    },
+    {
+      "name": "injured_idle",
+      "seconds": 2,
+      "footJointHeight": [
+        0.054,
+        0.111
+      ],
+      "handJointHeight": [
+        1.002,
+        1.18
+      ],
+      "maxHandForwardReach": 0.453
+    },
+    {
+      "name": "injured_walk",
+      "seconds": 1.067,
+      "footJointHeight": [
+        0.031,
+        0.215
+      ],
+      "handJointHeight": [
+        0.985,
+        1.209
+      ],
+      "maxHandForwardReach": 0.453
+    },
+    {
+      "name": "crawl",
+      "seconds": 1.067,
+      "footJointHeight": [
+        0.108,
+        0.331
+      ],
+      "handJointHeight": [
+        0.185,
+        0.394
+      ],
+      "maxHandForwardReach": 0.22
+    },
+    {
+      "name": "search",
+      "seconds": 1.8,
+      "footJointHeight": [
+        0.057,
+        0.144
+      ],
+      "handJointHeight": [
+        0.887,
+        1.063
+      ],
+      "maxHandForwardReach": 0.48
+    },
+    {
+      "name": "switch",
+      "seconds": 0.7,
+      "footJointHeight": [
+        0.057,
+        0.109
+      ],
+      "handJointHeight": [
+        0.931,
+        1.509
+      ],
+      "maxHandForwardReach": 0.507
+    },
+    {
+      "name": "repair",
+      "seconds": 1.1,
+      "footJointHeight": [
+        0.076,
+        0.127
+      ],
+      "handJointHeight": [
+        0.966,
+        1.128
+      ],
+      "maxHandForwardReach": 0.432
+    },
+    {
+      "name": "pickup",
+      "seconds": 0.8,
+      "footJointHeight": [
+        0.048,
+        0.155
+      ],
+      "handJointHeight": [
+        0.771,
+        1.033
+      ],
+      "maxHandForwardReach": 0.494
+    },
+    {
+      "name": "heal",
+      "seconds": 1.467,
+      "footJointHeight": [
+        0.057,
+        0.116
+      ],
+      "handJointHeight": [
+        0.931,
+        1.332
+      ],
+      "maxHandForwardReach": 0.496
+    },
+    {
+      "name": "flashlight_hold",
+      "seconds": 1.6,
+      "footJointHeight": [
+        0.054,
+        0.111
+      ],
+      "handJointHeight": [
+        0.928,
+        1.27
+      ],
+      "maxHandForwardReach": 0.424
+    },
+    {
+      "name": "flashlight_walk",
+      "seconds": 0.867,
+      "footJointHeight": [
+        0.038,
+        0.271
+      ],
+      "handJointHeight": [
+        0.917,
+        1.274
+      ],
+      "maxHandForwardReach": 0.456
+    },
+    {
+      "name": "sam_burn_container",
+      "seconds": 2.133,
+      "footJointHeight": [
+        0.057,
+        0.143
+      ],
+      "handJointHeight": [
+        0.801,
+        1.185
+      ],
+      "maxHandForwardReach": 0.518
+    }
+  ],
+  "scope": "Joint locations and normalized skin weights. Visual footage and physical contact inspection are separate."
+}

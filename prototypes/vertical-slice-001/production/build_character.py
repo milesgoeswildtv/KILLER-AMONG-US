@@ -314,27 +314,30 @@ def pose(name,u):
         if name=='sam_burn_container':
             reach=26 if u<.27 else 47 if u<.53 else 68
             bend=5 if u<.48 else 21
-        hips_offset(0,-bend*.005*value)
+        crouch={'search':33,'repair':17,'switch':1,'pickup':39,'heal':7,'sam_burn_container':32}[name]*value
+        hips_offset(0,-.86*(1-cos(radians(crouch))))
         bone_rot('chest',bend*value)
         bone_rot('head',17*value)
         for side,d in [('L',1),('R',-1)]:
             active=side=='R' or name in ['search','repair','heal']
-            bone_rot('thigh_'+side,-bend*.45*value)
-            bone_rot('shin_'+side,bend*.75*value)
+            bone_rot('thigh_'+side,-crouch)
+            bone_rot('shin_'+side,2*crouch)
+            bone_rot('foot_'+side,-crouch)
             if active:
                 bone_rot('upper_arm_'+side,-(reach+swing*7*d)*value,0,-d*6*value)
                 bone_rot('forearm_'+side,-(26+swing*11*d)*value)
                 bone_rot('hand_'+side,-7*value)
     if name=='crawl':
-        hips_offset(0,-.62+sin(theta*2)*.028)
+        hips_offset(0,-.575+sin(theta*2)*.022)
         bone_rot('hips',25)
         bone_rot('spine',24)
         bone_rot('chest',23)
         bone_rot('head',-39)
         for side,d in [('L',1),('R',-1)]:
             v=swing*d
-            bone_rot('thigh_'+side,-16+31*v)
-            bone_rot('shin_'+side,81+18*v)
+            bone_rot('thigh_'+side,-74+7*v)
+            bone_rot('shin_'+side,154-7*v)
+            bone_rot('foot_'+side,-75)
             bone_rot('upper_arm_'+side,-27+26*v)
             bone_rot('forearm_'+side,-24-17*v)
     if name=='turn':

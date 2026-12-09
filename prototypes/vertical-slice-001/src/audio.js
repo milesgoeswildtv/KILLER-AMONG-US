@@ -8,9 +8,12 @@ export function makeAudio() {
     if(ctx.state==='suspended')await ctx.resume().catch(()=>{});
   }
   function buffer(name){
-    if(!buffers.has(name))buffers.set(name,fetch(`/assets/audio/${name}.ogg`)
-      .then(response=>{if(!response.ok)throw Error(name);return response.arrayBuffer();})
-      .then(data=>ctx.decodeAudioData(data)).catch(()=>null));
+    async function load(extension){
+      const response=await fetch(`/assets/audio/${name}.${extension}`);
+      if(!response.ok)throw Error(name);
+      return ctx.decodeAudioData(await response.arrayBuffer());
+    }
+    if(!buffers.has(name))buffers.set(name,load('ogg').catch(()=>load('m4a')).catch(()=>null));
     return buffers.get(name);
   }
   async function play(name, gain=.65, place=null, speed=1) {
