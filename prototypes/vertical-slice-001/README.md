@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:3000/`. For a production build, run `npm run build` followed by `npm run preview`. The app expects its own HTTP origin at the root path.
+Open `http://localhost:3000/`. For a production build, run `npm run build` followed by `npm run preview`. The app expects its own HTTP origin at the root path. The downloadable package also includes the built `dist/` folder. Serve it with `python3 -m http.server 3000 --directory dist` to play from the package without installing dependencies.
 
 | Input | Action |
 | --- | --- |

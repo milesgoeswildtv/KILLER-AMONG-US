@@ -28,4 +28,4 @@ The browser inspection page also plays the exported clips. After launching the p
 - [Browser checks and final state snapshots](browser-checks.json)
 - [Graphics presets, simultaneous touch sprint, and touch cancellation](presets-touch-check.json)
 - [Rig hierarchy, weights, and sampled joint ranges](character-validation.json)
-- [Sustained software-rendering samples](sustained-chromium.json)
+- [15-minute software-rendering report](PERFORMANCE.md) and [recorded samples](sustained-chromium.json)
