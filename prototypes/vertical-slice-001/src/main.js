@@ -138,7 +138,7 @@ function toggleDiagnostics(){
   $('#diagnostics').hidden=!$('#diagnostics').hidden;
 }
 function dispatch(action){
-  if(action!=='moveIntent')void audio.unlock();
+  void audio.unlock();
   if(action==='settings'){settingsOpen(!paused);return;}
   if(action==='diagnostics'){toggleDiagnostics();return;}
   if(paused||viewMode)return;

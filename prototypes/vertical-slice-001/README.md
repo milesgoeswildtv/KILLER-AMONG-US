@@ -47,4 +47,4 @@ npm run test:browser
 node tests/browser.mjs --sustained
 ```
 
-Run the server before the browser commands. Set `CHROMIUM` to a Chromium executable and `SLICE_URL` to the server root if needed. The sustained test defaults to 900 seconds. `DURATION` and `BENCH_PRESET` override its length and preset.
+Run the server before the browser commands. Set `CHROMIUM` to a Chromium executable and `SLICE_URL` to the server root if needed. The sustained test defaults to 900 seconds. `DURATION` and `BENCH_PRESET` override its length and preset. Set `NATIVE_GRAPHICS=1` to use Chromium’s default graphics path instead of forcing software WebGL.

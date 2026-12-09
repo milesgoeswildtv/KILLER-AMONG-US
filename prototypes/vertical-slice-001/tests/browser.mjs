@@ -5,9 +5,11 @@ import { chromium } from 'playwright-core';
 
 const root = process.env.SLICE_URL || 'http://127.0.0.1:3000/';
 const executablePath = process.env.CHROMIUM || '/usr/bin/chromium';
-const browser = await chromium.launch({ executablePath, args:[
-  '--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--enable-precise-memory-info',
-] });
+const nativeGraphics=process.env.NATIVE_GRAPHICS==='1';
+const softwareFlags=nativeGraphics?[]:['--use-angle=swiftshader','--enable-unsafe-swiftshader'];
+const browser=await chromium.launch({
+  executablePath,args:['--no-sandbox','--enable-precise-memory-info',...softwareFlags],
+});
 const errors=[];
 async function open(options, query='') {
   const page=await browser.newPage(options);
@@ -175,7 +177,7 @@ async function benchmark() {
     });
     intervals.push({wallSeconds:(performance.now()-start)/1000,...result});
     await writeFile(destination,JSON.stringify({
-      targetSeconds:seconds, viewport:[1920,1080], preset, chromium:browser.version(), backend:'SwiftShader software WebGL', intervals, errors,
+      targetSeconds:seconds, viewport:[1920,1080], preset, chromium:browser.version(), backend:nativeGraphics?'Browser default graphics path':'SwiftShader software WebGL', intervals, errors,
     },null,2));
     console.log(intervals.at(-1).wallSeconds.toFixed(0),mode,result.fps.toFixed(1),result.metrics.calls);
   }

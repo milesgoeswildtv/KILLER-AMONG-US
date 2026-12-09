@@ -8,7 +8,7 @@
     "dev": "vite --host 0.0.0.0 --port 3000 --strictPort",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3000 --strictPort",
-    "test": "node --test tests/simulation.test.js",
+    "test": "node tests/simulation.test.js",
     "test:browser": "node tests/browser.mjs"
   },
   "name": "lockdown-vertical-slice",
