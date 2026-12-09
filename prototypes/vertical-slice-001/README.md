@@ -37,7 +37,7 @@ On a touch device, hold and drag the left joystick and use the right-side contro
 - [Editable Workshop and corridor Blender file](production/workshop-corridor.blend)
 - [Runtime collision and interaction coordinates](production/navigation.json)
 
-Append `?dev=1` to expose diagnostics in a preview build. Use `?dev=1&inspect=three_front&clip=run` for a looping character inspection. See the evidence index for all views and clips.
+Append `?dev=1` to expose diagnostics in a preview build. On touch screens, open Development Diagnostics from Settings or add `&diagnostics=1` to the URL. Use `?dev=1&inspect=three_front&clip=run` for a looping character inspection. See the evidence index for all views and clips.
 
 ## Reproduce checks
 

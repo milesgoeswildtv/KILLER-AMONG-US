@@ -23,3 +23,5 @@
   .touch #joystick{bottom:calc(var(--bottom) + 79px)}
   .touch .touch-actions{bottom:calc(var(--bottom) + 60px)}
 }
+
+#settings-diagnostics{width:100%;margin-top:8px;padding:7px;background:#252720;border:1px solid var(--line);font-size:9px;color:var(--gold);letter-spacing:.08em}

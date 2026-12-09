@@ -223,6 +223,10 @@ $('#touch-mode').onchange=e=>{settings.touch=e.target.value;touchLayout();save()
 $('#touch-side').onchange=e=>{settings.side=e.target.value;touchLayout();save();};
 $('#deadzone').oninput=e=>{settings.deadzone=Number(e.target.value);touchLayout();save();};
 if(development){
+  const diagnosticsInSettings=$('#settings-diagnostics');
+  diagnosticsInSettings.hidden=false;
+  diagnosticsInSettings.onclick=()=>{settingsOpen(false);$('#diagnostics').hidden=false;};
+  if(params.get('diagnostics')==='1'&&!viewMode)$('#diagnostics').hidden=false;
   $('#debug-fire').onclick=()=>effects.preview();
   $('#debug-light').onchange=e=>state.lighting=Number(e.target.value);
   $('#debug-health').onchange=e=>{state.health=e.target.value;state.action=null;};
