@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:,">
+<meta name="theme-color" content="#101212">
+<title>KILLEЯ AMØNG US — LØCKDØWN</title>
+</head>
+<body>
+<div id="app">
+  <div id="world" aria-label="Interactive 3D game"></div>
+  <div class="vignette"></div>
+  <header class="top">
+    <div class="brand"><div class="mark" aria-hidden="true"><i></i><i></i><i></i></div><div><strong>KILLEЯ AMØNG US</strong><small>F U L L &nbsp; T I L T &nbsp; H Q</small></div></div>
+    <div class="phase"><span><b></b> LØCKDØWN</span><time id="timer">00:00</time><small id="lighting-state">NORMAL POWER</small></div>
+    <div class="top-right"><button id="sound" aria-label="Mute audio" title="Toggle audio">♪</button><button id="settings" aria-label="Settings" title="Settings · Esc">⚙</button></div>
+  </header>
+  <aside class="mission">
+    <div class="eyebrow"><i></i> SECTOR 01 <span> / </span> L0</div>
+    <h1 id="room">THE WORKSHOP</h1>
+    <div class="objective"><div class="objective-icon">ϟ</div><div><small>ACTIVE OBJECTIVE</small><strong id="objective">Restore auxiliary power</strong></div></div>
+  </aside>
+  <aside class="generators"><div><span>GENERATOR NETWORK</span><strong id="gen-count">0 / 4</strong></div><section><span title="Northwest" ><b>ϟ</b> NW</span><span><b>ϟ</b> NE</span><span title="Southwest · in this slice" id="sw"><b>ϟ</b> SW</span><span><b>ϟ</b> SE</span></section></aside>
+  <div id="world-labels"></div>
+  <div id="context" hidden><button id="context-action" aria-label="Contextual interaction"><kbd>E</kbd><span id="context-text"></span></button><div id="progress" hidden><i></i></div><small id="context-secondary"></small></div>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <div id="touch">
+    <div id="joystick" role="group" aria-label="Movement joystick"><div id="stick"></div></div>
+    <div class="touch-actions"><button data-act="left" aria-label="Rotate camera left">↶</button><button data-act="right" aria-label="Rotate camera right">↷</button><button id="touch-sprint" aria-label="Hold to sprint">⇧</button><button data-act="flash" aria-label="Toggle flashlight">◉</button><button data-act="ability" aria-label="Signature ability">♨</button><button data-act="interact" aria-label="Interact">✦</button></div>
+  </div>
+  <footer class="hud">
+    <div class="identity"><div id="portrait" class="portrait" aria-label="Samoxic portrait"><span>Ø</span></div><div><small>PLAYING AS</small><strong>SAMOXIC</strong><div class="health"><b id="hearts">♥ ♥</b><small id="health-status">HEALTHY</small></div><div id="standin">PROVISIONAL MODEL</div></div></div>
+    <div class="inventory" aria-label="Inventory"><div class="hud-label">INVENTORY</div><div id="slots"></div></div>
+    <div class="equipment"><div class="hud-label"><span>◆</span> SAMOXIC SIGNATURE</div><div><button data-act="flash" title="Toggle flashlight"><span>◉</span><small>FLASHLIGHT</small><kbd>F</kbd></button><button data-act="ability" title="Ignite eligible container"><span>♨</span><small>IGNITE</small><kbd>Q</kbd></button></div></div>
+  </footer>
+  <div class="controls"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> MOVE</span><span><kbd>SHIFT</kbd> SPRINT</span><span><kbd>E</kbd> INTERACT</span><span><kbd>Z</kbd> <kbd>C</kbd> CAMERA</span><button id="diag-toggle" title="Diagnostics · F3">▥ DIAGNOSTICS</button></div>
+  <div id="settings-panel" hidden>
+    <section class="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="eyebrow">FULL TILT HQ</div><h2 id="settings-title">Settings</h2>
+      <label>Graphics <select id="quality"><option value="low">Low</option><option value="standard">Standard</option><option value="high">High</option></select></label>
+      <label>Touch controls <select id="touch-mode"><option value="auto">Auto</option><option value="on">Always show</option><option value="off">Hide</option></select></label>
+      <label>Joystick side <select id="touch-side"><option value="left">Left</option><option value="right">Right</option></select></label>
+      <label>Joystick dead zone <input id="deadzone" type="range" min="0.04" max="0.35" step="0.01" value="0.13"></label>
+      <button id="resume">RESUME GAME</button>
+    </section>
+  </div>
+  <section id="diagnostics" hidden><div><strong>Development diagnostics</strong><button id="diag-close" aria-label="Close diagnostics">×</button></div>
+    <pre id="metrics"></pre><canvas id="history" width="260" height="34" aria-label="Frame time history"></canvas>
+    <label>Lighting <select id="debug-light"><option value="0">Normal</option><option value="1">Green</option><option value="2">Crimson</option><option value="3">Blackout</option></select></label>
+    <label>Locomotion <select id="debug-health"><option value="healthy">Healthy</option><option value="injured">Injured</option><option value="down">Down</option></select></label>
+    <label>Animated actors <select id="debug-actors"><option>1</option><option>2</option><option>4</option><option>6</option></select></label>
+    <label>Preset <select id="debug-quality"><option value="low">Low</option><option value="standard">Standard</option><option value="high">High</option></select></label>
+    <div class="debug-buttons"><button data-act="left">Rotate</button><button data-act="flash">Light</button><button id="debug-fire">Fire VFX</button><button id="debug-touch">Touch</button></div>
+  </section>
+  <div id="loading" role="status"><strong>KILLEЯ AMØNG US</strong><span>Entering Full Tilt HQ…</span></div>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body></html>

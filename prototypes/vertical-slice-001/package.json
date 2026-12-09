@@ -1,0 +1,17 @@
+{
+  "dependencies": {
+    "playwright-core": "1.56.1",
+    "three": "0.180.0",
+    "vite": "7.2.2"
+  },
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000 --strictPort",
+    "test": "node --test tests/simulation.test.js",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "name": "lockdown-vertical-slice",
+  "private": true,
+  "type": "module"
+}
