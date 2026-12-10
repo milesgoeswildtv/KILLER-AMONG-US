@@ -91,3 +91,7 @@ All browser measurements used a Cloud VM with 5 AMD EPYC 9V74 vCPUs, Chromium 15
 | Desktop 1024 × 576, 6 visible, 6 actual authenticated seats, 1 rendered browser session | Low, 532 × 299 | 11.6 | 86.1 / 116.7 / 216.7 | 46,782 / 216 / 39 |
 
 Each mixed-device viewport used 90 sampled animation frames, with observed JavaScript heap approximately 18.6 MB desktop and 19.2 MB emulated mobile at the sampling point. The six-avatar measurement collected 100 samples over 8.6 seconds. These are short software-renderer measurements. The loopback playtest used five independent protocol drivers in its six-avatar run. It did not establish real-device 30/60 FPS, sustained thermals or memory behavior, or WAN latency and bandwidth. The encoded trailer frame rate is independent of the sampled game FPS.
+
+The encounter capture logged 4,259 local HTTP sync responses from protocol-controlled seats. Median round-trip time was 4.73 ms, p95 was 14.72 ms and the mean JSON response was 2,667 bytes. The test used loopback and includes both gameplay and setup requests. JSON sizes exclude headers and browser-rendered seat traffic.
+
+The gameplay trailer combines real runtime footage and labeled runtime stills from accelerated private sessions. It covers all nine HQ rooms, B1, a closing gate, a flashlight test in blackout, directional combat, field revival, and a completed Escape A match. The flashlight recording used a test loot profile to guarantee equipment. The approved standard loot distribution and full timing remain the playable defaults.
