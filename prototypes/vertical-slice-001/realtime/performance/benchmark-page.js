@@ -7,10 +7,10 @@ const quality=settings.get('quality')||'standard';
 const started=performance.now();
 const adapterPath='./webgpu-adapter.js';
 const createEngine=api==='webgpu'?(await import(/* @vite-ignore */ adapterPath)).createEngine:undefined;
-const view=await renderer(document.querySelector('#world'),{createEngine,benchmark:true});
+const view=await renderer(document.querySelector('#world'),{createEngine,benchmark:true,characterLod:settings.get('lod')||'lod2',flashBudget:Number(settings.get('flashBudget')||1)});
 const initializationMs=performance.now()-started;
 view.preset(quality);
-view.settings?.({preset:quality,fixed:true,scale:Number(settings.get('scale')||1),dpr:1,fps:0,particles:quality==='low'?'low':quality==='high'?'high':'standard'});
+view.settings?.({preset:quality,fixed:true,scale:Number(settings.get('scale')||1),dpr:1,fps:0,...(settings.has('shadow')?{shadow:settings.get('shadow')}:{}),particles:quality==='low'?'low':quality==='high'?'high':'standard'});
 const canvas=document.querySelector('canvas');
 const gl=api==='webgl'?canvas.getContext('webgl2'):null;
 const info=gl?.getExtension('WEBGL_debug_renderer_info');
@@ -36,9 +36,9 @@ window.bench={
   async run(scenario,measureMs=2750,warmMs=3200){
     const count=Number(scenario.match(/^casino-(\d+)$/)?.[1]||6);
     const sample=fixture(scenario,count);
-    const frames=[],cpu=[],gpu=[],pending=[],snapshots=[],sections={};
+    const frames=[],cpu=[],gpu=[],pending=[],calls=[],triangles=[],regions=[],sections={},memory=[];
     const start=await wait();
-    let previous=start,metrics;
+    let previous=start,metrics,memoryAt=start;
     while(previous-start<measureMs+warmMs){
       const frame=await wait();
       const delta=frame-previous;
@@ -61,15 +61,21 @@ window.bench={
         }
       }
       if(measured){
-        frames.push(delta);cpu.push(cost);snapshots.push(metrics);
+        frames.push(delta);cpu.push(cost);calls.push(metrics.calls);triangles.push(metrics.triangles);
+        if(Number.isFinite(metrics.regions))regions.push(metrics.regions);
+        if(frame-memoryAt>15000){
+          memoryAt=frame;
+          memory.push({elapsedSeconds:(frame-start)/1000,heapBytes:performance.memory?.usedJSHeapSize,
+            gpuTextureObjects:metrics.textures,gpuGeometryObjects:metrics.geometries,shaderPrograms:metrics.programs});
+        }
         for(const [key,ms] of Object.entries(metrics.sections??{}))(sections[key]??=[]).push(ms);
       }
     }
     pending.forEach(query=>gl.deleteQuery(query));
     const intervals=summarize(frames);
     return {scenario,count,intervals,fps:1000/intervals.mean,onePercentLow:1000/intervals.worstOnePercent,
-      renderCpuMs:summarize(cpu),gpuMs:summarize(gpu),regions:summarize(snapshots.map(v=>v.regions).filter(Number.isFinite)),
-      calls:summarize(snapshots.map(v=>v.calls)),triangles:summarize(snapshots.map(v=>v.triangles)),
+      renderCpuMs:summarize(cpu),gpuMs:summarize(gpu),regions:summarize(regions),
+      calls:summarize(calls),triangles:summarize(triangles),memory,
       sections:Object.fromEntries(Object.entries(sections).map(([k,v])=>[k,summarize(v)])),
       details:metrics,heapBytes:performance.memory?.usedJSHeapSize};
   },

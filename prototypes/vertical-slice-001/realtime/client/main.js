@@ -75,6 +75,7 @@ function modes(){
   });
   if(prefs.quality==='custom'){
     const choice=(title,key,values,numeric=false)=>{
+      if(!values.includes(graphics[key]))values=[graphics[key],...values];
       select(title,values.map(value=>[String(value),String(value)]),String(graphics[key]),v=>{
         prefs.custom={...prefs.custom,[key]:numeric?Number(v):v};
         apply({...prefs.custom,preset:'custom'});
@@ -88,7 +89,7 @@ function modes(){
     choice('Reflections','reflections',['matte','standard','high']);
     choice('Particle density','particles',['low','standard','high']);
     choice('Environmental detail','detail',['reduced','high']);
-    choice('Textures','textures',['reduced','standard']);
+    choice('Textures','textures',['reduced','standard','compressed']);
   }
   select('Touch controls',[['auto','Automatic'],['on','Always show'],['off','Always hide']],prefs.touch,v=>{prefs.touch=v;touchLayout();});
   select('Keyboard layout',[['wasd','WASD and arrows'],['zqsd','ZQSD and arrows']],prefs.keyboard,v=>{prefs.keyboard=v;input.setLayout(v);});
@@ -259,6 +260,7 @@ function applyState(next,notice){
   }
   if(next.outcome)lastPhase=next.outcome;
   if(next.phase==='loading')note(`Private assignment · ${next.role}`);
+  if(next.phase==='active'&&before?.phase!=='active')view?.resetTiming();
   state=next;clockOffset=next.now-wallClock();
   predictionWorld=next.phase==='active'&&next.generators?{
     rules:{radius:RULES.radius,repair:1},gates:Object.fromEntries(next.gates.map(g=>[g.id,g])),
@@ -477,7 +479,7 @@ function loop(ms){
   clientWorkMs=clientWorkMs*.92+((predictedAt-started)+remaining)*.08;
   requestAnimationFrame(loop);
 }
-document.addEventListener('visibilitychange',()=>{previous=performance.now();clock.reset();});
+document.addEventListener('visibilitychange',()=>{previous=performance.now();clock.reset();view?.resetTiming();});
 requestAnimationFrame(loop);
 if(isDev){
   const report=()=>({measuredAt:new Date().toISOString(),browser:navigator.userAgent,

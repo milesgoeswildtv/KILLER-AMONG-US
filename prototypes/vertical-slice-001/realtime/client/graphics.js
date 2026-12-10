@@ -21,7 +21,7 @@ export function graphicsOptions({preset='auto',...overrides}={}){
   options.reflections=permits(options.reflections,['matte','standard','high'],base.reflections);
   options.particles=permits(options.particles,['low','standard','high'],base.particles);
   options.detail=permits(options.detail,['reduced','high'],base.detail);
-  options.textures=permits(options.textures,['reduced','standard'],base.textures);
+  options.textures=permits(options.textures,['reduced','standard','compressed'],base.textures);
   return options;
 }
 
@@ -31,7 +31,7 @@ export function adaptiveResolution(){
     scale=value;stable=0;lastCheck=at;
     return scale;
   }
-  function update(at,intervals,cap=0){
+  function update(at,intervals,cap=0,maxScale=1){
     if(at-lastCheck<2500||intervals.length<24)return scale;
     lastCheck=at;
     const sorted=intervals.slice().sort((a,b)=>a-b);
@@ -39,9 +39,9 @@ export function adaptiveResolution(){
     const target=1000/Math.min(cap||60,60);
     if(upper>target*1.24){
       stable=0;
-      scale=clamp(scale-(upper>target*1.9?.105:.05),.50,1);
+      scale=clamp(scale-(upper>target*1.9?.105:.05),.50,maxScale);
     }else if(upper<target*1.08){
-      if(++stable===4){scale=clamp(scale+.05,.50,1);stable=0;}
+      if(++stable===4){scale=clamp(scale+.05,.50,maxScale);stable=0;}
     }else stable=0;
     return scale;
   }

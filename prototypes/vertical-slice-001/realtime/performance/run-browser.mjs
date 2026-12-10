@@ -9,11 +9,11 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const outfile=process.argv[2];
 const api=process.env.LOCKDOWN_API??'webgl';
 const size=process.env.LOCKDOWN_VIEWPORT==='touch'?{width:844,height:390}:{width:1152,height:648};
-const shell=await createServer({configFile:resolve(root,'vite.realtime.config.js'),server:{host:'127.0.0.1',port:0,strictPort:true}});
+const shell=await createServer({configFile:resolve(root,'vite.realtime.config.js'),server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false}});
 await shell.listen();
 const chosen=process.env.LOCKDOWN_SCENES?.split(',')??scenes;
 const chromiumArgs=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--enable-precise-memory-info'];
-if(process.env.LOCKDOWN_GPU_PROBE)chromiumArgs.push('--enable-unsafe-webgpu','--enable-features=Vulkan','--use-vulkan=swiftshader','--disable-vulkan-surface');
+if(process.env.LOCKDOWN_GPU_PROBE)chromiumArgs.push('--enable-unsafe-webgpu','--enable-features=Vulkan','--use-vulkan=swiftshader');
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',args:chromiumArgs});
 const captures=[];
 const errors=[];
@@ -22,7 +22,10 @@ page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
 const session=await page.context().newCDPSession(page);
 let data;
 try{
-  await page.goto(`http://127.0.0.1:${shell.httpServer.address().port}/realtime/performance/benchmark.html?api=${api}&quality=${process.env.LOCKDOWN_QUALITY??'standard'}&scale=${process.env.LOCKDOWN_SCALE??1}`);
+  const query=new URLSearchParams({api,quality:process.env.LOCKDOWN_QUALITY??'standard',scale:process.env.LOCKDOWN_SCALE??'1',
+    lod:process.env.LOCKDOWN_LOD??'lod2',flashBudget:process.env.LOCKDOWN_FLASH_BUDGET??'1'});
+  if(process.env.LOCKDOWN_SHADOW)query.set('shadow',process.env.LOCKDOWN_SHADOW);
+  await page.goto(`http://127.0.0.1:${shell.httpServer.address().port}/realtime/performance/benchmark.html?${query}`);
   await page.waitForFunction(()=>window.bench,{},{timeout:15000});
   data=await page.evaluate(async()=>({api:bench.api,adapter:bench.adapter,webgpu:await bench.probe(),initializationMs:bench.initializationMs,ua:navigator.userAgent}));
   console.log(data);

@@ -17,7 +17,7 @@ const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const now=()=>performance.timeOrigin/1000+performance.now()/1000;
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../dist-realtime');
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json',
-  '.webmanifest':'application/manifest+json','.webp':'image/webp','.png':'image/png','.glb':'model/gltf-binary','.ogg':'audio/ogg','.m4a':'audio/mp4','.mp4':'video/mp4'};
+  '.webmanifest':'application/manifest+json','.ktx2':'image/ktx2','.wasm':'application/wasm','.webp':'image/webp','.png':'image/png','.glb':'model/gltf-binary','.ogg':'audio/ogg','.m4a':'audio/mp4','.mp4':'video/mp4'};
 function json(res,status,data){
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Vary':'Authorization','X-Content-Type-Options':'nosniff'});
   res.end(JSON.stringify(data));

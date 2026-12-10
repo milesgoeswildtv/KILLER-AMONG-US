@@ -83,9 +83,9 @@ export function buildRegions(worlds){
   }
   const cameraMatrix=new T.Matrix4(),frustum=new T.Frustum(),distanceToDoor=new T.Vector2();
   const active=[];
-  function select(floor,camera,x,z){
+  function select(floor,camera,x,z,detail){
     cameraMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-    frustum.setFromProjectionMatrix(cameraMatrix);
+    frustum.setFromProjectionMatrix(cameraMatrix,camera.coordinateSystem);
     worlds.L0.visible=floor==='L0';worlds.B1.visible=floor==='B1';
     active.length=0;
     for(const region of floors[floor].values()){
@@ -98,7 +98,14 @@ export function buildRegions(worlds){
     const location=roomAt(floor,x,z);
     for(const region of active){
       const entries=roomById.get(region.room)?.entries;
-      region.nearPortal=!region.room||region.room===location||entries?.some(([px,pz])=>distanceToDoor.set(px-x,pz-z).lengthSq()<=54);
+      const nearPortal=entries?.some(([px,pz])=>distanceToDoor.set(px-x,pz-z).lengthSq()<=54);
+      const east=Math.max(region.bounds.min.x-x,0,x-region.bounds.max.x);
+      const south=Math.max(region.bounds.min.z-z,0,z-region.bounds.max.z);
+      const showDetail=detail!=='reduced'||region.room!==null&&region.room===location||nearPortal||east*east+south*south<=56;
+      if(region.showDetail!==showDetail){
+        region.showDetail=showDetail;
+        for(const item of region.detail)item.visible=showDetail;
+      }
     }
     return active;
   }
