@@ -2,24 +2,44 @@ const keyActions = {
   KeyE:'interact', KeyF:'flash', KeyQ:'ability', KeyR:'killer', KeyZ:'left', KeyC:'right',
   Digit1:'slot0', Digit2:'slot1', Digit3:'slot2', Digit4:'slot3', Escape:'settings', F3:'diagnostics',
 };
-const movement = new Set(['KeyW','KeyA','KeyS','KeyD','ShiftLeft','ShiftRight','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
+const arrows=['ArrowUp','ArrowLeft','ArrowDown','ArrowRight'];
+const layouts={wasd:['KeyW','KeyA','KeyS','KeyD'],zqsd:['KeyZ','KeyQ','KeyS','KeyD']};
 export function makeInput(dispatch) {
   const held = new Set(), analog = { x:0, y:0, sprint:false, deadzone:.13 };
   const joystick=document.querySelector('#joystick'), stick=document.querySelector('#stick'), sprint=document.querySelector('#touch-sprint');
-  let pointer = null, sprintPointer = null;
+  let pointer=null,sprintPointer=null,aimId=null,aim=null,layout='wasd';
+  const field=document.querySelector('#world');
+  const setAim=e=>{aim={x:e.clientX,y:e.clientY};};
+  field.addEventListener('pointerdown',e=>{
+    if(e.pointerType!=='touch'&&e.button!==2)return;
+    if(aimId!==null)return;
+    e.preventDefault();aimId=e.pointerId;field.setPointerCapture(aimId);setAim(e);
+  });
+  field.addEventListener('pointermove',e=>{if(e.pointerId===aimId)setAim(e);});
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])field.addEventListener(type,e=>{
+    if(e.pointerId===aimId){aimId=null;aim=null;}
+  });
   function clear() {
     held.clear(); analog.x=analog.y=0; analog.sprint=false;
-    pointer=null; sprintPointer=null;
+    pointer=null;sprintPointer=null;aimId=null;aim=null;
     stick.style.transform=''; sprint.classList.remove('on');
   }
   window.addEventListener('keydown',e=>{
     if (e.target.matches('select,input,textarea') && e.code!=='Escape') return;
-    if(movement.has(e.code)||e.code in keyActions)e.preventDefault();
-    if(movement.has(e.code)){
-      held.add(e.code);
-      if(!e.repeat&&!e.code.startsWith('Shift'))dispatch('moveIntent');
+    const sprintKey=e.code==='ShiftLeft'||e.code==='ShiftRight';
+    const moves=sprintKey||arrows.includes(e.code)||layouts[layout].includes(e.code);
+    let action=keyActions[e.code];
+    if(layout==='zqsd'){
+      if(e.code==='KeyQ'||e.code==='KeyZ')action=null;
+      if(e.code==='KeyX')action='ability';
+      if(e.code==='KeyA')action='left';
     }
-    if(!e.repeat&&keyActions[e.code])dispatch(keyActions[e.code]);
+    if(moves||action)e.preventDefault();
+    if(moves){
+      held.add(e.code);
+      if(!e.repeat&&!sprintKey)dispatch('moveIntent');
+    }
+    if(!e.repeat&&action)dispatch(action);
   });
   window.addEventListener('keyup',e=>held.delete(e.code));
   window.addEventListener('blur',clear);
@@ -72,10 +92,12 @@ export function makeInput(dispatch) {
   const active=(...keys)=>keys.some(key=>held.has(key))?1:0;
   const sample={x:0,y:0,sprint:false};
   return {
-    clear, analog,
+    clear, analog, get aim(){return aim;},
+    setLayout(next){layout=Object.hasOwn(layouts,next)?next:'wasd';clear();},
     sample(){
-      sample.x=analog.x+active('KeyD','ArrowRight')-active('KeyA','ArrowLeft');
-      sample.y=analog.y+active('KeyW','ArrowUp')-active('KeyS','ArrowDown');
+      const [front,left,back,right]=layouts[layout];
+      sample.x=analog.x+active(right,'ArrowRight')-active(left,'ArrowLeft');
+      sample.y=analog.y+active(front,'ArrowUp')-active(back,'ArrowDown');
       sample.sprint=analog.sprint||!!active('ShiftLeft','ShiftRight');
       return sample;
     },

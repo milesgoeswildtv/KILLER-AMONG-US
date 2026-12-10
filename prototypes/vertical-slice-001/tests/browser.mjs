@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { chromium } from 'playwright-core';
 
-const root = process.env.SLICE_URL || 'http://127.0.0.1:3000/';
+const root = process.env.SLICE_URL || 'http://127.0.0.1:3000/v0.2/';
 const executablePath = process.env.CHROMIUM || '/usr/bin/chromium';
 const nativeGraphics=process.env.NATIVE_GRAPHICS==='1';
 const softwareFlags=nativeGraphics?[]:['--use-angle=swiftshader','--enable-unsafe-swiftshader'];

@@ -1,0 +1,756 @@
+{
+  "revision": "0.2",
+  "footprint": [
+    65,
+    61
+  ],
+  "originAtWorld": [
+    -14,
+    -49
+  ],
+  "units": "planning units, 1 unit = 1 metre in the reference sector",
+  "areas": [
+    {
+      "id": "vault",
+      "name": "Vault",
+      "bounds": [
+        5,
+        5,
+        17,
+        15
+      ],
+      "theme": "Obsidian vault and appraisal bay",
+      "generator": "NW",
+      "entries": [
+        [
+          17,
+          11
+        ],
+        [
+          9,
+          15
+        ]
+      ]
+    },
+    {
+      "id": "control",
+      "name": "Control Room",
+      "bounds": [
+        26,
+        5,
+        39,
+        16
+      ],
+      "theme": "Smoked-glass surveillance and northern tunnel access",
+      "needs": [
+        "NW",
+        "NE"
+      ],
+      "entries": [
+        [
+          26,
+          11
+        ],
+        [
+          35,
+          16
+        ]
+      ]
+    },
+    {
+      "id": "high",
+      "name": "High Roller",
+      "bounds": [
+        47,
+        6,
+        60,
+        16
+      ],
+      "theme": "Oxblood private booths and card salon",
+      "generator": "NE",
+      "entries": [
+        [
+          47,
+          11
+        ],
+        [
+          54,
+          16
+        ]
+      ]
+    },
+    {
+      "id": "after",
+      "name": "Afterhours",
+      "bounds": [
+        5,
+        23,
+        17,
+        36
+      ],
+      "theme": "Low-lit lounge, revival and intelligence",
+      "needs": [
+        "NW",
+        "SW"
+      ],
+      "entries": [
+        [
+          17,
+          29
+        ],
+        [
+          10,
+          36
+        ]
+      ]
+    },
+    {
+      "id": "casino",
+      "name": "Casino Floor",
+      "bounds": [
+        30.7,
+        24,
+        40.3,
+        36
+      ],
+      "theme": "Central games hall, subdivided tables and Escape A",
+      "entries": [
+        [
+          30.7,
+          29
+        ],
+        [
+          33,
+          24
+        ],
+        [
+          40.3,
+          31
+        ],
+        [
+          34,
+          36
+        ]
+      ]
+    },
+    {
+      "id": "kitchen",
+      "name": "Kitchen",
+      "bounds": [
+        47,
+        22,
+        60,
+        36
+      ],
+      "theme": "Galley, scullery and cold storage",
+      "needs": [
+        "NE",
+        "SE"
+      ],
+      "entries": [
+        [
+          47,
+          30
+        ],
+        [
+          53,
+          36
+        ]
+      ]
+    },
+    {
+      "id": "workshop",
+      "name": "Workshop",
+      "bounds": [
+        5.1,
+        43.47,
+        16,
+        53.02
+      ],
+      "theme": "Machine repair, supply store and loading vestibule",
+      "generator": "SW",
+      "entries": [
+        [
+          16,
+          48.19
+        ],
+        [
+          11.42,
+          43.47
+        ]
+      ]
+    },
+    {
+      "id": "office",
+      "name": "Back Office",
+      "bounds": [
+        26,
+        44,
+        39,
+        54
+      ],
+      "theme": "Records office, intelligence submission and Escape B",
+      "needs": [
+        "SW",
+        "SE"
+      ],
+      "entries": [
+        [
+          26,
+          49
+        ],
+        [
+          34,
+          44
+        ]
+      ]
+    },
+    {
+      "id": "back",
+      "name": "Back Room",
+      "bounds": [
+        47,
+        43,
+        60,
+        54
+      ],
+      "theme": "Receiving, stock cages and mechanical service",
+      "generator": "SE",
+      "entries": [
+        [
+          47,
+          49
+        ],
+        [
+          54,
+          43
+        ]
+      ]
+    }
+  ],
+  "circulation": [
+    {
+      "name": "West gallery",
+      "width": 3.2,
+      "line": [
+        [
+          20,
+          9
+        ],
+        [
+          20,
+          19
+        ],
+        [
+          20,
+          32
+        ],
+        [
+          20,
+          40
+        ],
+        [
+          20,
+          55
+        ]
+      ]
+    },
+    {
+      "name": "East gallery",
+      "width": 3.2,
+      "line": [
+        [
+          43,
+          9
+        ],
+        [
+          43,
+          19
+        ],
+        [
+          43,
+          32
+        ],
+        [
+          43,
+          40
+        ],
+        [
+          43,
+          55
+        ]
+      ]
+    },
+    {
+      "name": "North cross gallery",
+      "width": 3.4,
+      "line": [
+        [
+          3,
+          19
+        ],
+        [
+          20,
+          19
+        ],
+        [
+          43,
+          19
+        ],
+        [
+          62,
+          19
+        ]
+      ]
+    },
+    {
+      "name": "South cross gallery",
+      "width": 3.4,
+      "line": [
+        [
+          3,
+          40
+        ],
+        [
+          20,
+          40
+        ],
+        [
+          43,
+          40
+        ],
+        [
+          62,
+          40
+        ]
+      ]
+    },
+    {
+      "name": "Service perimeter",
+      "width": 2.5,
+      "line": [
+        [
+          3,
+          3
+        ],
+        [
+          62,
+          3
+        ],
+        [
+          62,
+          58
+        ],
+        [
+          3,
+          58
+        ],
+        [
+          3,
+          3
+        ]
+      ]
+    },
+    {
+      "name": "South service return",
+      "width": 2.6,
+      "line": [
+        [
+          20,
+          55
+        ],
+        [
+          20,
+          57
+        ],
+        [
+          43,
+          57
+        ],
+        [
+          43,
+          55
+        ]
+      ]
+    },
+    {
+      "name": "Workshop service elbow",
+      "width": 3.0,
+      "line": [
+        [
+          20,
+          40
+        ],
+        [
+          20,
+          32.5
+        ],
+        [
+          27,
+          32.5
+        ],
+        [
+          27,
+          39
+        ],
+        [
+          27,
+          40
+        ]
+      ]
+    }
+  ],
+  "referenceSector": {
+    "workshop": [
+      5.1,
+      43.47,
+      16,
+      53.02
+    ],
+    "corridor": [
+      16,
+      31,
+      21.55,
+      53.02
+    ],
+    "eastReturn": [
+      21.55,
+      31,
+      29.4,
+      34.75
+    ],
+    "westHatch": [
+      18.75,
+      41.78
+    ],
+    "eastHatch": [
+      27.02,
+      32.85
+    ]
+  },
+  "circuits": {
+    "Control Room": [
+      "NW",
+      "NE"
+    ],
+    "B1": [
+      "NW",
+      "NE"
+    ],
+    "Afterhours": [
+      "NW",
+      "SW"
+    ],
+    "Kitchen": [
+      "NE",
+      "SE"
+    ],
+    "Back Office": [
+      "SW",
+      "SE"
+    ],
+    "Extraction": [
+      "NW",
+      "NE",
+      "SW",
+      "SE"
+    ]
+  },
+  "underbelly": {
+    "stem": [
+      17.2,
+      28.5,
+      20.3,
+      41
+    ],
+    "spur": [
+      20.3,
+      30.95,
+      27.4,
+      34
+    ],
+    "gate": [
+      17.2,
+      34.88,
+      20.3,
+      35.12
+    ],
+    "transfer": "Two same-floor re-entries with a gate usable from either side."
+  },
+  "connections": [
+    [
+      [
+        17,
+        11
+      ],
+      [
+        20,
+        11
+      ]
+    ],
+    [
+      [
+        9,
+        15
+      ],
+      [
+        9,
+        19
+      ]
+    ],
+    [
+      [
+        26,
+        11
+      ],
+      [
+        20,
+        11
+      ]
+    ],
+    [
+      [
+        35,
+        16
+      ],
+      [
+        35,
+        19
+      ]
+    ],
+    [
+      [
+        47,
+        11
+      ],
+      [
+        43,
+        11
+      ]
+    ],
+    [
+      [
+        54,
+        16
+      ],
+      [
+        54,
+        19
+      ]
+    ],
+    [
+      [
+        17,
+        29
+      ],
+      [
+        20,
+        29
+      ]
+    ],
+    [
+      [
+        10,
+        36
+      ],
+      [
+        10,
+        40
+      ]
+    ],
+    [
+      [
+        30.7,
+        29
+      ],
+      [
+        20,
+        29
+      ]
+    ],
+    [
+      [
+        33,
+        24
+      ],
+      [
+        33,
+        19
+      ]
+    ],
+    [
+      [
+        40.3,
+        31
+      ],
+      [
+        43,
+        31
+      ]
+    ],
+    [
+      [
+        34,
+        36
+      ],
+      [
+        34,
+        40
+      ]
+    ],
+    [
+      [
+        47,
+        30
+      ],
+      [
+        43,
+        30
+      ]
+    ],
+    [
+      [
+        53,
+        36
+      ],
+      [
+        53,
+        40
+      ]
+    ],
+    [
+      [
+        16,
+        48.19
+      ],
+      [
+        20,
+        48.19
+      ]
+    ],
+    [
+      [
+        11.42,
+        43.47
+      ],
+      [
+        11.42,
+        40
+      ]
+    ],
+    [
+      [
+        26,
+        49
+      ],
+      [
+        20,
+        49
+      ]
+    ],
+    [
+      [
+        34,
+        44
+      ],
+      [
+        34,
+        40
+      ]
+    ],
+    [
+      [
+        47,
+        49
+      ],
+      [
+        43,
+        49
+      ]
+    ],
+    [
+      [
+        54,
+        43
+      ],
+      [
+        54,
+        40
+      ]
+    ]
+  ],
+  "subdivisions": [
+    {
+      "kind": "Vault service vestibule",
+      "bounds": [
+        13.3,
+        9,
+        17,
+        13.3
+      ]
+    },
+    {
+      "kind": "Private booth",
+      "bounds": [
+        55,
+        11.2,
+        59.6,
+        15.4
+      ]
+    },
+    {
+      "kind": "Quiet booth",
+      "bounds": [
+        5.3,
+        25.2,
+        9.6,
+        30.9
+      ]
+    },
+    {
+      "kind": "Casino cashier partition",
+      "bounds": [
+        37.2,
+        25.0,
+        40.05,
+        28.8
+      ]
+    },
+    {
+      "kind": "Cold storage",
+      "bounds": [
+        55.9,
+        23.0,
+        59.6,
+        27.6
+      ]
+    },
+    {
+      "kind": "Tool store",
+      "bounds": [
+        5.3,
+        43.8,
+        8.8,
+        47.5
+      ]
+    },
+    {
+      "kind": "Receiving alcove",
+      "bounds": [
+        55.5,
+        44.2,
+        59.7,
+        48.7
+      ]
+    },
+    {
+      "kind": "Private office",
+      "bounds": [
+        35.1,
+        45.2,
+        38.6,
+        50.2
+      ]
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 {
   "meshPrimitives": 5,
-  "triangles": 14370,
-  "vertices": 7527,
+  "triangles": 15546,
+  "vertices": 8230,
   "maximumWeightSumError": 2.9802322387695312e-8,
   "bones": [
     "root",
@@ -54,27 +54,27 @@
     },
     {
       "name": "walk",
-      "seconds": 0.867,
+      "seconds": 0.6,
       "footJointHeight": [
-        0.037,
-        0.298
+        0.052,
+        0.23
       ],
       "handJointHeight": [
-        0.917,
-        1.01
+        0.831,
+        0.888
       ],
-      "maxHandForwardReach": 0.254
+      "maxHandForwardReach": 0.215
     },
     {
       "name": "run",
-      "seconds": 0.667,
+      "seconds": 0.533,
       "footJointHeight": [
-        0.036,
-        0.457
+        0.061,
+        0.336
       ],
       "handJointHeight": [
-        0.922,
-        1.033
+        0.807,
+        0.902
       ],
       "maxHandForwardReach": 0.311
     },
@@ -132,16 +132,16 @@
     },
     {
       "name": "injured_walk",
-      "seconds": 1.067,
+      "seconds": 0.733,
       "footJointHeight": [
-        0.031,
-        0.215
+        0.056,
+        0.231
       ],
       "handJointHeight": [
-        0.985,
-        1.209
+        0.911,
+        1.104
       ],
-      "maxHandForwardReach": 0.453
+      "maxHandForwardReach": 0.478
     },
     {
       "name": "crawl",
@@ -152,9 +152,9 @@
       ],
       "handJointHeight": [
         0.185,
-        0.394
+        0.385
       ],
-      "maxHandForwardReach": 0.22
+      "maxHandForwardReach": 0.225
     },
     {
       "name": "search",
@@ -165,7 +165,7 @@
       ],
       "handJointHeight": [
         0.887,
-        1.063
+        1.064
       ],
       "maxHandForwardReach": 0.48
     },
@@ -199,8 +199,8 @@
       "name": "pickup",
       "seconds": 0.8,
       "footJointHeight": [
-        0.048,
-        0.155
+        0.054,
+        0.151
       ],
       "handJointHeight": [
         0.771,
@@ -236,16 +236,16 @@
     },
     {
       "name": "flashlight_walk",
-      "seconds": 0.867,
+      "seconds": 0.6,
       "footJointHeight": [
-        0.038,
-        0.271
+        0.054,
+        0.23
       ],
       "handJointHeight": [
-        0.917,
-        1.274
+        0.831,
+        1.17
       ],
-      "maxHandForwardReach": 0.456
+      "maxHandForwardReach": 0.434
     },
     {
       "name": "sam_burn_container",

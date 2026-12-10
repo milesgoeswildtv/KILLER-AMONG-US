@@ -1,3 +1,5 @@
+import { SURFACE_REGIONS, TUNNEL_REGIONS, SURFACE_GATE, HATCHES, floorGate, gateIsOpen } from './layout.js';
+
 export const TUNING = Object.freeze({
   walk: 2.5, sprint: 4, injured: .75, down: .25, radius: .29,
   step: 1 / 60, acceleration: 16, repair: 4.4, search: 1.8, ignition: 2.15, burn: 13, reach: 1.43,
@@ -8,11 +10,17 @@ export const TARGETS = [
   { id: 'switch', label: 'Power switch', x: 1.76, z: -2.65, useX: 1.12, useZ: -2.65, height: 1.75 },
   { id: 'gate', label: 'Security gate', x: 4.75, z: -5.15, useX: 4.75, useZ: -4.22, height: 2.15 },
 ];
-const gateBound = { minX: 2.13, maxX: 7.39, minZ: -5.26, maxZ: -5.08 };
-export const LIGHTING = ['NORMAL POWER', 'GREEN EMERGENCY', 'CRIMSON EMERGENCY', 'BLACKOUT'];
+const gateBound=SURFACE_GATE;
+for(const [hatch, positions] of Object.entries(HATCHES)){
+  for(const [floor,position] of Object.entries(positions)){
+    TARGETS.push({id:'hatch',hatch,floor,...position,label:floor==='surface'?'Maintenance hatch':'Return to headquarters',height:.55});
+  }
+}
+TARGETS.push({id:'tunnelGate',floor:'underbelly',label:'Service gate',x:4.75,z:-14,useX:4.75,useZ:-13.12,height:1.4});
+export const LIGHTING = ['NORMAL POWER', 'SURVIVOR ADVANTAGE', 'KILLER ADVANTAGE', 'BLACKOUT'];
 export function createState() {
   return {
-    x: -1.67, z: .95, vx: 0, vz: 0, facing: -.4, health: 'healthy', elapsed: 0, lighting: 0,
+    floor:'surface', tunnelGate:false, aim:null, x: -1.67, z: .95, vx: 0, vz: 0, facing: -.4, health: 'healthy', elapsed: 0, lighting: 0,
     flashlight: false, generator: false, gate: false, crate: 'closed', searched: false,
     burnTime: 0, selected: 0, inventory: ['Flashlight', 'Lighter', null, null], action: null, ready: true,
   };
@@ -20,20 +28,20 @@ export function createState() {
 export function inside(x, z, b, radius = 0) {
   return x > b.minX - radius && x < b.maxX + radius && z > b.minZ - radius && z < b.maxZ + radius;
 }
-function positionAllowed(x, z) {
-  return (x > -8.76 && x < 2.19 && z > -5.41 && z < 3.88) ||
-    (x > 1.81 && x < 7.39 && z > -7.87 && z < 3.88);
+function positionAllowed(x,z,state) {
+  const regions=state.floor==='underbelly'?TUNNEL_REGIONS:SURFACE_REGIONS;
+  return regions.some(region=>inside(x,z,region));
 }
 function blocked(x, z, state, solids) {
-  return !positionAllowed(x, z) || solids.some(b => inside(x, z, b, TUNING.radius)) ||
-    (!state.gate && inside(x, z, gateBound, TUNING.radius));
+  return !positionAllowed(x,z,state) || solids.some(b => inside(x, z, b, TUNING.radius)) ||
+    (!gateIsOpen(state) && inside(x,z,floorGate(state),TUNING.radius));
 }
 export function worldAxes(x, y, yaw) {
   const cos = Math.cos(yaw);
   const sin = Math.sin(yaw);
   return [x * cos - y * sin, -x * sin - y * cos];
 }
-function segmentHits(x, z, toX, toZ, b) {
+export function segmentHits(x, z, toX, toZ, b) {
   let near = 0, far = 1;
   for (const [p, d, min, max] of [[x, toX - x, b.minX, b.maxX], [z, toZ - z, b.minZ, b.maxZ]]) {
     if (Math.abs(d) < .00001) {
@@ -47,18 +55,20 @@ function segmentHits(x, z, toX, toZ, b) {
   }
   return true;
 }
-export function lineClear(x, z, toX, toZ, walls, gate) {
-  if (!gate && segmentHits(x, z, toX, toZ, gateBound)) return false;
+export function lineClear(x, z, toX, toZ, walls, gate, gateWall=gateBound) {
+  if (!gate && gateWall && segmentHits(x,z,toX,toZ,gateWall)) return false;
   return !walls.some(b => segmentHits(x, z, toX, toZ, b));
 }
 export function nearest(state, walls) {
   let best = null, distance = TUNING.reach;
-  for (const item of TARGETS) {
-    const target = item.id === 'gate' && state.z < gateBound.minZ
-      ? { ...item, useZ: gateBound.minZ - .84 }
+  const gate=floorGate(state);
+  for(const item of TARGETS) {
+    if((item.floor??'surface')!==state.floor)continue;
+    const target=(item.id==='gate'||item.id==='tunnelGate')&&state.z<gate.minZ
+      ? {...item,useZ:gate.minZ-.84}
       : item;
     const d = Math.hypot(state.x - target.useX, state.z - target.useZ);
-    if (d >= distance || !lineClear(state.x, state.z, target.useX, target.useZ, walls, state.gate)) continue;
+    if (d >= distance || !lineClear(state.x, state.z, target.useX,target.useZ,walls,gateIsOpen(state),gate)) continue;
     best = target;
     distance = d;
   }
@@ -71,6 +81,8 @@ export function promptFor(state, target) {
     case 'crate': return state.crate === 'burned' ? 'Supply case burned' : state.crate === 'burning' ? 'Supply case burning' : state.searched ? 'Supply case searched' : 'Search supply case';
     case 'switch': return 'Cycle emergency lighting';
     case 'gate': return state.gate ? 'Close security gate' : 'Open security gate';
+    case 'tunnelGate': return state.tunnelGate ? 'Close service gate' : 'Open service gate';
+    case 'hatch': return state.floor==='surface'?'Descend into the Underbelly':'Climb to headquarters';
   }
 }
 function begin(state, kind, duration, target = null) {
@@ -90,7 +102,7 @@ export function command(state, name, walls, emit = () => {}) {
     if (state.action) { state.action = null; emit('Interrupted'); }
     return;
   }
-  if (state.health === 'down') return;
+  if (state.health === 'down' && name!=='interact') return;
   if (name.startsWith('slot')) {
     state.selected = Number(name.at(-1));
     if (state.inventory[state.selected] === 'Health Pack' && state.health === 'injured' && !state.action) {
@@ -114,12 +126,14 @@ export function command(state, name, walls, emit = () => {}) {
     } else emit('No eligible supply case in reach.');
     return;
   }
-  if (name !== 'interact') return;
+  if (name !== 'interact'||state.health==='down'&&!['hatch','gate','tunnelGate'].includes(target.id))return;
   switch (target.id) {
     case 'generator': if (!state.generator) { begin(state, 'repair', TUNING.repair, target); emit('repair'); } break;
     case 'crate': if (state.crate === 'closed') { begin(state, 'search', TUNING.search, target); emit('search'); } break;
     case 'switch': begin(state, 'switch', .62, target); break;
     case 'gate': begin(state, 'gate', .7, target); break;
+    case 'tunnelGate': begin(state,'tunnelGate',.82,target); break;
+    case 'hatch': begin(state,'hatch',.72,target); break;
   }
 }
 export function step(state, input, yaw, seconds, solids, emit = () => {}) {
@@ -174,6 +188,14 @@ export function step(state, input, yaw, seconds, solids, emit = () => {}) {
       case 'ignite': state.crate = 'burning'; state.burnTime = 0; emit('ignited'); break;
       case 'switch': state.lighting = (state.lighting + 1) % LIGHTING.length; emit('switch'); break;
       case 'gate': state.gate = !state.gate; emit('gate'); break;
+      case 'tunnelGate': state.tunnelGate=!state.tunnelGate;emit('tunnelGate');break;
+      case 'hatch': {
+        state.floor=state.floor==='surface'?'underbelly':'surface';
+        const arrival=HATCHES[active.target.hatch][state.floor];
+        state.x=arrival.useX;state.z=arrival.useZ;state.aim=null;
+        emit('hatch');
+        break;
+      }
       case 'heal': state.health = 'healthy'; state.inventory[2] = null; emit('heal'); break;
     }
     return;
@@ -184,7 +206,7 @@ export function step(state, input, yaw, seconds, solids, emit = () => {}) {
   const response = 1 - Math.exp(-TUNING.acceleration * seconds);
   state.vx += (x * scale - state.vx) * response;
   state.vz += (z * scale - state.vz) * response;
-  if (!magnitude) { state.vx = 0; state.vz = 0; }
+  if(!magnitude&&Math.hypot(state.vx,state.vz)<.10){state.vx=0;state.vz=0;}
   const nextX = state.x + state.vx * seconds;
   if (!blocked(nextX, state.z, state, solids)) state.x = nextX;
   else state.vx = 0;

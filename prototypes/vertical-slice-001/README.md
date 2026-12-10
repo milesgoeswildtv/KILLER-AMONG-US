@@ -1,50 +1,52 @@
-# KILLEЯ AMØNG US · LØCKDØWN
+# KILLEЯ AMØNG US · LØCKDØWN v0.2
 
-Vertical Slice 001 is a local, real-time Three.js playtest in the FULL TILT HQ Workshop and corridor. The player character is a provisional skeletal reconstruction of Samoxic. His approved artwork appears in the HUD.
+A playable visual prototype of the Workshop, the FULL TILT HQ service gallery, and the Underbelly. The expanded 65 × 61 HQ drawings cover all nine planned areas. The three reference environments are the playable implementation.
 
-## Play
-
-Run with Node.js 20.19 or later.
+## Launch
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open `http://localhost:3000/`. For a production build, run `npm run build` followed by `npm run preview`. The app expects its own HTTP origin at the root path. The downloadable package also includes the built `dist/` folder. Serve it with `python3 -m http.server 3000 --directory dist` to play from the package without installing dependencies.
+Open `http://localhost:3000/v0.2/`. Use `npm run build` and `npm run preview` for the production build. The portable download also includes a static build. Serve its `dist/` directory with `python3 -m http.server 3000 --directory dist` and use the same `/v0.2/` URL.
 
-| Input | Action |
-| --- | --- |
-| WASD or arrow keys | Camera-relative movement |
-| Shift | Sprint |
-| E | Use the nearby target or interrupt an active action |
-| F | Toggle the hand-mounted flashlight |
-| Q | Ignite an eligible supply case |
-| 1–4 | Select an inventory slot or use a Health Pack while injured |
-| Z / C | Rotate the camera by one quarter turn |
-| Esc | Settings |
-| F3 | Development diagnostics |
+## Controls
 
-The first target is the supply case near spawn. Search it to collect a Health Pack, then try Q within reach. Follow the workshop floor markings north to the SW generator. Move or press E during repair to interrupt it. Use the power switch beside the east doorway to cycle normal, green, crimson, and blackout. The doorway connects to the HQ corridor and the operable security gate.
+| Action | Desktop | Touch |
+| --- | --- | --- |
+| Move | WASD or arrows | Analog joystick |
+| Sprint | Hold Shift | Hold the up-arrow button |
+| Use / interrupt | E | Context button |
+| Flashlight | F | Flashlight button |
+| Aim | Hold right mouse button and point | Drag on open world space, or move to aim by heading |
+| Ignite supply case | Q | Firestarter button |
+| Inventory | 1–4 | Tap a slot |
+| Rotate | Z / C | Rotate buttons |
 
-On a touch device, hold and drag the left joystick and use the right-side controls. Landscape gives the most room. Settings include joystick side, dead zone, graphics preset, and an option to force the touch layout. `?touch=1` also previews the touch layout.
+Settings expose WASD / ZQSD, camera magnification, graphics presets, touch layout and joystick dead zone. The ZQSD setting uses **A / C** for rotation and **X** for Firestarter. Add `?dev=1` and use F3 or Settings to open diagnostics.
 
-## Review the build
+Repair the SW generator and try the Workshop's power switch. Use the east doorway and open the HQ security gate. A hatch beyond it leads down to the Underbelly. Open the mechanical gate, follow the east fork, and use the second hatch to return through the service gallery.
 
-- [Production audit and technical notes](production/TECHNICAL.md)
-- [Runtime screenshots and character inspection](evidence/README.md)
-- [Editable Samoxic Blender file](production/samoxic-provisional.blend)
-- [Editable Workshop and corridor Blender file](production/workshop-corridor.blend)
-- [Runtime collision and interaction coordinates](production/navigation.json)
+## Deliverables
 
-Append `?dev=1` to expose diagnostics in a preview build. On touch screens, open Development Diagnostics from Settings or add `&diagnostics=1` to the URL. Use `?dev=1&inspect=three_front&clip=run` for a looping character inspection. See the evidence index for all views and clips.
+- [Production implementation report](production/IMPLEMENTATION-V0.2.md)
+- [HQ architectural plan (PDF)](production/hq-blueprint-v0.2.pdf) and [editable layout data](production/hq-blueprint.json)
+- [v0.2 runtime evidence and performance](evidence/v0.2/README.md)
+- [Editable Samoxic refinement](production/samoxic-provisional.blend)
+- [Editable L0 and B1 reference environment](production/workshop-corridor.blend)
 
-## Reproduce checks
+The recoverable v0.1 baseline is Git tag `rollback/lockdown-v0.1`.
+
+## Checks
 
 ```sh
 npm test
-npm run test:browser
-node tests/browser.mjs --sustained
+node tests/record-v02.mjs
+node tests/presets-and-touch.mjs
+node tests/inspect-rig.mjs
+node tests/validate-looks-v02.mjs
+node tests/measure-v02.mjs
 ```
 
-Run the server before the browser commands. Set `CHROMIUM` to a Chromium executable and `SLICE_URL` to the server root if needed. The sustained test defaults to 900 seconds. `DURATION` and `BENCH_PRESET` override its length and preset. Set `NATIVE_GRAPHICS=1` to use Chromium’s default graphics path instead of forcing software WebGL.
+Start the preview before running browser checks. The measuring script runs Chromium software WebGL by default. Set `NATIVE_GRAPHICS=1` to use Chromium’s default graphics path and `SAMPLE_SECONDS` to choose the sample duration.

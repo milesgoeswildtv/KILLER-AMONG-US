@@ -1,3 +1,5 @@
+import { HATCHES } from '../src/layout.js';
+import { canSee, projectFrame } from '../src/visibility.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { command, createState, lineClear, step, TARGETS, TUNING, worldAxes } from '../src/simulation.js';
@@ -68,4 +70,50 @@ test('all switch states and a gate operated from either side', () => {
   gate.z=-6.11;
   command(gate,'interact',[]);advance(gate,.78);
   assert.equal(gate.gate,false);
+});
+
+test('both autonomous floor transfers and the underground gate remain usable', () => {
+  const state=createState();
+  state.x=HATCHES.west.surface.useX;state.z=HATCHES.west.surface.useZ;
+  state.gate=true;
+  command(state,'interact',[]);advance(state,.8);
+  assert.equal(state.floor,'underbelly');
+  assert.equal(state.x,HATCHES.west.underbelly.useX);
+  state.x=4.75;state.z=-13.12;
+  command(state,'interact',[]);advance(state,.9);
+  assert.ok(state.tunnelGate);
+  state.x=4.75;state.z=-14.96;
+  command(state,'interact',[]);advance(state,1.1);
+  assert.equal(state.tunnelGate,false);
+  state.x=HATCHES.east.underbelly.useX;state.z=HATCHES.east.underbelly.useZ;
+  state.health='down';
+  command(state,'interact',[]);advance(state,.8);
+  assert.equal(state.floor,'surface');
+  assert.equal(state.x,HATCHES.east.surface.useX);
+});
+
+test('visibility projection removes occluded or off-floor actors and respects the light cone', () => {
+  const state={...createState(),x:4.75,z:-12,floor:'underbelly',lighting:3,facing:Math.PI};
+  const actors=[
+    {id:'near',x:4.75,z:-11,floor:'underbelly'},
+    {id:'hidden',x:4.75,z:-15,floor:'underbelly',flashlight:true,facing:0,tunnelGate:false},
+    {id:'overhead',x:4.75,z:-11,floor:'surface'},
+  ];
+  const safe=projectFrame(state,actors,[]);
+  assert.deepEqual(safe.visible.map(x=>x.id),['near']);
+  assert.equal(safe.beamPatches.length,0);
+  assert.ok(!JSON.stringify(safe).includes('hidden'));
+  state.flashlight=true;
+  assert.equal(canSee(state,{x:4.75,z:-16,floor:'underbelly'},[]),false);
+  state.tunnelGate=true;
+  assert.equal(canSee(state,{x:4.75,z:-16,floor:'underbelly'},[]),true);
+});
+
+test('a visible flashlight patch can be disclosed independently of its hidden holder', () => {
+  const observer={...createState(),x:4.75,z:-8.8,floor:'underbelly',lighting:3,tunnelGate:true};
+  const subject={id:'quiet-holder',x:4.75,z:-16,floor:'underbelly',flashlight:true,facing:0,tunnelGate:true};
+  const frame=projectFrame(observer,[subject],[]);
+  assert.deepEqual(frame.visible,[]);
+  assert.deepEqual(frame.beamPatches,[{x:5,z:-8.5}]);
+  assert.ok(!JSON.stringify(frame).includes('quiet-holder'));
 });

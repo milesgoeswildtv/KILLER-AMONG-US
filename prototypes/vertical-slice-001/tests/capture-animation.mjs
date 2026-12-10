@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
 const executablePath=process.env.CHROMIUM||'/usr/bin/chromium';
-const root=process.env.SLICE_URL||'http://127.0.0.1:3000/';
+const root=process.env.SLICE_URL||'http://127.0.0.1:3000/v0.2/';
 const browser=await chromium.launch({ executablePath,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
 const clips=['idle','walk','run','injured_walk','crawl','repair','flashlight_walk','sam_burn_container'];
 await mkdir('evidence/animation',{recursive:true});

@@ -7,7 +7,7 @@ const browser = await chromium.launch({
 });
 try {
   const page=await browser.newPage({viewport:{width:480,height:320}});
-  await page.goto((process.env.SLICE_URL||'http://127.0.0.1:3000/')+'?dev=1&quality=low');
+  await page.goto((process.env.SLICE_URL||'http://127.0.0.1:3000/v0.2/')+'?dev=1&quality=low');
   await page.waitForFunction(()=>!!window.lockdown,{},{timeout:30000});
   const data=await page.evaluate(()=>window.lockdown.exportEnvironment());
   await writeFile('production/workshop-corridor.glb',Buffer.from(data.glb,'base64'));

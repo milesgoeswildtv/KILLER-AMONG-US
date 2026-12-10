@@ -1,7 +1,10 @@
+import { areaName, floorGate, gateIsOpen } from './layout.js';
+import { canSee, audible } from './visibility.js';
+import { asset } from './assets.js';
 import * as T from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { makeEnvironment } from './environment.js';
-import { createState, step, command, nearest, promptFor, lineClear, TUNING, TARGETS, LIGHTING } from './simulation.js';
+import { createState, step, command, nearest, promptFor, TUNING, TARGETS, LIGHTING } from './simulation.js';
 import { createEffects, loadActors } from './visuals.js';
 import { makeInput } from './input.js';
 import { makeAudio } from './audio.js';
@@ -17,7 +20,7 @@ const presets={
   standard:{dpr:1.35, minimum:.69, shadow:1024, reflections:.47},
   high:{dpr:1.75, minimum:.81, shadow:1536, reflections:.66},
 };
-const defaults={quality:platformTouch.matches?'low':'standard',touch:'auto',side:'left',deadzone:.13};
+const defaults={quality:platformTouch.matches?'low':'standard',touch:'auto',side:'left',deadzone:.13,keyboard:'wasd',magnification:'1.65'};
 function preferences() {
   try { return {...defaults,...JSON.parse(localStorage.getItem('lockdown-preferences')||'{}')}; }
   catch { return {...defaults}; }
@@ -31,7 +34,7 @@ if(params.get('touch')==='1')settings.touch='on';
 const save=()=>{try{localStorage.setItem('lockdown-preferences',JSON.stringify(settings));}catch{/* storage optional */}};
 let renderer;
 try {
-  renderer=new T.WebGLRenderer({antialias:!platformTouch.matches&&!params.has('touch'), alpha:false,powerPreference:'high-performance'});
+  renderer=new T.WebGLRenderer({antialias:!platformTouch.matches||settings.quality!=='low', alpha:false,powerPreference:'high-performance'});
 } catch {
   $('#loading').innerHTML='<strong>Unable to open the sector</strong><span>A browser with WebGL 2 enabled is required.</span>';
   throw Error('WebGL 2 context unavailable');
@@ -61,6 +64,8 @@ function reflectionMap() {
 }
 const env=makeEnvironment(scene), effects=createEffects(scene), audio=makeAudio();
 const state=createState();
+const workshopObservation={crate:false,generator:false};
+const observeTargets=TARGETS.slice(0,2);
 let actors;
 try {
   actors=await loadActors(scene,settings.quality==='low'&&!inspection?1:0);
@@ -83,13 +88,13 @@ if(viewMode){
   for(const selector of ['.top','.mission','.generators','.hud','.controls','#touch','.vignette','#context','#notice','#world-labels'])$(selector).hidden=true;
 }
 if(!development)$('#diag-toggle').hidden=true;
-const camera=new T.OrthographicCamera(-9,9,5,-5,.1,75);
-const elevation=T.MathUtils.degToRad(30), orbital=24;
+const camera=new T.OrthographicCamera(-9,9,5,-5,.1,55);
+const elevation=T.MathUtils.degToRad(30), orbital=16;
 let yaw=viewMode?inspectionViews[inspection]:.17, desiredYaw=yaw, scale=1, perfClock=0, accumulated=0, warmup=0, paused=false;
 const focus=new T.Vector3(state.x, .62, state.z);
 const occlusionCenter=new T.Vector3(), lastProjection=new T.Vector3();
 const portrait=$('#portrait');
-portrait.style.backgroundImage='url("/assets/samoxic-portrait.webp")';
+portrait.style.backgroundImage=`url("${asset('samoxic-portrait.webp')}")`;
 portrait.classList.add('has-art');
 const slotElements=Array.from({length:4},(_,index)=>{
   const button=document.createElement('button');
@@ -97,20 +102,39 @@ const slotElements=Array.from({length:4},(_,index)=>{
   button.innerHTML='<kbd>'+(index+1)+'</kbd><span></span>';
   $('#slots').append(button);return button;
 });
+const labelKey=target=>target.id==='hatch'?`${target.floor}-${target.hatch}`:target.id;
 const worldLabels=new Map(TARGETS.map(target=>{
   const label=document.createElement('div');
   label.className='world-marker';
-  label.innerHTML='<b>'+{generator:'ϟ',crate:'◇',switch:'⌁',gate:'▤'}[target.id]+'</b>'+target.label.toUpperCase();
+  label.innerHTML='<b>'+{generator:'ϟ',crate:'◇',switch:'⌁',gate:'▤',hatch:'↓',tunnelGate:'▤'}[target.id]+'</b>'+target.label.toUpperCase();
   $('#world-labels').append(label);
-  return [target.id,label];
+  return [labelKey(target),label];
 }));
-let noticeFor=0, stepDistance=0, foot=0;
+let noticeFor=0, stepDistance=0, foot=0, lastFloor=state.floor;
+const solidsFor=()=>state.floor==='underbelly'?env.tunnelSolids:env.solids;
+const wallsFor=()=>state.floor==='underbelly'?env.tunnelWalls:env.walls;
+const aimPointer=new T.Vector2(), aimWorld=new T.Vector3(), aimRay=new T.Raycaster();
+const aimPlane=new T.Plane(new T.Vector3(0,1,0),0);
+function aimAt(pointer){
+  if(!pointer||!state.flashlight){state.aim=null;return;}
+  aimPointer.set(pointer.x/innerWidth*2-1,1-pointer.y/innerHeight*2);
+  aimRay.setFromCamera(aimPointer,camera);
+  if(aimRay.ray.intersectPlane(aimPlane,aimWorld)){
+    const x=aimWorld.x-state.x,z=aimWorld.z-state.z;
+    if(x*x+z*z>.16)state.aim=Math.atan2(x,z);
+  }
+}
 const frameTimes=new Float32Array(180);
 let frameIndex=0, frameCount=0, updatedAt=0;
 const history=$('#history').getContext('2d');
 const metrics={ fps:0, ms:0, triangles:0, calls:0, textures:0, geometries:0 };
 function notify(message) { $('#notice').textContent=message;noticeFor=3.3; }
-const audioSource=(id)=>TARGETS.find(item=>item.id===id);
+const audioSource=id=>{
+  const source=TARGETS.find(item=>item.id===id);
+  if(!source)return null;
+  const floor=source.floor??'surface';
+  return {...source,floor,gain:audible(state,{...source,floor},wallsFor())};
+};
 function event(kind) {
   switch(kind){
     case 'flash': audio.tick();break;
@@ -121,8 +145,10 @@ function event(kind) {
     case 'search': audio.play('container_search',.65,audioSource('crate'));break;
     case 'loot': audio.play('container_open',.52,audioSource('crate')); audio.play('item_pickup',.36);notify('Health Pack added to slot 3');break;
     case 'heal': audio.play('heal',.62);notify('Health restored');break;
-    case 'powered': audio.play('generator_start',.78,audioSource('generator'));notify('Auxiliary power restored');break;
-    case 'switch': audio.play('electrical_discharge',.44,audioSource('switch'));break;
+    case 'powered': effects.powerPulse();audio.play('generator_start',.78,audioSource('generator'));notify('Auxiliary power restored');break;
+    case 'switch': audio.play('electrical_discharge',.53,audioSource('switch'));if(state.lighting===1)audio.play('lockdown_alarm',.16,audioSource('switch'),.87);break;
+    case 'tunnelGate': audio.play(state.tunnelGate?'door_open':'door_close',.62,audioSource('tunnelGate'),.81);break;
+    case 'hatch': audio.play('door_open',.47,null,.78);flashFloor();break;
     case 'gate': audio.play(state.gate?'door_open':'door_close',.53,audioSource('gate'));break;
     default:notify(kind);
   }
@@ -145,9 +171,16 @@ function dispatch(action){
   if(action==='moveIntent'&&!state.action)return;
   if(action==='left'||action==='right'){desiredYaw+=(action==='left'?-1:1)*Math.PI/2;return;}
   if(action==='killer')return;
-  command(state,action,env.walls,event);
+  command(state,action,wallsFor(),event);
 }
 const input=makeInput(dispatch);
+input.setLayout(settings.keyboard);
+const transition=$('#floor-transition');
+function flashFloor(){
+  transition.classList.remove('change-floor');
+  void transition.offsetWidth;
+  transition.classList.add('change-floor');
+}
 function touchLayout(){
   const enabled=settings.touch==='on'||(settings.touch==='auto'&&platformTouch.matches);
   $('#app').classList.toggle('touch',enabled);
@@ -166,6 +199,7 @@ function applyMaterials(root, isLow) {
       const mat=new T.MeshPhongMaterial({
         color:original.color, map:original.map, emissive:original.emissive,
         emissiveMap:original.emissiveMap, emissiveIntensity:original.emissiveIntensity,
+        lightMap:original.lightMap,lightMapIntensity:original.lightMapIntensity,
         specular:original.metalness>.17?0x443d33:0x161615,
         shininess:Math.max(8,78*(1-original.roughness)),
         vertexColors:original.vertexColors, side:original.side,
@@ -182,13 +216,14 @@ function syncMaterialVariants(){
   scene.traverse(object=>{
     const from=originalMaterial.get(object);
     const mat=inexpensive.get(from);
-    if(mat&&object.material===mat)mat.emissiveIntensity=from.emissiveIntensity;
+    if(mat&&object.material===mat){mat.emissiveIntensity=from.emissiveIntensity;mat.lightMapIntensity=from.lightMapIntensity;}
   });
 }
 function resize(){
   const width=window.innerWidth,height=window.innerHeight,ratio=width/Math.max(1,height);
   const wide=ratio>1.53;
-  const vertical=viewMode?2.36:wide?Math.max(9.85,17.5/ratio):Math.max(10,14.8/ratio);
+  const base=wide?Math.max(9.85,17.5/ratio):Math.max(10,14.8/ratio);
+  const vertical=viewMode?2.36:base/T.MathUtils.clamp(Number(settings.magnification)||1.65,1.5,1.8);
   camera.left=-vertical*ratio/2;camera.right=-camera.left;
   camera.top=vertical/2;camera.bottom=-camera.top;camera.updateProjectionMatrix();
   renderer.setPixelRatio(Math.min(devicePixelRatio||1,presets[settings.quality].dpr)*scale);
@@ -199,10 +234,11 @@ function quality(next){
   settings.quality=next;scale=software&&next==='low'&&!viewMode?.65:1;perfClock=0;warmup=0;
   scene.environment=next==='low'?null:reflectionMap();
   scene.environmentIntensity=presets[next].reflections;
-  renderer.shadowMap.enabled=next!=='low';
+  renderer.shadowMap.enabled=true;
   applyMaterials(scene,next==='low');
   scene.traverse(object=>{
-    if(object.isDirectionalLight&&object.castShadow){
+    if(object.isDirectionalLight&&object.userData.keyShadow){
+      object.castShadow=next!=='low';
       object.shadow.mapSize.setScalar(presets[next].shadow);
       if(object.shadow.map){object.shadow.map.dispose();object.shadow.map=null;}
     }
@@ -222,6 +258,10 @@ $('#quality').onchange=$('#debug-quality').onchange=e=>{quality(e.target.value);
 $('#touch-mode').onchange=e=>{settings.touch=e.target.value;touchLayout();save();};
 $('#touch-side').onchange=e=>{settings.side=e.target.value;touchLayout();save();};
 $('#deadzone').oninput=e=>{settings.deadzone=Number(e.target.value);touchLayout();save();};
+$('#keyboard').value=settings.keyboard;
+$('#keyboard').onchange=e=>{settings.keyboard=e.target.value;input.setLayout(settings.keyboard);save();};
+$('#camera-zoom').value=settings.magnification;
+$('#camera-zoom').onchange=e=>{settings.magnification=e.target.value;resize();save();};
 if(development){
   const diagnosticsInSettings=$('#settings-diagnostics');
   diagnosticsInSettings.hidden=false;
@@ -236,16 +276,18 @@ if(development){
 function positionCamera(dt) {
   yaw=T.MathUtils.lerp(yaw,desiredYaw,1-Math.exp(-8.8*dt));
   if(Math.abs(yaw-desiredYaw)<.001)yaw=desiredYaw;
-  const centerX=viewMode?state.x:T.MathUtils.clamp((state.x+.7)*.70,-4.2,3.7);
-  const centerZ=viewMode?state.z:T.MathUtils.clamp((state.z-1.61)*.72,-4.4,1.3);
-  focus.lerp(occlusionCenter.set(centerX,viewMode?.93:.64,centerZ),1-Math.exp(-6*dt));
+  const centerX=state.x+(viewMode?0:state.vx*.20-Math.sin(yaw)*.56);
+  const centerZ=state.z+(viewMode?0:state.vz*.20-Math.cos(yaw)*.56);
+  const target=occlusionCenter.set(centerX,viewMode?.93:1.05,centerZ);
+  if(lastFloor!==state.floor){focus.copy(target);lastFloor=state.floor;}
+  else focus.lerp(target,1-Math.exp(-6.8*dt));
   const viewElevation=viewMode?(inspection.startsWith('three_')?.12:0):elevation;
   const distance=orbital*Math.cos(viewElevation);
   camera.position.set(focus.x+Math.sin(yaw)*distance,focus.y+orbital*Math.sin(viewElevation),focus.z+Math.cos(yaw)*distance);
   camera.lookAt(focus);
   camera.updateMatrixWorld();
-  occlusionCenter.set(state.x,.93,state.z);
-  if(!viewMode)env.occlude(camera,occlusionCenter,dt);
+  occlusionCenter.set(state.x,.58,state.z);
+  if(!viewMode)env.occlude(camera,occlusionCenter,dt,state.floor);
 }
 let hudUpdateAt=-100;
 function updateHud(now){
@@ -254,8 +296,11 @@ function updateHud(now){
   const seconds=Math.floor(state.elapsed);
   $('#timer').textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
   $('#lighting-state').textContent=LIGHTING[state.lighting];
-  $('#room').textContent=state.x<2?'THE WORKSHOP':'HQ CORRIDOR';
-  $('#objective').textContent=state.generator?'Auxiliary power restored':'Restore auxiliary power';
+  $('.phase').dataset.state=state.lighting;
+  $('#rotate-left-key').textContent=settings.keyboard==='zqsd'?'A':'Z';
+  $('#room').textContent=areaName(state);
+  $('#floor-code').textContent=state.floor==='underbelly'?'B1':'L0';
+  $('#objective').textContent=state.floor==='underbelly'?'Find a service exit':state.generator?'Auxiliary power restored':'Restore auxiliary power';
   $('#gen-count').textContent=state.generator?'1 / 4':'0 / 4';
   $('#sw').classList.toggle('powered',state.generator);
   $('#hearts').textContent=state.health==='healthy'?'♥ ♥':state.health==='injured'?'♥ ♡':'♡ ♡';
@@ -265,21 +310,23 @@ function updateHud(now){
     const item=state.inventory[i];
     slot.setAttribute('aria-label',item??`Empty slot ${i+1}`);
     slot.setAttribute('aria-pressed',String(i===state.selected));
-    slot.querySelector('span').textContent={Flashlight:'◉',Lighter:'♨','Health Pack':'✚'}[item]??'·';
+    slot.querySelector('span').textContent=item?({Flashlight:'',Lighter:'','Health Pack':'+'}[item]):'·';
+    slot.querySelector('span').className=item?({Flashlight:'item-light',Lighter:'item-lighter','Health Pack':'item-heal'}[item]):'';
   }
-  const target=nearest(state,env.walls), running=state.action;
-  $('#context').hidden=(!target&&!running)||paused||state.health==='down';
-  const messages={repair:'Repairing generator',search:'Searching supply case',ignite:'Igniting supply case',switch:'Operating switch',gate:'Operating gate',heal:'Using Health Pack'};
+  const target=nearest(state,wallsFor()), running=state.action;
+  $('#context').hidden=(!target&&!running)||paused||(state.health==='down'&&!['gate','hatch','tunnelGate'].includes(target?.id)&&!running);
+  const messages={repair:'Repairing generator',search:'Searching supply case',ignite:'Igniting supply case',switch:'Operating switch',gate:'Operating gate',tunnelGate:'Operating service gate',hatch:state.floor==='surface'?'Opening maintenance hatch':'Returning to headquarters',heal:'Using Health Pack'};
   $('#context-text').textContent=running?messages[running.kind]:promptFor(state,target);
-  $('#context-secondary').textContent=running?'Move or press E to interrupt':(target?.id==='crate'&&!['burned','burning'].includes(state.crate)?($('#app').classList.contains('touch')?'IGNITE AVAILABLE':'Q  ·  IGNITE SUPPLY CASE'):'');
+  $('#context-secondary').textContent=running?'Move or press E to interrupt':(target?.id==='crate'&&!['burned','burning'].includes(state.crate)?($('#app').classList.contains('touch')?'IGNITE AVAILABLE':`${settings.keyboard==='zqsd'?'X':'Q'}  ·  IGNITE SUPPLY CASE`):'');
   $('#progress').hidden=!running;
   if(running)$('#progress i').style.width=Math.floor(running.time/running.duration*100)+'%';
   for(const button of document.querySelectorAll('[data-act="flash"]'))button.classList.toggle('on',state.flashlight);
   for(const item of TARGETS){
-    const element=worldLabels.get(item.id);
-    const close=Math.hypot(state.x-item.useX,state.z-item.useZ)<7.1;
-    const canSee=close&&lineClear(state.x,state.z,item.useX,item.useZ,env.walls,state.gate);
-    if(!canSee||paused){element.hidden=true;continue;}
+    const element=worldLabels.get(labelKey(item));
+    const isTarget=target&&labelKey(target)===labelKey(item);
+    const nearby=Math.hypot(state.x-item.useX,state.z-item.useZ)<(item.id==='hatch'?1.7:3.15);
+    const visible=(isTarget||nearby)&&canSee(state,{x:item.useX,z:item.useZ,floor:item.floor??'surface'},wallsFor());
+    if(!visible||paused){element.hidden=true;continue;}
     lastProjection.set(item.x,item.height,item.z).project(camera);
     const x=(lastProjection.x+1)*innerWidth*.5,y=(1-lastProjection.y)*innerHeight*.5;
     element.hidden=x<52||x>innerWidth-52||y<innerHeight*.20||y>innerHeight*.78;
@@ -338,12 +385,12 @@ if(development){
         reader.onload=()=>resolve(reader.result.split(',')[1]);
         reader.readAsDataURL(new Blob([bytes],{type:'model/gltf-binary'}));
       });
-      return {glb,navigation:{units:'meters',solids:env.solids,walls:env.walls,gateBound:env.gateBound,targets:TARGETS}};
+      return {glb,navigation:{units:'meters',surface:{solids:env.solids,walls:env.walls},underbelly:{solids:env.tunnelSolids,walls:env.tunnelWalls},targets:TARGETS}};
     },
     get snapshot(){
       renderer.getDrawingBufferSize(sceneWidth);
       return {...structuredClone(state),yaw,scale,metrics:{...metrics},width:sceneWidth.x,height:sceneWidth.y,
-        quality:settings.quality, actors:actors.count, effects:effects.active,
+        quality:settings.quality,actors:actors.count,visibleActors:actors.list.filter(actor=>actor.group.visible).length,effects:effects.active,
         clips:actors.hero.model.getObjectByName('hips')?.isBone ? actors.hero.name : null,
       };
     },
@@ -359,25 +406,29 @@ function frame(ms){
     const movement=input.sample();
     const x=state.x,z=state.z;
     while(accumulated>=TUNING.step){
-      step(state,movement,yaw,TUNING.step,env.solids,event);accumulated-=TUNING.step;
+      step(state,movement,yaw,TUNING.step,solidsFor(),event);accumulated-=TUNING.step;
     }
     const travel=Math.hypot(state.x-x,state.z-z);
     if(travel<.18)stepDistance+=travel;
     const speed=Math.hypot(state.vx,state.vz);
     if(stepDistance>=.62&&speed>.08){
       stepDistance%=.62;foot=1-foot;
-      audio.play(`step_${state.x<2?'metal':'marble'}_0${foot+1}`,state.health==='down'?.11:speed>3?.55:.34,null,speed>3?1.16:1);
+      audio.play(`step_${state.floor==='underbelly'||state.x<2?'metal':'marble'}_0${foot+1}`,state.health==='down'?.11:speed>3?.55:.34,null,speed>3?1.16:1);
     }
     positionCamera(dt);
-    env.update(state,dt,settings.quality);
-    effects.update(state,settings.quality,dt);
-    audio.update(state);
+    aimAt(input.aim);
+    for(const target of observeTargets){
+      workshopObservation[target.id]=canSee(state,{x:target.useX,z:target.useZ,floor:'surface'},wallsFor());
+    }
+    env.update(state,dt,settings.quality,workshopObservation);
+    effects.update(state,settings.quality,dt,workshopObservation);
+    audio.update(state,yaw);
     actors.update(state,dt,inspection);
     for(let i=1;i<actors.count;i++){
       const remote=actors.list[i].group.position;
-      actors.list[i].group.visible=(remote.x<2)===(state.x<2)&&lineClear(state.x,state.z,remote.x,remote.z,env.walls,state.gate);
+      actors.list[i].group.visible=canSee(state,{x:remote.x,z:remote.z,floor:'surface'},wallsFor());
     }
-    actors.updateFlashlight(state,env.walls,env.gateBound,settings.quality);
+    actors.updateFlashlight(state,wallsFor(),gateIsOpen(state)?null:floorGate(state),settings.quality);
     if(noticeFor>0&&(noticeFor-=dt)<=0)$('#notice').textContent='';
     updateHud(ms);
     syncMaterialVariants();

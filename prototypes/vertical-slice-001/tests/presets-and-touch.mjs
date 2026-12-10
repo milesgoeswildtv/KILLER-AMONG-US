@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
-const root=process.env.SLICE_URL||'http://127.0.0.1:3000/';
+const root=process.env.SLICE_URL||'http://127.0.0.1:3000/v0.2/';
 const browser=await chromium.launch({
   executablePath:process.env.CHROMIUM||'/usr/bin/chromium',
   args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'],
@@ -41,7 +41,7 @@ try {
   assert.ok(presets[0].drawingBuffer[0]<presets[1].drawingBuffer[0]);
   assert.ok(presets[1].drawingBuffer[0]<presets[2].drawingBuffer[0]);
   assert.deepEqual(errors,[]);
-  await writeFile('evidence/presets-touch-check.json',JSON.stringify({presets,sprintSpeed:speed,touchCancellation:'zero velocity',browser:browser.version(),errors},null,2));
+  await writeFile('evidence/v0.2/presets-touch-check.json',JSON.stringify({presets,sprintSpeed:speed,touchCancellation:'zero velocity',browser:browser.version(),errors},null,2));
   console.log('Graphics presets and simultaneous sprint passed');
 } finally {
   await browser.close();

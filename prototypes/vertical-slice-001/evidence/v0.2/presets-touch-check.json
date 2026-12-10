@@ -1,0 +1,53 @@
+{
+  "presets": [
+    {
+      "preset": "low",
+      "drawingBuffer": [
+        548,
+        253
+      ],
+      "metrics": {
+        "fps": 6.63961632166405,
+        "ms": 150.61111238267688,
+        "triangles": 26696,
+        "calls": 137,
+        "textures": 22,
+        "geometries": 136
+      }
+    },
+    {
+      "preset": "standard",
+      "drawingBuffer": [
+        1139,
+        526
+      ],
+      "metrics": {
+        "fps": 3.613270524117187,
+        "ms": 276.7575783007073,
+        "triangles": 26696,
+        "calls": 137,
+        "textures": 24,
+        "geometries": 143
+      }
+    },
+    {
+      "preset": "high",
+      "drawingBuffer": [
+        1477,
+        682
+      ],
+      "metrics": {
+        "fps": 2.9746221986748878,
+        "ms": 336.1771456037249,
+        "triangles": 26696,
+        "calls": 137,
+        "textures": 24,
+        "geometries": 143
+      }
+    }
+  ],
+  "sprintSpeed": 3.696866596173656,
+  "touchCancellation": "zero velocity",
+  "browser": "156.0.8078.79",
+  "errors": []
+}

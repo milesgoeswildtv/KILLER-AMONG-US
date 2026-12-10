@@ -10,14 +10,14 @@
 <body>
 <div id="app">
   <div id="world" aria-label="Interactive 3D game"></div>
-  <div class="vignette"></div>
+  <div class="vignette"></div><div id="floor-transition" aria-hidden="true"></div>
   <header class="top">
     <div class="brand"><div class="mark" aria-hidden="true"><i></i><i></i><i></i></div><div><strong>KILLEЯ AMØNG US</strong><small>F U L L &nbsp; T I L T &nbsp; H Q</small></div></div>
     <div class="phase"><span><b></b> LØCKDØWN</span><time id="timer">00:00</time><small id="lighting-state">NORMAL POWER</small></div>
     <div class="top-right"><button id="sound" aria-label="Mute audio" title="Toggle audio">♪</button><button id="settings" aria-label="Settings" title="Settings · Esc">⚙</button></div>
   </header>
   <aside class="mission">
-    <div class="eyebrow"><i></i> SECTOR 01 <span> / </span> L0</div>
+    <div class="eyebrow"><i></i> SECTOR 01 <span> / </span> <b id="floor-code">L0</b></div>
     <h1 id="room">THE WORKSHOP</h1>
     <div class="objective"><div class="objective-icon">ϟ</div><div><small>ACTIVE OBJECTIVE</small><strong id="objective">Restore auxiliary power</strong></div></div>
   </aside>
@@ -27,19 +27,21 @@
   <div id="notice" role="status" aria-live="polite"></div>
   <div id="touch">
     <div id="joystick" role="group" aria-label="Movement joystick"><div id="stick"></div></div>
-    <div class="touch-actions"><button data-act="left" aria-label="Rotate camera left">↶</button><button data-act="right" aria-label="Rotate camera right">↷</button><button id="touch-sprint" aria-label="Hold to sprint">⇧</button><button data-act="flash" aria-label="Toggle flashlight">◉</button><button data-act="ability" aria-label="Signature ability">♨</button><button data-act="interact" aria-label="Interact">✦</button></div>
+    <div class="touch-actions"><button data-act="left" aria-label="Rotate camera left">↶</button><button data-act="right" aria-label="Rotate camera right">↷</button><button id="touch-sprint" aria-label="Hold to sprint">⇧</button><button data-act="flash" aria-label="Toggle flashlight">◉</button><button data-act="ability" aria-label="Signature ability"><span class="skill-flame"></span></button><button data-act="interact" aria-label="Interact">✦</button></div>
   </div>
   <footer class="hud">
     <div class="identity"><div id="portrait" class="portrait" aria-label="Samoxic portrait"><span>Ø</span></div><div><small>PLAYING AS</small><strong>SAMOXIC</strong><div class="health"><b id="hearts">♥ ♥</b><small id="health-status">HEALTHY</small></div><div id="standin">PROVISIONAL MODEL</div></div></div>
     <div class="inventory" aria-label="Inventory"><div class="hud-label">INVENTORY</div><div id="slots"></div></div>
-    <div class="equipment"><div class="hud-label"><span>◆</span> SAMOXIC SIGNATURE</div><div><button data-act="flash" title="Toggle flashlight"><span>◉</span><small>FLASHLIGHT</small><kbd>F</kbd></button><button data-act="ability" title="Ignite eligible container"><span>♨</span><small>IGNITE</small><kbd>Q</kbd></button></div></div>
+    <div class="equipment"><div class="hud-label"><span>◆</span> FIRESTARTER</div><div><button data-act="flash" title="Toggle flashlight"><span>◉</span><small>FLASHLIGHT</small><kbd>F</kbd></button><button data-act="ability" title="Ignite eligible container"><span class="skill-flame"></span><small>IGNITE</small><kbd>Q</kbd></button></div></div>
   </footer>
-  <div class="controls"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> MOVE</span><span><kbd>SHIFT</kbd> SPRINT</span><span><kbd>E</kbd> INTERACT</span><span><kbd>Z</kbd> <kbd>C</kbd> CAMERA</span><button id="diag-toggle" title="Diagnostics · F3">▥ DIAGNOSTICS</button></div>
+  <div class="controls"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> MOVE</span><span><kbd>SHIFT</kbd> SPRINT</span><span><kbd>E</kbd> INTERACT</span><span><kbd id="rotate-left-key">Z</kbd> <kbd>C</kbd> CAMERA</span><span>HOLD RIGHT CLICK TO AIM</span><button id="diag-toggle" title="Diagnostics · F3">▥ DIAGNOSTICS</button></div>
   <div id="settings-panel" hidden>
     <section class="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="eyebrow">FULL TILT HQ</div><h2 id="settings-title">Settings</h2>
       <label>Graphics <select id="quality"><option value="low">Low</option><option value="standard">Standard</option><option value="high">High</option></select></label>
       <label>Touch controls <select id="touch-mode"><option value="auto">Auto</option><option value="on">Always show</option><option value="off">Hide</option></select></label>
+      <label>Keyboard layout <select id="keyboard"><option value="wasd">WASD + arrows</option><option value="zqsd">ZQSD + arrows</option></select></label>
+      <label>Camera magnification <select id="camera-zoom"><option value="1.5">1.50×</option><option value="1.65">1.65×</option><option value="1.8">1.80×</option></select></label>
       <label>Joystick side <select id="touch-side"><option value="left">Left</option><option value="right">Right</option></select></label>
       <label>Joystick dead zone <input id="deadzone" type="range" min="0.04" max="0.35" step="0.01" value="0.13"></label>
       <button id="settings-diagnostics" hidden>DEVELOPMENT DIAGNOSTICS</button>
