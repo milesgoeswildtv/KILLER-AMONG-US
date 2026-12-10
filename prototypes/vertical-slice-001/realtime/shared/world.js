@@ -1,0 +1,179 @@
+import plan from '../../production/hq-blueprint.json' with {type:'json'};
+import { CIRCUITS, RULES } from './config.js';
+
+export const pt=(x,z)=>({x,z});
+export const rect=(x1,z1,x2,z2)=>({x1,z1,x2,z2});
+export const point=(x,z,floor='L0')=>({x,z,floor});
+export const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+export const contains=(r,x,z,pad=0)=>x>=r.x1-pad&&x<=r.x2+pad&&z>=r.z1-pad&&z<=r.z2+pad;
+const getRect=coordinates=>rect(...coordinates);
+export const ROOMS=plan.areas.map(area=>({...area,rect:getRect(area.bounds)}));
+export const roomAt=(floor,x,z)=>floor==='L0'?ROOMS.find(room=>contains(room.rect,x,z))?.id??null:null;
+export const areaAt=(floor,x,z)=>floor==='B1'?'The Underbelly':ROOMS.find(room=>contains(room.rect,x,z))?.name??'HQ Galleries';
+
+function strips(points,width){
+  const half=width/2;
+  return points.slice(1).map((b,i)=>{
+    const a=points[i];
+    if(a[0]!==b[0]&&a[1]!==b[1])throw Error('Architecture segment must be orthogonal');
+    return rect(Math.min(a[0],b[0])-half,Math.min(a[1],b[1])-half,Math.max(a[0],b[0])+half,Math.max(a[1],b[1])+half);
+  });
+}
+export const HATCHES=[
+  {id:'north',label:'Control service hatch',x:31,z:11,door:'control'},
+  {id:'vault',label:'Vault gallery hatch',x:20,z:11},
+  {id:'salon',label:'High Roller gallery hatch',x:43,z:11},
+  {id:'west',label:'Afterhours service hatch',x:20,z:30},
+  {id:'east',label:'Kitchen service hatch',x:43,z:30},
+  {id:'workshop',label:'Workshop service hatch',x:20,z:48},
+  {id:'back',label:'Back Room service hatch',x:43,z:48},
+  {id:'egress',label:'Emergency hatch',x:31,z:40,egress:true},
+];
+export const GATES=[
+  {id:'north-west',x:25.5,z:11,axis:'x'},
+  {id:'north-east',x:36.5,z:11,axis:'x'},
+  {id:'west-rail',x:20,z:24,axis:'z'},
+  {id:'east-rail',x:43,z:35.5,axis:'z'},
+  {id:'south-rail',x:31,z:44,axis:'z'},
+].map(g=>({...g,floor:'B1',bounds:g.axis==='x'?rect(g.x-.13,g.z-1.23,g.x+.13,g.z+1.23):rect(g.x-1.23,g.z-.13,g.x+1.23,g.z+.13)}));
+const linesB1=[
+  [[20,11],[31,11],[43,11]],[[20,30],[31,30],[43,30]],[[20,48],[31,48],[43,48]],
+  [[20,11],[20,30],[20,48]],[[31,11],[31,30],[31,48]],[[43,11],[43,30],[43,48]],
+];
+function cellMesh(rectangles){
+  const xs=[...new Set(rectangles.flatMap(r=>[r.x1,r.x2]))].sort((a,b)=>a-b);
+  const zs=[...new Set(rectangles.flatMap(r=>[r.z1,r.z2]))].sort((a,b)=>a-b);
+  const grid=[];
+  for(let i=0;i<xs.length-1;i++){
+    grid[i]=[];
+    for(let j=0;j<zs.length-1;j++){
+      if(rectangles.some(r=>contains(r,(xs[i]+xs[i+1])/2,(zs[j]+zs[j+1])/2)))grid[i][j]=true;
+    }
+  }
+  const edges=[], tiles=[];
+  function edge(axis,at,from,to){edges.push({axis,at,from,to});}
+  for(let i=0;i<xs.length-1;i++)for(let j=0;j<zs.length-1;j++){
+    if(!grid[i][j])continue;
+    tiles.push(rect(xs[i],zs[j],xs[i+1],zs[j+1]));
+    if(!grid[i-1]?.[j])edge('z',xs[i],zs[j],zs[j+1]);
+    if(!grid[i+1]?.[j])edge('z',xs[i+1],zs[j],zs[j+1]);
+    if(!grid[i][j-1])edge('x',zs[j],xs[i],xs[i+1]);
+    if(!grid[i][j+1])edge('x',zs[j+1],xs[i],xs[i+1]);
+  }
+  edges.sort((a,b)=>a.axis.localeCompare(b.axis)||a.at-b.at||a.from-b.from);
+  const walls=[];
+  for(const e of edges){
+    const previous=walls.at(-1);
+    if(previous&&e.axis===previous.axis&&e.at===previous.at&&Math.abs(e.from-previous.to)<.0001&&e.to-previous.from<=6)previous.to=e.to;
+    else walls.push({...e});
+  }
+  return {tiles,walls,rectangles};
+}
+
+const rectanglesL0=[
+  ...ROOMS.map(room=>room.rect),
+  ...plan.circulation.flatMap(route=>strips(route.line,route.width)),
+  ...plan.connections.flatMap(line=>strips(line,1.9)),
+  ...strips([[31,19],[31,11]],2.5),
+];
+export const FLOORS={L0:cellMesh(rectanglesL0),B1:cellMesh(linesB1.flatMap(line=>strips(line,2.42)))};
+export const GENERATORS={NW:point(8.8,8.6),NE:point(55.5,9.5),SW:point(9.4,46.8),SE:point(55.5,46.2)};
+export const generatorRoom={NW:'vault',NE:'high',SW:'workshop',SE:'back'};
+export const EXITS={A:point(35,30.8),B:point(37,51.7)};
+export const TERMINAL=point(30.2,48.0);
+export const PANEL=point(36.1,12.5);
+export const RECOVERY=point(11.5,33.9);
+export const SPAWNS=[
+  [20,10],[43,10],[20,23],[43,24],[20,34],[43,35],[20,48],[43,48],
+  [10,19],[52,19],[10,40],[52,40],[7.6,12.4],[55.5,13.5],[8,50.6],[56,52.5],[27,57],[36,57],
+].map(p=>point(...p));
+const labelFor={
+  after:['Bar cabinet','Booth compartment','DJ console','Lost property','Beverage cooler','Service drawer','Security terminal','Store cabinet','Coat storage','Staff station'],
+  kitchen:['Prep station','Pantry cabinet','Staff locker','Refrigerator','Utility drawer','Service terminal','Dry store','Cleaning cabinet','Equipment shelf','Waste inspection'],
+};
+const sitePoints=room=>{
+  const {x1,z1,x2,z2}=room.rect;
+  const make=(i,j)=>point(x1+(x2-x1)*i,z1+(z2-z1)*j);
+  return [[.17,.22],[.44,.22],[.71,.22],[.82,.38],[.19,.56],[.31,.71],[.54,.74],[.82,.66],[.24,.87],[.73,.87]].map(a=>make(...a));
+};
+export const SEARCH=Object.keys(labelFor).flatMap(room=>sitePoints(ROOMS.find(r=>r.id===room)).map((p,index)=>({...p,id:`${room}:${index}`,room,index,kind:'clue',label:labelFor[room][index]})));
+export const LOOT=ROOMS.flatMap(room=>{
+  const {x1,z1,x2,z2}=room.rect;
+  return [[.11,.32],[.29,.12],[.68,.12],[.88,.52],[.47,.89],[.89,.82]].map(([u,v],i)=>({
+    id:`loot:${room.id}:${i}`,room:room.id,kind:'loot',label:'Supply case',...point(x1+u*(x2-x1),z1+v*(z2-z1)),
+  }));
+});
+const furniture={
+  vault:['safe bank','security table','safe bank','cash trolley'],
+  control:['server rack','control desk','server rack','monitor desk'],
+  high:['private booth','gaming table','private booth','gaming table'],
+  after:['bar','lounge booth','speaker cabinet','lounge booth'],
+  casino:['roulette','gaming table','poker table','gaming table'],
+  kitchen:['refrigerator','prep island','pantry rack','prep island'],
+  workshop:['workbench','machine bay','tool cabinet','workbench'],
+  office:['documents cabinet','executive desk','records cabinet','leather booth'],
+  back:['supply rack','utility worktop','supply rack','worktop'],
+};
+const slots=[[.13,.09],[.40,.43],[.83,.13],[.72,.57]];
+export const PROPS=ROOMS.flatMap(room=>{
+  const {x1,x2,z1,z2}=room.rect;
+  return furniture[room.id].map((type,i)=>{
+    const [u,v]=slots[i],x=x1+(x2-x1)*u,z=z1+(z2-z1)*v;
+    const tall=/rack|cabinet|refrigerator|safe/.test(type);
+    return {type,room:room.id,x,z,w:tall?1.55:1.86,d:tall?.62:1.11,h:tall?1.93:/booth/.test(type)?1.36:1.03};
+  });
+});
+export const SOLIDS=PROPS.map(p=>({...rect(p.x-p.w/2,p.z-p.d/2,p.x+p.w/2,p.z+p.d/2),h:p.h}));
+export const STATIC_TARGETS=[
+  ...Object.entries(GENERATORS).map(([id,p])=>({...p,id,kind:'repair',label:`Generator ${id}`})),
+  ...Object.entries(EXITS).map(([id,p])=>({...p,id,kind:'extract',label:`Escape ${id}`})),
+  {...TERMINAL,id:'identification',kind:'identify',label:'Confidential terminal'},
+  {...PANEL,id:'electric',kind:'switch',label:'Emergency lighting'},
+  ...SEARCH,...LOOT,
+  ...HATCHES.flatMap(h=>['L0','B1'].map(floor=>({...h,floor,kind:'hatch'}))),
+  ...GATES.map(g=>({...g,kind:'gate',label:'Service gate'})),
+];
+
+export function powered(state,id){return (state.generators[id]?.progress??0)>=state.rules.repair;}
+export const circuit=(state,room)=>CIRCUITS[room]?.every(id=>powered(state,id))??true;
+export const fullPower=state=>Object.keys(GENERATORS).every(id=>powered(state,id));
+export const protectedGenerator=(state,id)=>Object.values(CIRCUITS).some(pair=>pair.includes(id)&&pair.every(other=>powered(state,other)));
+export function roomOpen(state,room){
+  if(state.contracted&&CIRCUITS[room])return room==='office'&&state.outcome==='survivor'&&circuit(state,room);
+  return circuit(state,room);
+}
+export const gateBlocks=state=>['closed','opening','override'].includes(state);
+function onFloor(floor,x,z){return FLOORS[floor]?.rectangles.some(r=>contains(r,x,z));}
+export function blocked(state,player,x,z){
+  const radius=state.rules?.radius??RULES.radius;
+  if(![[0,0],[-radius,0],[radius,0],[0,-radius],[0,radius]].every(([dx,dz])=>onFloor(player.floor,x+dx,z+dz)))return true;
+  if(player.floor==='L0'){
+    const room=roomAt(player.floor,x,z);
+    if(room&&room!==roomAt(player.floor,player.x,player.z)&&!roomOpen(state,room))return true;
+    return SOLIDS.some(s=>contains(s,x,z,radius)&&!contains(s,player.x,player.z,radius-.035));
+  }
+  return GATES.some(g=>gateBlocks(state.gates[g.id]?.state)&&contains(g.bounds,x,z,radius)&&!contains(g.bounds,player.x,player.z,radius-.035));
+}
+function segmentHits(a,b,s){
+  let near=0,far=1;
+  for(const [o,d,min,max] of [[a.x,b.x-a.x,s.x1,s.x2],[a.z,b.z-a.z,s.z1,s.z2]]){
+    if(Math.abs(d)<1e-8){
+      if(o<min||o>max)return false;
+    }else{
+      const entry=(min-o)/d,exit=(max-o)/d;
+      near=Math.max(near,Math.min(entry,exit));far=Math.min(far,Math.max(entry,exit));
+      if(near>far)return false;
+    }
+  }
+  return near<.999&&far>.001;
+}
+export const wallRect=w=>w.axis==='x'?rect(w.from,w.at-.06,w.to,w.at+.06):rect(w.at-.06,w.from,w.at+.06,w.to);
+const WALLS=Object.fromEntries(Object.entries(FLOORS).map(([floor,data])=>[floor,data.walls.map(wallRect)]));
+export function lineClear(state,a,b){
+  if(a.floor!==b.floor)return false;
+  const walls=WALLS[a.floor];
+  if(!walls||walls.some(s=>segmentHits(a,b,s)))return false;
+  if(a.floor==='B1')return !GATES.some(g=>gateBlocks(state.gates[g.id]?.state)&&segmentHits(a,b,g.bounds));
+  if(roomAt('L0',a.x,a.z)!==roomAt('L0',b.x,b.z)&&ROOMS.some(r=>!roomOpen(state,r.id)&&segmentHits(a,b,r.rect)))return false;
+  return !SOLIDS.some(s=>s.h>=1.48&&segmentHits(a,b,s)&&!contains(s,a.x,a.z)&&!contains(s,b.x,b.z));
+}

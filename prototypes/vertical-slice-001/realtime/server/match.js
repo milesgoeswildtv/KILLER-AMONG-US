@@ -1,0 +1,608 @@
+import { randomInt, randomUUID } from 'node:crypto';
+import { suspects } from '../../../../public/characters.js';
+import { createMatch, joinMatch, findPlayer, publicSeat, requireRule } from '../../../../server/lobby.js';
+import { setupIntelligence } from '../../../../server/lockdown/concurrent/intelligence.js';
+import { shuffle } from '../../../../server/random.js';
+import { RULES, ITEMS, TRAPS, ABILITIES, FINISHED_STATES, CIRCUITS } from '../shared/config.js';
+import {
+  GENERATORS, GATES, HATCHES, SPAWNS, STATIC_TARGETS, LOOT, EXITS, RECOVERY, TERMINAL, PANEL,
+  distance, lineClear, roomAt, areaAt, blocked, circuit, fullPower, powered, protectedGenerator, roomOpen,
+} from '../shared/world.js';
+
+export const ROSTER=suspects.map(({id,name,title,profile,goldCard},index)=>({
+  id,name:id==='sam'?'Samoxic':name,title,portrait:profile??goldCard,
+  tint:[0x9c554f,0xa99a70,0x5f9a92,0x89966d,0xa66f81,0x786d83,0x66819f,0xac784e,0x6f7783,0x598a76,0x977e68,0x728cb0][index],
+}));
+const characterIds=new Set(ROSTER.map(x=>x.id));
+const alive=p=>p&&!FINISHED_STATES.includes(p.health);
+const standing=p=>alive(p)&&p.hp>0;
+const known=(p,key)=>Boolean(p.status?.[key]);
+const canAct=p=>standing(p)&&!known(p,'STUNNED')&&!known(p,'CRIPPLED');
+const canMove=p=>(standing(p)||p.health==='DOWN')&&!known(p,'STUNNED');
+const owns=(p,type)=>p.inventory.some(item=>item?.type===type);
+const target=(kind,id,floor='L0')=>STATIC_TARGETS.find(t=>t.kind===kind&&t.id===id&&t.floor===floor);
+const finite=n=>typeof n==='number'&&Number.isFinite(n);
+const near=(s,a,b,range=s.rules.reach)=>b&&a.floor===b.floor&&distance(a,b)<=range&&lineClear(s,a,b);
+const inArea=(s,a,b)=>a.floor===b.floor&&distance(a,b)<=s.rules.maintenance&&lineClear(s,a,b);
+const readyState=()=>({x:0,z:0,yaw:0,aim:null,sprint:false});
+const noteText=t=>typeof t==='string'?t.trim().slice(0,180):'';
+const message=(s,p,text)=>{p.messages.push({id:++s.eventId,text,time:s.now});if(p.messages.length>24)p.messages.shift();};
+const location=p=>({x:p.x,z:p.z,floor:p.floor});
+
+export function createRealtime(code,identity,now,rules=RULES){
+  const state=createMatch(code,identity);
+  return Object.assign(state,{rules,now,createdAt:now,eventId:0,matchId:randomUUID()});
+}
+export function addSeat(state,identity){
+  joinMatch(state,identity,state.rules.seats);
+  findPlayer(state,identity.subject).seenAt=state.now;
+}
+export function seat(state,subject){return findPlayer(state,subject);}
+export function publicLobby(state,player){
+  return {
+    code:state.code, phase:state.phase, matchId:state.matchId, now:state.now,
+    startAt:state.startAt, host:player.subject===state.host, meId:player.id,
+    seats:state.players.map(p=>({...publicSeat(state,p),connected:state.now-(p.seenAt??state.createdAt)<9})),
+  };
+}
+function beginMatch(s,random){
+  const candidates=SPAWNS.filter(p=>!blocked({rules:s.rules,gates:{},generators:{},contracted:false},p,p.x,p.z));
+  const spawns=shuffle(candidates,random).slice(0,s.rules.seats);
+  requireRule(spawns.length===s.rules.seats,'The map does not have six valid spawns.');
+  const killer=random(s.rules.seats);
+  s.phase='loading';
+  s.matchId=randomUUID();
+  s.startAt=s.now+3;
+  s.startedAt=s.startAt;
+  s.deadline=s.startAt+s.rules.absolute;
+  s.outcome=null;s.revealed=null;s.contracted=false;s.fullAt=null;s.lighting=0;
+  s.generators=Object.fromEntries(Object.keys(GENERATORS).map(id=>[id,{progress:0,sabotaged:false}]));
+  s.exits={A:{progress:0,open:false},B:{progress:0,open:false}};
+  s.gates=Object.fromEntries(GATES.map(g=>[g.id,{state:'open',until:null,by:null}]));
+  const inventory=shuffle(Object.entries(s.rules.loot).flatMap(([type,n])=>Array.from({length:n},()=>({id:randomUUID(),type}))),random);
+  const sites=shuffle(LOOT,random);
+  s.loot=Object.fromEntries(sites.map((t,i)=>[t.id,{item:inventory[i]??null,searched:false,burn:null}]));
+  s.traps=[];s.items=[];s.notes=[];s.submissions=new Map();s.events=[];
+  s.players.forEach((p,i)=>Object.assign(p,{
+    ...spawns[i],role:i===killer?'Killer':'Survivor',facing:0,aim:0,vx:0,vz:0,
+    health:'HEALTHY',hp:2,downs:0,stepDistance:0,stamina:s.rules.stamina,spentAt:-Infinity,exhausted:false,
+    status:{},flash:false,ready:true,inventory:Array(s.rules.inventory).fill(null),selected:0,
+    action:null,attack:null,cooldowns:{},input:readyState(),inputAt:0,inputSeq:0,
+    intelligence:[],submitted:false,messages:[],lastChance:false,until:null,seenAt:s.now,
+  }));
+  setupIntelligence(s,{identificationLocations:10},random);
+}
+export function lobbyCommand(s,p,c,random=randomInt){
+  if(c.act==='return'){
+    requireRule(p.subject===s.host&&s.phase==='finished','Only the host can reopen a finished lobby.');
+    s.phase='lobby';s.epoch++;s.createdAt=s.now;
+    for(const player of s.players)player.ready=false;
+    return;
+  }
+  requireRule(s.phase==='lobby','The match has already started.');
+  if(c.act==='choose'){
+    requireRule(characterIds.has(c.character),'Choose a roster character.');
+    requireRule(!s.players.some(other=>other!==p&&other.character===c.character),'Character already selected.');
+    p.character=c.character;p.ready=false;
+  }else if(c.act==='ready'){
+    requireRule(p.character,'Select a character first.');
+    p.ready=Boolean(c.ready);
+  }else if(c.act==='start'){
+    requireRule(s.host===p.subject,'Only the host can start.');
+    requireRule(s.players.length===s.rules.seats&&s.players.every(other=>other.ready&&other.character&&s.now-other.seenAt<9),'Six connected and ready players are required.');
+    beginMatch(s,random);
+  }else requireRule(false,'Unknown lobby action.');
+}
+export function input(s,p,c){
+  if(s.phase!=='active'||!alive(p))return false;
+  if(!Number.isSafeInteger(c.seq)||c.seq<=p.inputSeq)return false;
+  if(![c.x,c.z,c.yaw].every(finite)||Math.abs(c.x)>1||Math.abs(c.z)>1||Math.abs(c.yaw)>1e5||(!finite(c.aim)&&c.aim!==null))return false;
+  p.inputSeq=c.seq;p.inputAt=s.now;
+  p.input={x:c.x,z:c.z,yaw:c.yaw,sprint:c.sprint===true,aim:c.aim===null?null:Math.atan2(Math.sin(c.aim),Math.cos(c.aim))};
+  return true;
+}
+export function paceFor(s,p,sprint){
+  const r=s.rules;
+  if(!canMove(p))return 0;
+  if(p.health==='DOWN')return r.walk*r.crawl;
+  const phase=s.outcome==='survivor'?r.survivorSpeed:s.outcome==='killer'&&p.role==='Killer'?r.killerSpeed:1;
+  return (sprint?r.sprint:r.walk)*phase*(p.hp===1?r.injured:1);
+}
+export function coordinates(s,p,c,dt,sprint){
+  const divisor=Math.max(1,Math.hypot(c.x,c.z));
+  const x=(c.x*Math.cos(c.yaw)-c.z*Math.sin(c.yaw))/divisor;
+  const z=(-c.x*Math.sin(c.yaw)-c.z*Math.cos(c.yaw))/divisor;
+  const pace=paceFor(s,p,sprint);
+  const dx=x*pace*dt,dz=z*pace*dt;
+  if(!blocked(s,p,p.x+dx,p.z))p.x+=dx;
+  if(!blocked(s,p,p.x,p.z+dz))p.z+=dz;
+  if(Math.abs(dx)+Math.abs(dz)>.0005)p.facing=Math.atan2(x,z);
+}
+function setPhase(s,value){
+  if(s.outcome||s.phase!=='active')return;
+  s.outcome=value;s.revealed=s.players.find(p=>p.role==='Killer').id;
+  s.lockdownAt=s.now;
+  s.deadline=Math.min(s.startedAt+s.rules.absolute,s.now+s.rules.allowance[value]);
+  s.lighting=value==='survivor'?1:2;
+  for(const p of s.players){
+    if(['KNOCKED OUT','REVIVABLE','REVIVING'].includes(p.health))eliminate(s,p,'Afterhours closed');
+    if(['identify','secondary'].includes(p.action?.kind))p.action=null;
+  }
+}
+function worldEvent(s,type,p,extra={}){
+  s.events.push({id:++s.eventId,t:s.now,type,where:location(p),...extra});
+  if(s.events.length>80)s.events.shift();
+}
+function placeDrops(s,p){
+  p.inventory.forEach((item,i)=>{
+    if(item){s.items.push({...item,...location(p)});p.inventory[i]=null;}
+  });
+}
+function eliminate(s,p,why){
+  if(!alive(p))return;
+  cancel(s,p);p.health='DEAD';p.hp=0;p.until=null;p.action=null;p.attack=null;p.flash=false;p.cause=why;
+  placeDrops(s,p);
+}
+export function status(s,p,key,owner=null){
+  if(!Object.hasOwn(s.rules.status,key)||!alive(p))return false;
+  if(key==='PROTECTED'&&(!owner||owner===p||!standing(owner)))return false;
+  p.status[key]={until:s.now+s.rules.status[key],owner:owner?.id??null};
+  if(['STUNNED','CRIPPLED'].includes(key))cancel(s,p);
+  return true;
+}
+export function damage(s,p,why,allowProtection=true){
+  if(!standing(p)||p.role!=='Survivor')return false;
+  if(allowProtection&&p.status.PROTECTED){
+    const protector=s.players.find(p2=>p2.id===p.status.PROTECTED.owner);
+    if(protector!==p&&standing(protector)&&near(s,p,protector,4)){
+      delete p.status.PROTECTED;
+      return damage(s,protector,'Intercepted injury',false);
+    }
+  }
+  p.hp--;cancel(s,p);worldEvent(s,'hit',p);
+  if(p.hp===1){p.health='INJURED';return true;}
+  p.downs++;
+  if(p.downs>2)eliminate(s,p,why);
+  else{
+    p.health='DOWN';p.until=s.now+(p.downs===1?s.rules.firstDown:s.rules.secondDown);p.flash=false;
+    worldEvent(s,'down',p);
+  }
+  return true;
+}
+function recover(s,p,secondary){
+  p.hp=1;p.health='INJURED';p.until=null;p.lastChance=secondary||p.lastChance;
+  message(s,p,secondary?'Last Chance · recovered in Afterhours':'Field revival complete');
+  worldEvent(s,'revive',p);
+}
+function cancel(s,p){
+  const action=p.action;
+  if(action?.kind==='secondary'){
+    const recipient=actor(s,action.id);
+    if(recipient?.health==='REVIVING')recipient.health='REVIVABLE';
+  }
+  if(['override','pickLock'].includes(action?.kind)&&s.gates[action.id]?.by===p.id){
+    const gate=s.gates[action.id];gate.state='closed';gate.until=null;gate.by=null;
+  }
+  p.action=null;
+}
+const actor=(s,id)=>s.players.find(p=>p.id===id);
+const free=p=>p.inventory.findIndex(x=>!x);
+function start(s,p,kind,id,duration,extra={}){
+  cancel(s,p);
+  p.action={kind,id,start:s.now,end:duration===null?null:s.now+duration,...extra};
+}
+export const exitReady=(s,id)=>fullPower(s)&&(id==='A'||s.outcome==='survivor');
+export function hatchAvailable(s,p,h){
+  if(!near(s,p,h))return false;
+  if(p.floor==='B1')return !h.egress||s.contracted;
+  return !h.egress&&!s.contracted&&circuit(s,'control')&&(!h.door||roomOpen(s,h.door));
+}
+export function gateControl(p,t){
+  if(t?.axis==='x')return {...t,x:t.x+(p.x<t.x?-.47:.47)};
+  if(t?.axis==='z')return {...t,z:t.z+(p.z<t.z?-.47:.47)};
+  return t;
+}
+function gateAction(s,p,t,mode){
+  const gate=s.gates[t.id];
+  requireRule(gate&&near(s,p,t,1.94),'Move to the gate control.');
+  requireRule(!s.contracted,'Evacuation has released this gate.');
+  requireRule(['open','closed'].includes(gate.state),'Gate is already moving.');
+  if(mode==='override'||mode==='pickLock'){
+    requireRule(gate.state==='closed','This gate is already open.');
+    const slot=mode==='pickLock'?p.inventory.findIndex(item=>item?.type==='lockpick'):-1;
+    requireRule(mode!=='pickLock'||slot>=0,'A Lockpick is required.');
+    const duration=mode==='pickLock'?s.rules.lockpick:s.rules.override;
+    start(s,p,mode,t.id,duration,{slot,itemId:p.inventory[slot]?.id});
+    gate.state='override';gate.by=p.id;gate.until=s.now+duration;
+  }else{
+    gate.state=gate.state==='open'?'closing':'opening';gate.until=s.now+s.rules.gate;
+    worldEvent(s,'gate',t);
+  }
+}
+function doUse(s,p,c){
+  const slot=Number.isInteger(c.slot)?c.slot:p.selected;
+  requireRule(slot>=0&&slot<p.inventory.length,'Invalid slot.');
+  const item=p.inventory[slot];requireRule(item,'Inventory slot is empty.');
+  if(item.type==='flashlight'){p.flash=!p.flash;worldEvent(s,'flash',p);return;}
+  const recipient=c.target?actor(s,c.target):p;
+  if(item.type==='tiltJuice'){
+    p.stamina=staminaMax(s,p);p.exhausted=false;p.inventory[slot]=null;return;
+  }
+  if(item.type==='healthPack'){
+    requireRule(standing(recipient)&&recipient.hp===1&&near(s,p,recipient,s.rules.equipmentReach),'Target must be injured and in reach.');
+    start(s,p,'heal',recipient.id,s.rules.healthPack,{slot,itemId:item.id});return;
+  }
+  requireRule(false,'Use this item through the nearby interaction or equipment panel.');
+}
+function placeTrap(s,p,c){
+  requireRule(p.role==='Killer'&&Object.hasOwn(TRAPS,c.trap),'Only the Killer can use a valid trap.');
+  requireRule(s.now>=(p.cooldowns.trap??0),'Trap placement is cooling down.');
+  requireRule(s.traps.filter(t=>t.owner===p.id).length<s.rules.trapLimit,'Active trap limit reached.');
+  const yaw=p.aim;
+  const trap={x:p.x+Math.sin(yaw)*.75,z:p.z+Math.cos(yaw)*.75,floor:p.floor};
+  const type=TRAPS[c.trap];
+  if(type.container){
+    const box=target('loot',c.id,p.floor);
+    requireRule(near(s,p,box)&&!s.loot[box.id].searched&&!s.loot[box.id].burn,'Select an unopened case.');
+    Object.assign(trap,location(box),{container:box.id});
+  }else{
+    requireRule(!blocked(s,p,trap.x,trap.z),'There is no clear placement here.');
+    requireRule(![...SPAWNS,...HATCHES.map(h=>({...h,floor:p.floor})),...STATIC_TARGETS.filter(t=>['repair','extract','gate'].includes(t.kind))]
+      .some(t=>t.floor===p.floor&&distance(t,trap)<1.36),'This is a protected route or interaction area.');
+  }
+  requireRule(!s.traps.some(t=>t.floor===trap.floor&&distance(t,trap)<1.7),'A trap already covers this location.');
+  s.traps.push({...trap,id:randomUUID(),type:c.trap,owner:p.id,arm:s.now+s.rules.trapArm,expires:s.now+s.rules.trapLife,detected:new Set([p.id])});
+  p.cooldowns.trap=s.now+s.rules.trapCooldown;
+}
+function launchAttack(s,p){
+  requireRule(p.role==='Killer'&&s.outcome,'Direct attacks become available at Lockdown.');
+  requireRule(s.now>=(p.cooldowns.attack??0)&&!p.attack,'Direct attack is cooling down.');
+  p.cooldowns.attack=s.now+s.rules.attackCooldown;
+  cancel(s,p);
+  p.attack={...location(p),yaw:p.aim,at:s.now,hitAt:s.now+s.rules.attackTelegraph};
+  worldEvent(s,'telegraph',p);
+}
+function setNote(s,p,value){
+  requireRule(owns(p,'notepad')&&!known(p,'SILENCED'),'A usable Notepad is required.');
+  const text=noteText(value);
+  requireRule(text,'Write a note first.');
+  requireRule(s.notes.length<45,'Note limit reached.');
+  s.notes.push({...location(p),id:randomUUID(),text});
+}
+export function command(s,p,c){
+  requireRule(c&&typeof c.act==='string','Invalid command.',400);
+  if(s.phase==='lobby'||s.phase==='finished')return lobbyCommand(s,p,c);
+  requireRule(s.phase==='active'&&alive(p),'This player is not active.');
+  if(c.act==='cancel'){cancel(s,p);return;}
+  if(c.act==='slot'){
+    requireRule(Number.isInteger(c.slot)&&c.slot>=0&&c.slot<p.inventory.length,'Invalid slot.');
+    p.selected=c.slot;return;
+  }
+  if(c.act==='walkie'){
+    requireRule((standing(p)||p.health==='DOWN')&&owns(p,'walkie')&&!known(p,'SILENCED'),'A usable Walkie is required.');
+    requireRule((p.cooldowns.radio??0)<=s.now,'Wait before sending again.');
+    const text=noteText(c.text);requireRule(text,'Write a message first.');
+    p.cooldowns.radio=s.now+1.4;
+    for(const other of s.players)if(alive(other)&&owns(other,'walkie')&&!known(other,'SILENCED'))message(s,other,`Walkie · ${p.name}: ${text}`);
+    return;
+  }
+  requireRule(canAct(p),'Your current state prevents that interaction.');
+  if(c.act==='flash'){
+    requireRule(owns(p,'flashlight'),'Find a Flashlight first.');
+    p.flash=!p.flash;worldEvent(s,'flash',p);return;
+  }
+  if(c.act==='use')return doUse(s,p,c);
+  if(c.act==='note')return setNote(s,p,c.text);
+  if(c.act==='drop'||c.act==='transfer'){
+    const slot=c.slot??p.selected;
+    requireRule(Number.isInteger(slot)&&slot>=0&&slot<p.inventory.length&&p.inventory[slot],'Inventory slot is empty.');
+    const item=p.inventory[slot];
+    if(c.act==='transfer'){
+      const other=actor(s,c.target);
+      requireRule(other!==p&&standing(other)&&near(s,p,other,s.rules.equipmentReach)&&free(other)>=0,'Recipient is out of reach or has no free slot.');
+      other.inventory[free(other)]=item;message(s,other,`Received ${ITEMS[item.type]}`);
+    }else s.items.push({...item,...location(p)});
+    p.inventory[slot]=null;
+    if(!owns(p,'flashlight'))p.flash=false;
+    return;
+  }
+  if(c.act==='attack')return launchAttack(s,p);
+  if(c.act==='trap')return placeTrap(s,p,c);
+  if(c.act==='detect'){
+    start(s,p,'detect',null,s.rules.trapDetection);return;
+  }
+  if(c.act==='disarm'){
+    const trap=s.traps.find(t=>t.id===c.id&&t.detected.has(p.id));
+    requireRule(near(s,p,trap),'No detected trap in reach.');
+    start(s,p,'disarm',trap.id,s.rules.trapDisarm);return;
+  }
+  if(c.act==='pickup'){
+    const item=s.items.find(t=>t.id===c.id);
+    requireRule(near(s,p,item)&&free(p)>=0,'Loot is unavailable or your inventory is full.');
+    p.inventory[free(p)]={id:item.id,type:item.type};s.items=s.items.filter(t=>t!==item);
+    message(s,p,`Picked up ${ITEMS[item.type]}`);worldEvent(s,'loot',p);return;
+  }
+  if(c.act==='revive'){
+    const subject=actor(s,c.id);
+    requireRule(subject?.role==='Survivor'&&p.role==='Survivor'&&near(s,p,subject,s.rules.equipmentReach),'No eligible teammate in reach.');
+    requireRule(!s.players.some(other=>other!==p&&other.action?.id===subject.id&&['field','secondary'].includes(other.action.kind)),'A teammate is already assisting.');
+    if(subject.health==='DOWN')start(s,p,'field',subject.id,s.rules.fieldRevive);
+    else if(!s.outcome&&subject.health==='REVIVABLE'&&s.now<subject.until&&circuit(s,'after')){
+      start(s,p,'secondary',subject.id,s.rules.secondaryRevive);subject.health='REVIVING';
+    }else requireRule(false,'Secondary rescue is unavailable.');
+    return;
+  }
+  if(c.act==='sabotage'){
+    const gen=target('repair',c.id,p.floor);
+    requireRule(p.role==='Killer'&&!s.outcome&&near(s,p,gen,2.0)&&powered(s,c.id)&&!protectedGenerator(s,c.id)&&s.now>=(p.cooldowns.sabotage??0),'Sabotage is currently unavailable.');
+    start(s,p,'sabotage',c.id,s.rules.sabotage);return;
+  }
+  if(c.act==='ability'){
+    const box=target('loot',c.id,p.floor);
+    requireRule(ABILITIES[p.character]?.active?.action==='ignite'&&near(s,p,box)&&!s.loot[box.id].burn&&s.now>=(p.cooldowns.signature??0),'No eligible case in reach.');
+    start(s,p,'ignite',box.id,s.rules.signatureWindup);return;
+  }
+  if(c.act==='submit'){
+    requireRule(!s.outcome&&!p.submitted&&roomOpen(s,'office')&&near(s,p,TERMINAL)&&s.players.some(other=>other.character===c.suspect),'No valid identification submission is available.');
+    start(s,p,'identify','identification',s.rules.identify,{suspect:c.suspect});return;
+  }
+  requireRule(c.act==='interact','Unknown gameplay action.');
+  const raw=target(c.kind,c.id,p.floor);
+  const t=raw?.kind==='gate'?gateControl(p,raw):raw;
+  requireRule(near(s,p,t,t?.kind==='repair'?2.0:t?.kind==='gate'?1.94:s.rules.reach),'Interaction is out of reach.');
+  if(p.action?.id===t.id&&p.action.kind===t.kind){cancel(s,p);return;}
+  switch(t.kind){
+    case 'repair':
+      requireRule(!powered(s,t.id),'This generator is online.');
+      requireRule(s.players.filter(p=>p.action?.kind==='repair'&&p.action.id===t.id).length<s.rules.repairContributors,'All repair positions are occupied.');
+      start(s,p,'repair',t.id,null);break;
+    case 'extract':
+      requireRule(p.role==='Survivor'&&exitReady(s,t.id),'Extraction is unavailable.');
+      if(s.exits[t.id].open){satisfyEscape(s,p,t);break;}
+      requireRule(s.players.filter(p=>p.action?.kind==='extract'&&p.action.id===t.id).length<s.rules.extractionContributors,'All extraction positions are occupied.');
+      start(s,p,'extract',t.id,null);break;
+    case 'loot':
+      requireRule(!s.loot[t.id].searched&&!s.loot[t.id].burn,'This supply case is exhausted.');
+      start(s,p,'loot',t.id,s.rules.lootSearch);break;
+    case 'clue': {
+      const record=s.intelligence[t.room];
+      requireRule(roomOpen(s,t.room)&&!record.found&&!record.exhausted.includes(t.index),'This intelligence point is unavailable.');
+      start(s,p,'clue',t.id,s.rules.intelligence);break;
+    }
+    case 'hatch':
+      requireRule(hatchAvailable(s,p,t),'This hatch is unavailable.');
+      start(s,p,'hatch',t.id,s.rules.transition);break;
+    case 'gate': gateAction(s,p,t,c.mode);break;
+    case 'switch':
+      requireRule(roomOpen(s,'control'),'The control circuit is offline.');
+      start(s,p,'switch',t.id,.65);break;
+    default: requireRule(false,'Use the confidential terminal to select a suspect.');
+  }
+}
+function satisfyEscape(s,p,t){
+  if(standing(p)&&p.role==='Survivor'&&s.exits[t.id].open&&exitReady(s,t.id)&&near(s,p,t,1)){
+    p.health='ESCAPED';p.action=null;p.flash=false;p.inventory.fill(null);p.vx=p.vz=0;
+    message(s,p,`Escaped through ${t.id}`);worldEvent(s,'escape',p);
+  }
+}
+function spendTrap(s,t,p){
+  s.traps=s.traps.filter(trap=>trap!==t);
+  const behavior=TRAPS[t.type],source=actor(s,t.owner);
+  if(behavior.damage)damage(s,p,'Trap damage');
+  if(behavior.status)status(s,p,behavior.status,source);
+  worldEvent(s,'trap',p);
+  message(s,p,behavior.damage?'Damaged by a trap':`Trap applied ${behavior.status}`);
+}
+function actionTarget(s,a,p){
+  if(['heal','field','secondary'].includes(a.kind))return actor(s,a.id);
+  if(a.kind==='disarm')return s.traps.find(t=>t.id===a.id);
+  const key={sabotage:'repair',ignite:'loot',override:'gate',pickLock:'gate'}[a.kind]??a.kind;
+  const t=target(key,a.id,p.floor);
+  return key==='gate'?gateControl(p,t):t;
+}
+function complete(s,p,a,t){
+  p.action=null;
+  switch(a.kind){
+    case 'loot': {
+      const box=s.loot[a.id];
+      if(box.searched||box.burn)break;
+      box.searched=true;
+      const trap=s.traps.find(tr=>tr.container===a.id&&tr.arm<=s.now&&tr.owner!==p.id);
+      if(trap)spendTrap(s,trap,p);
+      if(box.item){
+        s.items.push({...box.item,...location(t)});box.item=null;
+        message(s,p,'Supply case opened · loot revealed');
+      }else message(s,p,'Supply case was empty');
+      worldEvent(s,'loot',t);break;
+    }
+    case 'clue': {
+      const record=s.intelligence[t.room];
+      if(!roomOpen(s,t.room)||record.found||record.exhausted.includes(t.index))break;
+      record.exhausted.push(t.index);
+      if(t.index===record.secret){
+        record.found=true;
+        for(const other of s.players)if(alive(other)&&roomAt(other.floor,other.x,other.z)===t.room){
+          other.intelligence.push({room:t.room,candidates:[...record.candidates]});message(s,other,'Intelligence received');
+        }
+      }else message(s,p,'No intelligence here');
+      break;
+    }
+    case 'identify': {
+      if(p.submitted||s.outcome||!roomOpen(s,'office'))break;
+      p.submitted=true;
+      const correct=p.role==='Survivor'&&s.players.some(other=>other.role==='Killer'&&other.character===a.suspect);
+      s.submissions.set(p.id,{survivor:p.role==='Survivor',correct});
+      message(s,p,'SUBMISSION RECEIVED');
+      const votes=[...s.submissions.values()].filter(v=>v.survivor);
+      if(votes.filter(v=>v.correct).length>=s.rules.majority)setPhase(s,'survivor');
+      else if(votes.filter(v=>!v.correct).length>=s.rules.majority)setPhase(s,'killer');
+      break;
+    }
+    case 'hatch':
+      if(hatchAvailable(s,p,t)){p.floor=p.floor==='L0'?'B1':'L0';p.x=t.x;p.z=t.z;p.input=readyState();worldEvent(s,'hatch',p);}
+      break;
+    case 'switch':
+      if(roomOpen(s,'control')){s.lighting=s.lighting===3?(s.outcome==='survivor'?1:s.outcome==='killer'?2:0):3;worldEvent(s,'switch',t);}
+      break;
+    case 'sabotage':
+      if(!s.outcome&&powered(s,a.id)&&!protectedGenerator(s,a.id)){
+        s.generators[a.id]={progress:0,sabotaged:true};p.cooldowns.sabotage=s.now+s.rules.sabotageCooldown;worldEvent(s,'power',t);
+      }
+      break;
+    case 'override':case 'pickLock': {
+      const gate=s.gates[a.id];
+      if(gate.by!==p.id||s.contracted)break;
+      if(a.kind==='pickLock'){
+        if(p.inventory[a.slot]?.id!==a.itemId){gate.state='closed';gate.by=null;gate.until=null;break;}
+        p.inventory[a.slot]=null;
+      }
+      gate.state='opening';gate.until=s.now+s.rules.gate;gate.by=null;worldEvent(s,'gate',t);
+      break;
+    }
+    case 'heal':
+      if(standing(t)&&t.hp===1&&p.inventory[a.slot]?.id===a.itemId){
+        t.hp=2;t.health='HEALTHY';p.inventory[a.slot]=null;worldEvent(s,'heal',t);
+      }break;
+    case 'field': if(t.health==='DOWN')recover(s,t,false);break;
+    case 'secondary':
+      if(!s.outcome&&circuit(s,'after')&&['REVIVABLE','REVIVING'].includes(t.health))recover(s,t,true);
+      break;
+    case 'detect':{
+      let found=false;
+      for(const trap of s.traps)if(near(s,p,trap,3.1)){trap.detected.add(p.id);found=true;}
+      message(s,p,found?'Trap detected nearby':'No trap detected within reach');break;
+    }
+    case 'disarm':
+      if(t){s.traps=s.traps.filter(candidate=>candidate!==t);message(s,p,'Trap disarmed');}break;
+    case 'ignite':
+      if(!s.loot[a.id].burn){
+        s.loot[a.id].burn=s.now;s.loot[a.id].searched=true;s.loot[a.id].item=null;
+        s.traps=s.traps.filter(trap=>trap.container!==a.id);
+        p.cooldowns.signature=s.now+s.rules.signatureCooldown;worldEvent(s,'fire',t);
+      }break;
+  }
+}
+const staminaMax=(s,p)=>s.rules.stamina*(known(p,'EXHAUSTED')?.5:1);
+function movePlayer(s,p,dt){
+  const movement=s.now-p.inputAt<s.rules.inputTimeout?p.input:readyState();
+  const moving=Math.hypot(movement.x,movement.z)>.05&&canMove(p);
+  const max=staminaMax(s,p);
+  p.stamina=Math.min(p.stamina,max);
+  if(p.exhausted&&p.stamina>=Math.min(max,s.rules.exhaustThreshold))p.exhausted=false;
+  const sprint=moving&&standing(p)&&movement.sprint&&!p.exhausted&&p.stamina>0;
+  if(sprint){
+    p.stamina=Math.max(0,p.stamina-s.rules.drain*dt);p.spentAt=s.now;
+    if(!p.stamina)p.exhausted=true;
+  }else if(s.now-p.spentAt>=s.rules.refillDelay)p.stamina=Math.min(max,p.stamina+s.rules.refill*dt);
+  const x=p.x,z=p.z;
+  if(moving){
+    if(p.action)cancel(s,p);
+    coordinates(s,p,movement,dt,sprint);
+  }
+  p.vx=(p.x-x)/dt;p.vz=(p.z-z)/dt;
+  p.stepDistance+=Math.hypot(p.x-x,p.z-z);
+  if(p.stepDistance>=(sprint?.92:p.health==='DOWN'?.44:.70)){
+    p.stepDistance=0;
+    const surface=p.floor==='B1'||['workshop','kitchen','back'].includes(roomAt(p.floor,p.x,p.z))?'metal':'marble';
+    worldEvent(s,'step',p,{player:p.id,surface,pitch:sprint?1.15:p.health==='DOWN'?.72:p.health==='INJURED'?.88:1});
+  }
+  p.aim=movement.aim??p.facing;
+}
+function processAttack(s,p){
+  const a=p.attack;
+  if(!a||a.hitAt>s.now)return;
+  p.attack=null;
+  if(!standing(p)||known(p,'STUNNED')||p.floor!==a.floor)return;
+  const dx=Math.sin(a.yaw),dz=Math.cos(a.yaw),r=s.rules;
+  const hits=s.players.filter(v=>{
+    if(v.role!=='Survivor'||v.health!=='INJURED'||v.floor!==a.floor)return false;
+    const x=v.x-a.x,z=v.z-a.z,along=x*dx+z*dz;
+    return along>0&&along<r.attackRange&&Math.abs(x*dz-z*dx)<r.attackWidth&&lineClear(s,a,v);
+  });
+  hits.sort((a,b)=>distance(p,a)-distance(p,b));
+  if(hits[0])damage(s,hits[0],'Directional attack');
+  worldEvent(s,hits.length?'strike':'miss',a);
+}
+function contribution(s,id,kind){
+  const group=kind==='repair'?s.generators:s.exits;
+  const at=target(kind,id);
+  const r=s.rules,record=group[id],max=kind==='repair'?r.repair:r.extraction;
+  if(record.progress>=max)return;
+  if(kind==='extract'&&!exitReady(s,id))return;
+  const eligible=p=>standing(p)&&(kind==='repair'||p.role==='Survivor')&&inArea(s,p,at);
+  if(!s.players.some(eligible)){record.progress=0;return;}
+  const limit=kind==='repair'?r.repairContributors:r.extractionContributors;
+  const count=s.players.filter(p=>eligible(p)&&canAct(p)&&p.action?.kind===kind&&p.action.id===id).slice(0,limit).length;
+  record.progress=Math.min(max,record.progress+count*s.dt);
+  if(record.progress>=max){
+    if(kind==='extract')record.open=true;
+    else record.sabotaged=false;
+    worldEvent(s,kind==='repair'?'power':'exit',at);
+    for(const p of s.players)if(p.action?.kind===kind&&p.action.id===id)p.action=null;
+  }
+}
+function progressHealth(s,p){
+  if(p.health==='DOWN'&&s.now>=p.until){
+    if(p.downs>1||s.outcome)eliminate(s,p,'Field recovery expired');
+    else{
+      Object.assign(p,RECOVERY,{health:'KNOCKED OUT',until:s.now+s.rules.recoveryLock,vx:0,vz:0});
+      message(s,p,'Transferred to Afterhours');
+    }
+  }else if(p.health==='KNOCKED OUT'&&s.now>=p.until){
+    p.health='REVIVABLE';p.until+=s.rules.recoveryWindow;
+  }else if(['REVIVABLE','REVIVING'].includes(p.health)&&s.now>=p.until){
+    const active=s.players.some(other=>other.action?.kind==='secondary'&&other.action.id===p.id&&other.action.start<p.until&&canAct(other)&&near(s,other,p,s.rules.equipmentReach)&&!s.outcome&&circuit(s,'after'));
+    if(!active)eliminate(s,p,'Afterhours recovery expired');
+  }
+}
+export function tick(s,now,dt=s.rules.step){
+  s.now=now;s.dt=dt;
+  if(s.phase==='loading'&&now>=s.startAt)s.phase='active';
+  if(s.phase!=='active')return;
+  if(s.fullAt===null&&fullPower(s))s.fullAt=now;
+  if(!s.outcome&&now>=Math.min(s.startedAt+s.rules.natural,s.fullAt===null?Infinity:s.fullAt+s.rules.grace))setPhase(s,'killer');
+  if(!s.contracted&&now>=Math.min(s.startedAt+s.rules.natural,s.fullAt===null?Infinity:s.fullAt+s.rules.grace)){
+    s.contracted=true;
+    for(const g of Object.values(s.gates))Object.assign(g,{state:'open',until:null,by:null});
+  }
+  if(now>=s.deadline){
+    for(const p of s.players)if(p.role==='Survivor')eliminate(s,p,'Lockout');
+    return finish(s);
+  }
+  for(const gate of Object.values(s.gates)){
+    if(gate.until!==null&&gate.until<=now){
+      if(gate.state==='opening'){gate.state='open';gate.until=null;}
+      if(gate.state==='closing'){gate.state='closed';gate.until=null;}
+    }
+  }
+  for(const p of s.players){
+    if(alive(p)&&now-p.seenAt>s.rules.reconnect)eliminate(s,p,'Connection grace expired');
+    if(!alive(p))continue;
+    for(const [key,value] of Object.entries(p.status))if(value.until<=now)delete p.status[key];
+    movePlayer(s,p,dt);
+    const a=p.action;
+    if(a){
+      const t=actionTarget(s,a,p);
+      const valid=canAct(p)&&(a.kind==='detect'||near(s,p,t,['repair','sabotage'].includes(a.kind)?2.0:['heal','field','secondary'].includes(a.kind)?s.rules.equipmentReach:['override','pickLock'].includes(a.kind)?1.94:s.rules.reach));
+      if(!valid||a.kind==='secondary'&&(!circuit(s,'after')||s.outcome)||a.kind==='extract'&&!exitReady(s,a.id))cancel(s,p);
+      else if(a.end!==null&&now>=a.end)complete(s,p,a,t);
+    }
+    processAttack(s,p);
+    progressHealth(s,p);
+  }
+  for(const id of Object.keys(s.generators))contribution(s,id,'repair');
+  for(const id of Object.keys(s.exits))contribution(s,id,'extract');
+  if(s.fullAt===null&&fullPower(s))s.fullAt=now;
+  for(const p of s.players)if(standing(p)&&p.role==='Survivor'){
+    for(const id of Object.keys(EXITS))if(s.exits[id].open)satisfyEscape(s,p,{...EXITS[id],id});
+    const trap=s.traps.find(t=>!t.container&&t.arm<=now&&t.expires>now&&t.floor===p.floor&&distance(t,p)<=s.rules.trapRadius&&lineClear(s,p,t));
+    if(trap&&standing(p))spendTrap(s,trap,p);
+  }
+  s.traps=s.traps.filter(t=>t.expires>now);
+  if(!s.outcome&&s.players.filter(p=>p.role==='Survivor'&&p.health==='DEAD').length>=s.rules.deathTrigger)setPhase(s,'killer');
+  if(s.players.filter(p=>p.role==='Survivor').every(p=>!alive(p)))finish(s);
+}
+function finish(s){
+  s.phase='finished';s.endedAt=s.now;
+  for(const p of s.players){p.action=null;p.attack=null;p.input=readyState();}
+}

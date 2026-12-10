@@ -63,12 +63,12 @@ export function makeAudio() {
       void play('distant_metal_clank',.20,{x:4.75,z:-18.85,gain:.56},.84);
     }
     roomSend.gain.setTargetAtTime(below?.23:.045,ctx.currentTime,.27);
-    loop('workshop_machinery',!below&&state.x<2?.115:.004);
-    loop('corridor_air',!below&&state.x>=2?.085:.004);
+    loop('workshop_machinery',(state.ambience?state.ambience==='workshop':!below&&state.x<2)?.115:.004);
+    loop('corridor_air',(state.ambience?state.ambience==='corridor':!below&&state.x>=2)?.085:.004);
     loop('ventilation',below?.17:0);
     loop('electrical_hum',state.lighting!==3?(below?.042:.025):0);
-    loop('generator_motor',!below&&state.generator?.21/(1+Math.hypot(state.x+4.4,state.z+3.8)*.5):0);
-    loop('fire_combustion',!below&&state.crate==='burning'?.18/(1+Math.hypot(state.x+2.83,state.z-2.38)*.5):0);
+    loop('generator_motor',state.generatorGain??(!below&&state.generator?.21/(1+Math.hypot(state.x+4.4,state.z+3.8)*.5):0));
+    loop('fire_combustion',state.fireGain??(!below&&state.crate==='burning'?.18/(1+Math.hypot(state.x+2.83,state.z-2.38)*.5):0));
   }
   function tick() {
     if(!ctx||muted)return;

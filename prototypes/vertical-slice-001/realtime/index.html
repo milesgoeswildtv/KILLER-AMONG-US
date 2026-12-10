@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101314"><title>LØCKDØWN · FULL TILT HQ</title></head>
+<body>
+<main id="app">
+  <div id="world"></div>
+  <div class="vignette"></div>
+  <section id="lobby" class="lobby">
+    <header><div class="mark">Ø</div><div><p>KILLEЯ AMØNG US</p><h1>LØCKDØWN</h1></div></header>
+    <div class="lobby-info"><span>FULL TILT HQ</span><span id="connection">Starting…</span></div>
+    <form id="join-form">
+      <label>Display name <input id="name" required maxlength="26" autocomplete="nickname" placeholder="Enter your name"></label>
+      <label>Private lobby code <input id="code" maxlength="6" autocomplete="off" placeholder="ABC234"></label>
+      <div class="buttons"><button id="create" type="button">Create lobby</button><button type="submit">Join lobby</button></div>
+    </form>
+    <section id="seated" hidden>
+      <div class="lobby-code"><span>PRIVATE LOBBY</span><b id="current-code"></b><button id="copy-code">Copy code</button></div>
+      <div id="seats"></div>
+      <div id="roster"></div>
+      <div class="buttons"><button id="ready">Ready</button><button id="start" hidden>Start match</button><button data-leave>Leave lobby</button></div>
+    </section>
+    <section id="results" hidden><h2>Match results</h2><div id="results-list"></div><button id="return">Return to lobby</button> <button data-leave>Leave match</button></section>
+    <p id="lobby-message" role="status"></p>
+  </section>
+  <section id="game" hidden>
+    <header id="match-header"><div class="identity"><b>FULL TILT HQ</b><small id="floor"></small></div><div id="phase"></div><div class="buttons"><button data-act="objectives" aria-label="Objectives and intelligence">Intel</button><button data-act="settings" aria-label="Settings">⚙</button></div></header>
+    <aside id="room-banner"><h2 id="area"></h2><p id="room-goal"></p></aside>
+    <div id="generators"></div>
+    <div id="disconnect" role="status" hidden>Reconnecting to match…</div>
+    <div id="transition" role="status" hidden></div>
+    <section id="waiting" class="modal" hidden><h2 id="health-wait"></h2><p id="waiting-copy"></p></section>
+    <div id="notification" role="status"></div>
+    <div id="context" hidden><button id="interact">Interact</button><small id="context-key">E</small><div id="progress"></div></div>
+    <div id="joystick" aria-label="Movement joystick"><div id="stick"></div></div>
+    <div id="touch-actions">
+      <button data-act="left" aria-label="Rotate left">↶</button><button data-act="right" aria-label="Rotate right">↷</button><button id="touch-sprint" aria-label="Sprint">RUN</button>
+      <button data-act="flash" aria-label="Toggle flashlight">LIGHT</button><button data-act="ability" aria-label="Signature ability">KIT</button><button data-act="interact" aria-label="Contextual interaction">USE</button>
+      <button data-act="killer" id="touch-killer" hidden>ROLE</button>
+      <button data-act="attack" id="touch-attack" aria-label="Directional attack" hidden>STRIKE</button>
+    </div>
+    <footer id="hud">
+      <div class="identity"><img id="portrait" alt=""><div><b id="character"></b><span id="life"></span><small id="statuses"></small><div id="stamina"></div></div></div>
+      <div id="inventory"></div>
+      <div id="commands"><button data-act="detect">Inspect</button><button data-act="utility">Gear</button><button data-act="ability" id="ability">Kit</button><button data-act="killer" id="killer" hidden>Role</button></div>
+    </footer>
+  </section>
+  <section id="panel" class="modal" hidden><header><h2 id="panel-title"></h2><button id="close-panel" aria-label="Close panel">×</button></header><div id="panel-content"></div></section>
+  <output id="metrics" hidden></output>
+</main>
+<script type="module" src="/client/main.js"></script>
+</body></html>
