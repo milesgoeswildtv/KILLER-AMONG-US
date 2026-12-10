@@ -17,7 +17,7 @@ const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const now=()=>performance.timeOrigin/1000+performance.now()/1000;
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../dist-realtime');
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json',
-  '.webp':'image/webp','.png':'image/png','.glb':'model/gltf-binary','.ogg':'audio/ogg','.m4a':'audio/mp4','.mp4':'video/mp4'};
+  '.webmanifest':'application/manifest+json','.webp':'image/webp','.png':'image/png','.glb':'model/gltf-binary','.ogg':'audio/ogg','.m4a':'audio/mp4','.mp4':'video/mp4'};
 function json(res,status,data){
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Vary':'Authorization','X-Content-Type-Options':'nosniff'});
   res.end(JSON.stringify(data));
@@ -51,7 +51,8 @@ async function serve(res,req,base,pathname){
     createReadStream(path).pipe(res);
   }catch{res.writeHead(404).end('Page unavailable');}
 }
-export function makeServer({rules=RULES,fast=false,desktopRoot=root,legacyRoot=null}={}){
+export function makeServer({rules=RULES,fast=false,desktopRoot=root,legacyRoot=null,basePath='/realtime'}={}){
+  const apiPath=basePath+'/api/';
   rules=fast&&rules===RULES?FAST:rules;
   const rooms=new Map(),sessions=new Map(),bursts=new Map();
   let stepTime=now();
@@ -89,15 +90,15 @@ export function makeServer({rules=RULES,fast=false,desktopRoot=root,legacyRoot=n
   const server=createServer(async(req,res)=>{
     try{
       const path=new URL(req.url,'http://local.invalid').pathname;
-      if(path==='/realtime'){res.writeHead(308,{Location:'/realtime/'}).end();return;}
-      if(!path.startsWith('/realtime/api/')){
+      if(path===basePath){res.writeHead(308,{Location:basePath+'/'}).end();return;}
+      if(!path.startsWith(apiPath)){
         if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405).end();return;}
-        if(path.startsWith('/realtime/'))return serve(res,req,desktopRoot,path.slice('/realtime'.length));
+        if(path.startsWith(basePath+'/'))return serve(res,req,desktopRoot,path.slice(basePath.length));
         if(legacyRoot)return serve(res,req,legacyRoot,path);
-        if(path==='/'){res.writeHead(302,{Location:'/realtime/'}).end();return;}
+        if(path==='/'){res.writeHead(302,{Location:basePath+'/'}).end();return;}
         res.writeHead(404).end();return;
       }
-      const method=path.slice('/realtime/api/'.length);
+      const method=path.slice(apiPath.length);
       if(method==='roster'&&req.method==='GET')return json(res,200,{roster:ROSTER.map(({id,name,title,tint})=>({id,name,title,tint})),preview:fast});
       if(req.method!=='POST')return json(res,405,{error:'Use POST.'});
       if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)
@@ -161,5 +162,8 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const fast=process.env.LOCKDOWN_FAST==='1';
   const legacyRoot=process.env.LOCKDOWN_LEGACY_ROOT?resolve(process.env.LOCKDOWN_LEGACY_ROOT):null;
   const port=Number(process.env.PORT??3000);
-  makeServer({fast,legacyRoot}).listen(port,'0.0.0.0',()=>console.log(`LØCKDØWN six-seat preview on port ${port} /realtime/ (${fast?'accelerated tests':'standard timing'})`));
+  const desktopRoot=process.env.LOCKDOWN_APP_DIST?resolve(process.env.LOCKDOWN_APP_DIST):root;
+  const basePath=(process.env.LOCKDOWN_APP_BASE??'/realtime').replace(/\/$/,'');
+  if(!/^\/[a-z][a-z0-9-]*$/.test(basePath))throw Error('Use a single non-root application path.');
+  makeServer({fast,legacyRoot,desktopRoot,basePath}).listen(port,'0.0.0.0',()=>console.log(`LØCKDØWN six-seat preview on port ${port} ${basePath}/ (${fast?'accelerated tests':'standard timing'})`));
 }

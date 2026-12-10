@@ -1,4 +1,7 @@
 import { renderer } from './render.js';
+import { graphicsOptions, normalizePreset, PRESETS, renderClock } from './graphics.js';
+import { drawFrameGraph } from './diagnostics.js';
+import { enablePackagePreparation } from './package-preparation.js';
 import { makeInput } from '../../src/input.js';
 import { makeAudio } from '../../src/audio.js';
 import { asset } from '../../src/assets.js';
@@ -8,7 +11,7 @@ import './style.css';
 
 const $=selector=>document.querySelector(selector);
 const base=import.meta.env.BASE_URL;
-const api=endpoint=>base+'api/'+endpoint;
+const api=endpoint=>(import.meta.env.VITE_LOCKDOWN_API_BASE||base+'api/')+endpoint;
 const preferenceKey='lockdown-realtime-display-v1';
 const tokenKey='lockdown-realtime-seat-v1';
 const time=()=>performance.now()/1000;
@@ -16,9 +19,13 @@ const wallClock=()=>Date.now()/1000;
 const isDev=new URLSearchParams(location.search).get('dev')==='1';
 let token=sessionStorage.getItem(tokenKey),state=null,roster=[],predict=null,view=null,sampleMetrics={};
 let queue=[],sending=false,failures=0,seq=0,clockOffset=0,noticeUntil=0;
+let predictionWorld,networkMs=null,graphicsLost=false,clientWorkMs=0;
 let lastHud=0,lastPhase=null,lastMatch=null,lastEvent=0,lastFoot=null,lastRoom=null,visiblePanel=null;
 let renderedLobby='';
-const prefs={quality:'low',brightness:1,side:false,touch:'auto',keyboard:'wasd',deadzone:.13,...(JSON.parse(localStorage.getItem(preferenceKey)||'{}'))};
+const prefs={quality:'auto',brightness:1,side:false,touch:'auto',keyboard:'wasd',deadzone:.13,...(JSON.parse(localStorage.getItem(preferenceKey)||'{}'))};
+prefs.quality=normalizePreset(prefs.quality);
+let graphics=graphicsOptions({preset:prefs.quality,...(prefs.quality==='custom'?prefs.custom:undefined)});
+const clock=renderClock();
 const save=()=>localStorage.setItem(preferenceKey,JSON.stringify(prefs));
 const audio=makeAudio();
 const hudStatus=$('#notification'),codeInput=$('#code');
@@ -29,6 +36,9 @@ const node=(tag,text,className)=>{
   const el=document.createElement(tag);if(text)el.textContent=text;if(className)el.className=className;return el;
 };
 const subject=id=>roster.find(c=>c.id===id)??{name:id??'Unknown',title:'',id:id??'sam'};
+const labelText=(element,value)=>{if(element.textContent!==value)element.textContent=value;};
+const phaseTitle=node('strong'),phaseDetail=node('small');
+$('#phase').append(phaseTitle,phaseDetail);
 const fmt=t=>{const sec=Math.max(0,Math.ceil(t||0));return [Math.floor(sec/60),sec%60].map(x=>String(x).padStart(2,'0')).join(':');};
 function note(text){
   hudStatus.textContent=text;noticeUntil=time()+3.2;
@@ -53,7 +63,33 @@ function modes(){
     for(const [value,text] of values){const option=node('option',text);option.value=value;list.append(option);}
     list.value=current;list.onchange=()=>{change(list.value);save();};field.append(list);area.append(field);
   }
-  select('Graphics',[['low','Low'],['standard','Standard'],['high','High']],prefs.quality,v=>{prefs.quality=v;view?.preset(v);});
+  const apply=next=>{graphics=graphicsOptions(next);view?.settings(graphics);clock.reset();};
+  select('Graphics',[['auto','Auto'],['compatibility','Compatibility'],['performance','Performance'],
+    ['balanced','Balanced'],['ultra','Ultra'],['custom','Custom']],prefs.quality,v=>{
+    if(v==='custom'&&!prefs.custom){
+      const {preset,...choices}=graphics;prefs.custom=choices;
+    }
+    prefs.quality=v;
+    apply({...((v==='custom')?prefs.custom:undefined),preset:v});
+    modes();
+  });
+  if(prefs.quality==='custom'){
+    const choice=(title,key,values,numeric=false)=>{
+      select(title,values.map(value=>[String(value),String(value)]),String(graphics[key]),v=>{
+        prefs.custom={...prefs.custom,[key]:numeric?Number(v):v};
+        apply({...prefs.custom,preset:'custom'});
+      });
+    };
+    select('Frame cap',[[0,'Display refresh'],...[30,45,60,90,120,144,165,240].map(n=>[n,n+' FPS'])],
+      graphics.fps,v=>{prefs.custom={...prefs.custom,fps:Number(v)};apply({...prefs.custom,preset:'custom'});});
+    choice('Render scale','scale',[.5,.6,.7,.8,.9,1,1.15,1.25],true);
+    choice('Device pixel ratio cap','dpr',[.75,1,1.25,1.5,2,2.5,3],true);
+    choice('Shadows','shadow',['off','standard','high']);
+    choice('Reflections','reflections',['matte','standard','high']);
+    choice('Particle density','particles',['low','standard','high']);
+    choice('Environmental detail','detail',['reduced','high']);
+    choice('Textures','textures',['reduced','standard']);
+  }
   select('Touch controls',[['auto','Automatic'],['on','Always show'],['off','Always hide']],prefs.touch,v=>{prefs.touch=v;touchLayout();});
   select('Keyboard layout',[['wasd','WASD and arrows'],['zqsd','ZQSD and arrows']],prefs.keyboard,v=>{prefs.keyboard=v;input.setLayout(v);});
   select('Joystick side',[['right','Right'],['left','Left']],prefs.side?'right':'left',v=>{prefs.side=v==='right';touchLayout();});
@@ -61,7 +97,7 @@ function modes(){
   const light=node('label','Display brightness');
   const level=node('input');Object.assign(level,{type:'range',min:'.75',max:'1.25',step:'.05',value:prefs.brightness});
   level.oninput=()=>{prefs.brightness=Number(level.value);view?.brightness(prefs.brightness);save();};light.append(level);area.append(light);
-  if(isDev)area.append(button('Performance overlay',()=>{$('#metrics').hidden=!$('#metrics').hidden;}));
+  if(isDev)area.append(button('Performance overlay',toggleMetrics));
 }
 function objectives(){
   const me=state?.me;if(!me?.inventory)return;
@@ -130,7 +166,7 @@ function primary(){
 function dispatch(action){
   void audio.unlock();
   if(action==='settings'){if(visiblePanel)closePanel();else modes();return;}
-  if(action==='diagnostics'&&isDev){$('#metrics').hidden=!$('#metrics').hidden;return;}
+  if(action==='diagnostics'&&isDev){toggleMetrics();return;}
   if(action==='objectives'){if(visiblePanel)closePanel();else objectives();return;}
   if(action==='utility'){if(visiblePanel)closePanel();else equipment();return;}
   if(action==='moveIntent')return;
@@ -196,7 +232,18 @@ try{
   const result=await fetch(api('roster')).then(r=>r.json());roster=result.roster;
   $('#connection').textContent=result.preview?'ACCELERATED TEST TIMING':'PRIVATE SIX-SEAT PLAYTEST';
 }catch{note('Match service unavailable');}
-renderer($('#world')).then(result=>{view=result;view.preset(prefs.quality);view.brightness(prefs.brightness);})
+function toggleMetrics(){
+  const display=$('#metrics');display.hidden=!display.hidden;
+  view?.diagnostics(!display.hidden);
+}
+enablePackagePreparation($('#prepare-files'),base,()=>state?.phase==='active',note,()=>view?.prepare?.());
+renderer($('#world'),{initial:graphics,onContextChange:status=>{
+  graphicsLost=status==='lost';
+  input.clear();clock.reset();
+  const message=$('#graphics-message');
+  message.hidden=!graphicsLost;
+  message.textContent=graphicsLost?'Graphics paused while the context recovers. Your match connection is still active.':'';
+}}).then(result=>{view=result;view.settings(graphics);view.brightness(prefs.brightness);view.diagnostics(isDev&&!$('#metrics').hidden);})
   .catch(error=>{console.error(error);note('3D renderer could not start. WebGL 2 is required.');});
 function applyState(next,notice){
   if(!next)return;
@@ -213,6 +260,11 @@ function applyState(next,notice){
   if(next.outcome)lastPhase=next.outcome;
   if(next.phase==='loading')note(`Private assignment · ${next.role}`);
   state=next;clockOffset=next.now-wallClock();
+  predictionWorld=next.phase==='active'&&next.generators?{
+    rules:{radius:RULES.radius,repair:1},gates:Object.fromEntries(next.gates.map(g=>[g.id,g])),
+    generators:Object.fromEntries(Object.entries(next.generators).map(([id,g])=>[id,{progress:g.online?1:0}])),
+    contracted:next.contracted,outcome:next.outcome,
+  }:null;
   if(next.me?.ack!=null)seq=Math.max(seq,next.me.ack);
   const me=next.me;
   if(Number.isFinite(me?.x)){
@@ -238,7 +290,7 @@ function applyState(next,notice){
 }
 function sampleInput(){
   const i=input.sample();
-  const enable=!visiblePanel&&!document.hidden&&state?.phase==='active'&&!!state.me?.inventory;
+  const enable=!graphicsLost&&!visiblePanel&&!document.hidden&&state?.phase==='active'&&!!state.me?.inventory;
   return {x:enable?Math.max(-1,Math.min(1,i.x)):0,z:enable?Math.max(-1,Math.min(1,i.y)):0,yaw:view?.yaw??.48,sprint:enable&&i.sprint,aim:enable?(view?.aim(input.aim,predict)??null):null};
 }
 async function sync(){
@@ -250,7 +302,7 @@ async function sync(){
   if(state?.phase==='active'&&state.me?.inventory)payload.input={...moving,seq:++seq};
   try{
     const result=await request('sync',payload);
-    if(token){failures=0;applyState(result.state,result.notice);}
+    if(token){networkMs=(time()-started)*1000;failures=0;applyState(result.state,result.notice);}
   }catch(error){
     failures++;
     if(error.status===401||error.status===404){
@@ -303,7 +355,7 @@ function renderLobby(){
     cards.append(card);
   }
 }
-let drawnInventory='';
+let drawnInventory='',drawnGenerators='';
 function renderGame(){
   const me=state?.me;if(!me||state.phase!=='active')return;
   $('#disconnect').hidden=failures<3;
@@ -311,9 +363,10 @@ function renderGame(){
   const t=wallClock()+clockOffset;
   const phase=$('#phase');
   const label=state.outcome==='survivor'?'SURVIVOR ADVANTAGE':state.outcome==='killer'?'KILLER ADVANTAGE':'PRE-LØCKDØWN';
-  phase.className=state.outcome?`adv-${state.outcome}`:'';
-  phase.replaceChildren(node('strong',`${label} · ${state.outcome?fmt(state.deadline-t):fmt(t-state.startedAt)}`),node('small',
-    state.graceAt?`IDENTIFICATION ${fmt(state.graceAt-t)}`:state.contractionAt-t<35&&!state.contracted?'EVACUATION IMMINENT':''));
+  const phaseClass=state.outcome?`adv-${state.outcome}`:'';
+  if(phase.className!==phaseClass)phase.className=phaseClass;
+  labelText(phaseTitle,`${label} · ${state.outcome?fmt(state.deadline-t):fmt(t-state.startedAt)}`);
+  labelText(phaseDetail,state.graceAt?`IDENTIFICATION ${fmt(state.graceAt-t)}`:state.contractionAt-t<35&&!state.contracted?'EVACUATION IMMINENT':'');
   const restricted=['DEAD','ESCAPED','KNOCKED OUT','REVIVABLE','REVIVING'].includes(me.health);
   $('#waiting').hidden=!restricted;
   if(restricted){
@@ -323,14 +376,13 @@ function renderGame(){
   $('#hud').hidden=restricted;
   $('#touch-actions').hidden=restricted;
   $('#joystick').hidden=restricted;
-  $('#context').hidden=true;
-  if(!me.inventory)return;
+  if(!me.inventory){$('#context').hidden=true;return;}
   $('#floor').textContent=me.floor+' · '+(me.role==='Killer'?(state.outcome?'REVEALED KILLER':'PRIVATE · KILLER'):'SURVIVOR');
-  $('#area').textContent=me.area;
+  labelText($('#area'),me.area);
   $('#room-goal').textContent=state.contracted?'Evacuate closed sectors':state.exits?.A.eligible?'Extraction available':'Restore power · investigate · survive';
   const profile=$('#portrait');
   if(profile.dataset.id!==me.character){profile.src=asset(`roster/${me.character}.webp`);profile.dataset.id=me.character;}
-  $('#character').textContent=subject(me.character).name;
+  labelText($('#character'),subject(me.character).name);
   $('#life').textContent=`${'♥'.repeat(Math.max(0,me.hp))}${'♡'.repeat(2-Math.max(0,me.hp))} ${me.health}`;
   $('#statuses').textContent=[me.lastChance?'LAST CHANCE':'',...Object.keys(me.status),me.health==='DOWN'?fmt(me.until-t):''].filter(Boolean).join(' · ');
   const stamina=$('#stamina');stamina.hidden=me.stamina>=me.staminaMax-.5;stamina.style.width=Math.max(0,me.stamina/me.staminaMax*100)+'%';
@@ -338,8 +390,14 @@ function renderGame(){
   $('#touch-attack').hidden=me.role!=='Killer'||!state.outcome;
   $('#touch-attack').disabled=(me.cooldowns.attack??0)>state.now;
   $('#ability').title=me.ability?.passive?.label??'Character kit pending';
-  const generators=$('#generators');
-  if(state.generators)generators.replaceChildren(...Object.entries(state.generators).map(([id,g])=>node('span',id+(g.online?' ✓':g.progress>0?' '+Math.round(g.progress*100)+'%':''),g.online?'online':'')));
+  if(state.generators){
+    const stages=Object.entries(state.generators).map(([id,g])=>[id,g.online,g.online?100:Math.round(g.progress*100)]);
+    const key=JSON.stringify(stages);
+    if(key!==drawnGenerators){
+      drawnGenerators=key;
+      $('#generators').replaceChildren(...stages.map(([id,on,value])=>node('span',id+(on?' ✓':value?' '+value+'%':''),on?'online':'')));
+    }
+  }
   const key=JSON.stringify([me.inventory,me.selected]);
   if(key!==drawnInventory){
     drawnInventory=key;
@@ -359,9 +417,10 @@ function renderGame(){
 }
 let previous=performance.now();
 function loop(ms){
+  const started=performance.now();
   const dt=Math.min(.12,(ms-previous)/1000);previous=ms;
   const me=state?.me;
-  if(predict&&me?.inventory&&dt>0){
+  if(predict&&me?.inventory&&predictionWorld&&dt>0){
     const i=sampleInput();
     const statuses=me.status;
     const valid=me.hp>0||me.health==='DOWN';
@@ -371,10 +430,8 @@ function loop(ms){
     if(!valid||statuses.STUNNED)pace=0;
     const n=Math.max(1,Math.hypot(i.x,i.z)),cos=Math.cos(i.yaw),sin=Math.sin(i.yaw);
     const dx=(i.x*cos-i.z*sin)*pace*dt/n,dz=(-i.x*sin-i.z*cos)*pace*dt/n;
-    const world={rules:{radius:RULES.radius,repair:1},gates:Object.fromEntries(state.gates.map(x=>[x.id,x])),
-      generators:Object.fromEntries(Object.entries(state.generators).map(([k,g])=>[k,{progress:g.online?1:0}])),contracted:state.contracted,outcome:state.outcome};
-    if(!blocked(world,predict,predict.x+dx,predict.z))predict.x+=dx;
-    if(!blocked(world,predict,predict.x,predict.z+dz))predict.z+=dz;
+    if(dx&&!blocked(predictionWorld,predict,predict.x+dx,predict.z))predict.x+=dx;
+    if(dz&&!blocked(predictionWorld,predict,predict.x,predict.z+dz))predict.z+=dz;
     if(Math.abs(dx)+Math.abs(dz)>.002){
       predict.facing=Math.atan2(dx,dz);predict.vx=dx/dt;predict.vz=dz/dt;
       if(!lastFoot||distance(predict,lastFoot)>.71){
@@ -385,17 +442,51 @@ function loop(ms){
     }else{delete predict.facing;delete predict.vx;delete predict.vz;}
     if(i.aim!=null)predict.aim=i.aim;else delete predict.aim;
   }
-  if(view)sampleMetrics=view.render(state,predict,dt);
+  const predictedAt=performance.now();
+  const elapsed=clock.next(ms,graphics.fps);
+  let renderMs=0;
+  if(view&&!document.hidden&&elapsed!==null){
+    const began=performance.now();
+    sampleMetrics=view.render(state,predict,Math.min(.12,elapsed/1000));
+    renderMs=performance.now()-began;
+  }
   if(ms-lastHud>135){
     lastHud=ms;renderLobby();renderGame();
-    if(!$('#metrics').hidden)$('#metrics').textContent=`${sampleMetrics.fps?.toFixed(1)} FPS · ${sampleMetrics.frameTime?.toFixed(1)} ms · ${sampleMetrics.width}×${sampleMetrics.height} · ${sampleMetrics.triangles} triangles · ${sampleMetrics.calls} calls · ${sampleMetrics.actors} visible · ${sampleMetrics.effects} FX · ${sampleMetrics.quality?.toUpperCase()}`;
+    if(isDev&&!$('#metrics').hidden&&sampleMetrics.history){
+      const m=sampleMetrics;
+      const show=value=>Number.isFinite(value)?value.toFixed(1):'—';
+      $('#perf-values').textContent=
+        `${m.api} · ${m.quality.toUpperCase()} · ${m.width} × ${m.height} · DPR ${show(m.dpr)}
+`+
+        `${show(m.fps)} FPS · avg ${show(m.average)} · 1% low ${show(m.low)}
+`+
+        `CPU ${show(m.cpu+clientWorkMs)} ms · GPU ${show(m.gpu)} ms · RTT ${show(networkMs)} ms
+`+
+        `${m.calls} draws · ${m.triangles} tris · ${m.regions} regions
+`+
+        `${m.actors} actors · ${m.activeLights} lights · ${m.effects} FX · ${m.programs} programs`;
+      drawFrameGraph($('#perf-graph'),m.history,1000/(graphics.fps||60));
+    }
     if(me?.inventory)audio.update({...me,elapsed:state.now-state.startedAt,
       ambience:me.area==='Workshop'?'workshop':me.floor==='B1'?'tunnel':'corridor',
       generatorGain:me.area==='Workshop'&&state.generators.SW.online?.13:0,
       fireGain:state.loot.some(c=>c.burn&&state.now-c.burn<12)?.09:0,
       floor:me.floor==='B1'?'underbelly':'surface',lighting:state.lighting},view?.yaw??0);
   }
+  const remaining=performance.now()-predictedAt-renderMs;
+  clientWorkMs=clientWorkMs*.92+((predictedAt-started)+remaining)*.08;
   requestAnimationFrame(loop);
 }
+document.addEventListener('visibilitychange',()=>{previous=performance.now();clock.reset();});
 requestAnimationFrame(loop);
-if(isDev)window.realtime={get state(){return structuredClone(state);},get stats(){return {...sampleMetrics};}};
+if(isDev){
+  const report=()=>({measuredAt:new Date().toISOString(),browser:navigator.userAgent,
+    displayMode:matchMedia('(display-mode: standalone)').matches?'standalone':'browser',
+    frame:sampleMetrics,networkMs,clientWorkMs,graphics,resources:view?.resourceBudget()});
+  $('#perf-export').onclick=()=>{
+    const url=URL.createObjectURL(new Blob([JSON.stringify(report(),null,2)],{type:'application/json'}));
+    const link=node('a');link.href=url;link.download='lockdown-performance.json';link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+  window.realtime={get state(){return structuredClone(state);},get stats(){return {...sampleMetrics};},report};
+}

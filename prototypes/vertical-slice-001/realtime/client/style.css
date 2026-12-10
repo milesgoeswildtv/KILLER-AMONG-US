@@ -9,3 +9,10 @@
 #joystick,#touch-actions{display:none}.touch #joystick{display:grid;place-content:center;position:absolute;left:max(.7rem,env(safe-area-inset-left));bottom:73px;width:94px;height:94px;border:1px solid #9e8c67;border-radius:50%;background:#121719ab;touch-action:none;pointer-events:auto}.touch #stick{width:34px;height:34px;border:1px solid #af9a70;background:#4a4132bb;border-radius:50%;pointer-events:none}.touch #touch-actions{display:grid;position:absolute;right:max(.7rem,env(safe-area-inset-right));bottom:73px;grid-template-columns:repeat(3,40px);gap:.28rem;touch-action:none}.touch #touch-actions button{padding:0;height:36px;font-size:.6rem;touch-action:none}.touch #commands{display:none}.touch #hud{grid-template-columns:1fr auto 1fr}.touch #context{bottom:74px}.touch.left #joystick{left:auto;right:max(.7rem,env(safe-area-inset-right))}.touch.left #touch-actions{right:auto;left:max(.7rem,env(safe-area-inset-left))}.touch #context-key{display:none}
 @media(max-height:460px){#match-header{min-height:40px;padding-block:.27rem}#room-banner,#generators{top:49px}#notification{top:80px}#hud{bottom:max(.37rem,env(safe-area-inset-bottom));gap:.45rem}#hud .identity{padding:.22rem .32rem}#portrait{height:31px;width:26px}#inventory button{width:42px;height:35px}#room-goal{display:none}.touch #joystick,.touch #touch-actions{bottom:57px}.touch #joystick{width:80px;height:80px}.touch #context{bottom:57px}.lobby{padding:.9rem}.lobby header{padding-bottom:.5rem}#roster img{height:45px}}
 @media(max-width:620px){#roster{grid-template-columns:repeat(4,minmax(0,1fr))}#join-form{grid-template-columns:1fr}#match-header .buttons{gap:.25rem}#match-header button{padding:.35rem}}
+
+.lobby-tools{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem}
+#graphics-message{position:absolute;z-index:10;left:50%;top:64px;transform:translateX(-50%);max-width:90vw;padding:.75rem;background:var(--glass);border:1px solid var(--line)}
+#metrics{pointer-events:none;max-width:calc(100vw - 2rem)}
+#metrics output{display:block;white-space:pre-line}
+#perf-graph{height:38px;width:220px;max-width:100%;margin:.3rem 0}
+#perf-export{pointer-events:auto;padding:.2rem .38rem}

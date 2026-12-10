@@ -143,36 +143,78 @@ export function roomOpen(state,room){
   return circuit(state,room);
 }
 export const gateBlocks=state=>['closed','opening','override'].includes(state);
-function onFloor(floor,x,z){return FLOORS[floor]?.rectangles.some(r=>contains(r,x,z));}
+const CELL=4;
+const gridKey=(x,z)=>x*10000+z;
+const cellOf=coordinate=>Math.floor(coordinate/CELL);
+const emptyBucket=[];
+function spatialIndex(items){
+  const grid=new Map();
+  for(const item of items){
+    for(let x=cellOf(item.x1);x<=cellOf(item.x2);x++)for(let z=cellOf(item.z1);z<=cellOf(item.z2);z++){
+      const id=gridKey(x,z);
+      let bucket=grid.get(id);
+      if(!bucket){bucket=[];grid.set(id,bucket);}
+      bucket.push(item);
+    }
+  }
+  return grid;
+}
+const floorIndex=Object.fromEntries(Object.entries(FLOORS).map(([floor,f])=>[floor,spatialIndex(f.rectangles)]));
+const contactIndex=spatialIndex(SOLIDS.map(s=>({...s,x1:s.x1-RULES.radius,z1:s.z1-RULES.radius,x2:s.x2+RULES.radius,z2:s.z2+RULES.radius,solid:s})));
+function onFloor(grid,x,z){
+  const entries=grid.get(gridKey(cellOf(x),cellOf(z)))??emptyBucket;
+  for(const r of entries)if(contains(r,x,z))return true;
+  return false;
+}
 export function blocked(state,player,x,z){
   const radius=state.rules?.radius??RULES.radius;
-  if(![[0,0],[-radius,0],[radius,0],[0,-radius],[0,radius]].every(([dx,dz])=>onFloor(player.floor,x+dx,z+dz)))return true;
+  const grid=floorIndex[player.floor];
+  if(!grid||!onFloor(grid,x,z)||!onFloor(grid,x-radius,z)||!onFloor(grid,x+radius,z)||
+      !onFloor(grid,x,z-radius)||!onFloor(grid,x,z+radius))return true;
   if(player.floor==='L0'){
     const room=roomAt(player.floor,x,z);
     if(room&&room!==roomAt(player.floor,player.x,player.z)&&!roomOpen(state,room))return true;
-    return SOLIDS.some(s=>contains(s,x,z,radius)&&!contains(s,player.x,player.z,radius-.035));
+    if(radius>RULES.radius)return SOLIDS.some(s=>contains(s,x,z,radius)&&!contains(s,player.x,player.z,radius-.035));
+    const nearby=contactIndex.get(gridKey(cellOf(x),cellOf(z)))??emptyBucket;
+    for(const {solid} of nearby)if(contains(solid,x,z,radius)&&!contains(solid,player.x,player.z,radius-.035))return true;
+    return false;
   }
   return GATES.some(g=>gateBlocks(state.gates[g.id]?.state)&&contains(g.bounds,x,z,radius)&&!contains(g.bounds,player.x,player.z,radius-.035));
 }
 function segmentHits(a,b,s){
   let near=0,far=1;
-  for(const [o,d,min,max] of [[a.x,b.x-a.x,s.x1,s.x2],[a.z,b.z-a.z,s.z1,s.z2]]){
-    if(Math.abs(d)<1e-8){
-      if(o<min||o>max)return false;
-    }else{
-      const entry=(min-o)/d,exit=(max-o)/d;
-      near=Math.max(near,Math.min(entry,exit));far=Math.min(far,Math.max(entry,exit));
-      if(near>far)return false;
-    }
+  const dx=b.x-a.x,dz=b.z-a.z;
+  if(Math.abs(dx)<1e-8){
+    if(a.x<s.x1||a.x>s.x2)return false;
+  }else{
+    const entry=(s.x1-a.x)/dx,exit=(s.x2-a.x)/dx;
+    near=Math.max(near,Math.min(entry,exit));far=Math.min(far,Math.max(entry,exit));
+    if(near>far)return false;
+  }
+  if(Math.abs(dz)<1e-8){
+    if(a.z<s.z1||a.z>s.z2)return false;
+  }else{
+    const entry=(s.z1-a.z)/dz,exit=(s.z2-a.z)/dz;
+    near=Math.max(near,Math.min(entry,exit));far=Math.min(far,Math.max(entry,exit));
+    if(near>far)return false;
   }
   return near<.999&&far>.001;
 }
 export const wallRect=w=>w.axis==='x'?rect(w.from,w.at-.06,w.to,w.at+.06):rect(w.at-.06,w.from,w.at+.06,w.to);
-const WALLS=Object.fromEntries(Object.entries(FLOORS).map(([floor,data])=>[floor,data.walls.map(wallRect)]));
+const WALLS=Object.fromEntries(Object.entries(FLOORS).map(([floor,data])=>[floor,spatialIndex(data.walls.map(wallRect))]));
+function hitsWall(grid,a,b){
+  const x1=cellOf(Math.max(0,Math.min(a.x,b.x))),x2=cellOf(Math.min(65,Math.max(a.x,b.x)));
+  const z1=cellOf(Math.max(0,Math.min(a.z,b.z))),z2=cellOf(Math.min(61,Math.max(a.z,b.z)));
+  for(let x=x1;x<=x2;x++)for(let z=z1;z<=z2;z++){
+    const nearby=grid.get(gridKey(x,z))??emptyBucket;
+    for(const wall of nearby)if(segmentHits(a,b,wall))return true;
+  }
+  return false;
+}
 export function lineClear(state,a,b){
   if(a.floor!==b.floor)return false;
   const walls=WALLS[a.floor];
-  if(!walls||walls.some(s=>segmentHits(a,b,s)))return false;
+  if(!walls||hitsWall(walls,a,b))return false;
   if(a.floor==='B1')return !GATES.some(g=>gateBlocks(state.gates[g.id]?.state)&&segmentHits(a,b,g.bounds));
   if(roomAt('L0',a.x,a.z)!==roomAt('L0',b.x,b.z)&&ROOMS.some(r=>!roomOpen(state,r.id)&&segmentHits(a,b,r.rect)))return false;
   return !SOLIDS.some(s=>s.h>=1.48&&segmentHits(a,b,s)&&!contains(s,a.x,a.z)&&!contains(s,b.x,b.z));

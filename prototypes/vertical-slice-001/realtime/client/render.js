@@ -1,10 +1,12 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLOORS, ROOMS, PROPS, GATES, STATIC_TARGETS, HATCHES, roomAt, lineClear } from '../shared/world.js';
 import { RULES } from '../shared/config.js';
 import { asset } from '../../src/assets.js';
+import { adaptiveResolution, graphicsOptions } from './graphics.js';
+import { frameMeter, webglTimers } from './diagnostics.js';
+import { buildRegions, wallInstances } from './region.js';
 
 const palettes={
   vault:[0x33403f,0x485758],control:[0x29383b,0x416566],high:[0x302528,0x6e303a],
@@ -16,7 +18,6 @@ const actionClip={repair:'repair',extract:'repair',loot:'search',clue:'search',s
   hatch:'pickup',ignite:'sam_burn_container',heal:'heal',detect:'search',disarm:'repair',override:'repair',pickLock:'repair',sabotage:'repair'};
 const angle=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
 const material=(color,options={})=>new T.MeshPhongMaterial({color,shininess:18,...options});
-const matrix=new T.Matrix4(),position=new T.Vector3(),scaling=new T.Vector3(),rotation=new T.Quaternion();
 const unit=new T.BoxGeometry(1,1,1),cylinder=new T.CylinderGeometry(.5,.5,1,12);
 const cap=T.MathUtils.clamp;
 
@@ -29,15 +30,32 @@ function textureSign(title,sub){
   const texture=new T.CanvasTexture(c);texture.colorSpace=T.SRGBColorSpace;return texture;
 }
 
-export async function renderer(element){
-  const webgl=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+export async function renderer(element,{benchmark=false,initial={},onContextChange,createEngine}={}){
+  const webgl=createEngine?await createEngine():new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
   webgl.setClearColor(0x121719);
   webgl.outputColorSpace=T.SRGBColorSpace;
   webgl.toneMapping=T.ACESFilmicToneMapping;webgl.toneMappingExposure=1.12;
   webgl.shadowMap.enabled=true;webgl.shadowMap.type=T.PCFShadowMap;
   element.appendChild(webgl.domElement);
+  const gl=webgl.isWebGLRenderer?webgl.getContext():null;
+  const adapterInfo=gl?.getExtension('WEBGL_debug_renderer_info');
+  const adapter=adapterInfo?gl.getParameter(adapterInfo.UNMASKED_RENDERER_WEBGL):webgl.backend?.device?.adapterInfo?.architecture??null;
+  const api=gl?'WebGL 2':'WebGPU';
+  const gpuTimer=webglTimers(gl),meter=frameMeter(),adjustment=adaptiveResolution();
   const scene=new T.Scene(), camera=new T.OrthographicCamera();
-  const floors={},wallParts=[];
+  const floors={L0:new T.Group(),B1:new T.Group()};
+  scene.add(floors.L0,floors.B1);
+  const regionIndex=buildRegions(floors);
+  const fading=new Set();
+  const hiddenMatrix=new T.Matrix4().makeScale(0,0,0);
+  let options=graphicsOptions(initial);
+  let lost=false;
+  webgl.domElement.addEventListener('webglcontextlost',event=>{
+    event.preventDefault();lost=true;meter.reset();gpuTimer.clear();onContextChange?.('lost');
+  });
+  webgl.domElement.addEventListener('webglcontextrestored',()=>{
+    lost=false;meter.reset();onContextChange?.('restored');
+  });
   const loader=new T.TextureLoader();
   const marble=loader.load(asset('hq-marble.webp'));marble.wrapS=marble.wrapT=T.RepeatWrapping;marble.colorSpace=T.SRGBColorSpace;
   const scheme={
@@ -59,54 +77,40 @@ export async function renderer(element){
     floor:material(floor,{map:marble,shininess:31,specular:0x1b1b1b}),
     finish:material(finish,{shininess:17}),
   }]));
-  const chunks={L0:new Map(),B1:new Map()};
-  function chunk(floor,x,z){
-    const cx=Math.floor(x/7),cz=Math.floor(z/7),id=cx+':'+cz;
-    if(!chunks[floor].has(id)){
-      const group=new T.Group();floors[floor].add(group);
-      chunks[floor].set(id,{group,x:cx*7+3.5,z:cz*7+3.5,batches:new Map()});
-    }
-    return chunks[floor].get(id);
-  }
+  const chunk=regionIndex.chunk;
   function mesh(group,geometry,mat,x,y,z,w,h,d,yaw=0){
     const item=new T.Mesh(geometry,mat);
     item.position.set(x,y,z);item.scale.set(w,h,d);item.rotation.y=yaw;group.add(item);return item;
   }
-  function piece(floor,mat,x,y,z,w,h,d,shape=unit,uvWorld=false){
-    const parent=chunk(floor,x,z);
-    const result=shape.clone();
-    matrix.compose(position.set(x,y,z),rotation.identity(),scaling.set(w,h,d));result.applyMatrix4(matrix);
-    if(uvWorld){
-      const p=result.attributes.position,uv=result.attributes.uv;
-      for(let i=0;i<uv.count;i++)uv.setXY(i,p.getX(i)*.72,p.getZ(i)*.72);
-    }
-    const list=parent.batches.get(mat)??[];list.push(result);parent.batches.set(mat,list);
+  function piece(floor,mat,x,y,z,w,h,d,shape=unit,detail=false){
+    regionIndex.piece(chunk(floor,x,z),mat,shape,[x,y,z,w,h,d,0],{detail});
   }
   const staticDoors=[];
   const locationProps=[];
   for(const [floor,data] of Object.entries(FLOORS)){
-    const group=floors[floor]=new T.Group();scene.add(group);
     for(const r of data.tiles){
       const x=(r.x1+r.x2)/2,z=(r.z1+r.z2)/2;
       const paint=floor==='B1'?scheme.below:roomPaint[roomAt(floor,x,z)]?.floor??scheme.floor;
-      piece(floor,paint,x,-.13,z,r.x2-r.x1,.26,r.z2-r.z1,unit,true);
+      regionIndex.slab(chunk(floor,x,z),paint,r);
     }
     for(const wall of data.walls){
       const aligned=wall.axis==='x',length=wall.to-wall.from,center=(wall.from+wall.to)/2;
       const x=aligned?center:wall.at,z=aligned?wall.at:center,h=floor==='B1'?2.22:2.94;
       const w=aligned?length:.19,d=aligned?.19:length;
       const parent=chunk(floor,x,z);
-      const edge=new T.Group();parent.group.add(edge);
+      const edge=new T.Group();edge.visible=false;parent.group.add(edge);
       const wallMat=(floor==='B1'?scheme.tunnelWall:scheme.wall).clone();
       mesh(edge,unit,wallMat,x,h/2,z,w-.002,h,d-.002);
       const trim=scheme.trim.clone();
       mesh(edge,unit,trim,x,.34,z,w+.034,.08,d+.034);
-      wallParts.push({edge,floor,materials:[wallMat,trim],alpha:1,box:new T.Box3(new T.Vector3(x-w/2,0,z-d/2),new T.Vector3(x+w/2,h,z+d/2))});
+      parent.walls.push({edge,materials:[wallMat,trim],alpha:1,parent,
+        panel:[x,h/2,z,w-.002,h,d-.002,0],trim:[x,.34,z,w+.034,.08,d+.034,0],
+        box:new T.Box3(new T.Vector3(x-w/2,0,z-d/2),new T.Vector3(x+w/2,h,z+d/2))});
       if(length>1.4){
         const faceOffset=aligned?.13:0;
-        piece(floor,floor==='B1'?scheme.metal:scheme.black,x,h-.35,z+faceOffset,aligned?length:.12,.075,aligned?.065:length);
+        piece(floor,floor==='B1'?scheme.metal:scheme.black,x,h-.35,z+faceOffset,aligned?length:.12,.075,aligned?.065:length,unit,true);
         if(floor==='B1'){
-          piece(floor,scheme.metal,x+(aligned?0:.09),1.73,z+faceOffset,aligned?length:.12,.095,aligned?.095:length);
+          piece(floor,scheme.metal,x+(aligned?0:.09),1.73,z+faceOffset,aligned?length:.12,.095,aligned?.095:length,unit,true);
         }else{
           const notchX=aligned?x-.17:x,notchZ=aligned?z:z-.17;
           piece(floor,scheme.black,notchX,1.74,notchZ,aligned?.34:.20,.44,aligned?.20:.34);
@@ -169,9 +173,11 @@ export async function renderer(element){
   const objectNodes=new Map();
   for(const t of STATIC_TARGETS){
     if(t.kind==='gate')continue;
-    const group=chunk(t.floor,t.x,t.z).group;
-    const node=new T.Group();node.position.set(t.x,0,t.z);group.add(node);
-    const small=(mat,x,y,z,w,h,d)=>mesh(node,unit,mat,x,y,z,w,h,d);
+    const region=chunk(t.floor,t.x,t.z);
+    const node=new T.Group();node.position.set(t.x,0,t.z);region.group.add(node);
+    const dynamic=(mat,x,y,z,w,h,d)=>mesh(node,unit,mat,x,y,z,w,h,d);
+    const small=(mat,x,y,z,w,h,d)=>t.kind==='extract'&&t.id==='B'?dynamic(mat,x,y,z,w,h,d):
+      regionIndex.piece(region,mat,unit,[t.x+x,y,t.z+z,w,h,d,0],{shadow:false});
     let indicator=null;
     switch(t.kind){
       case 'repair':
@@ -180,12 +186,12 @@ export async function renderer(element){
         small(scheme.black,0,.79,.445,1.11,.33,.026);
         for(let i=0;i<6;i++)small(scheme.metal,0,.665+i*.043,.468,.92,.014,.021);
         small(scheme.trim,-.29,1.01,-.08,.55,.17,.37);
-        indicator=small(scheme.red,-.29,1.11,-.03,.31,.027,.16);
-        mesh(node,cylinder,scheme.metal,.43,.5,-.31,.24,1.12,.26);
+        indicator=dynamic(scheme.red,-.29,1.11,-.03,.31,.027,.16);
+        regionIndex.piece(region,scheme.metal,cylinder,[t.x+.43,.5,t.z-.31,.24,1.12,.26,0],{shadow:false});
         break;
       case 'loot':
         small(scheme.wood,0,.20,0,.59,.40,.44);
-        indicator=small(scheme.trim,0,.416,0,.62,.055,.47);
+        indicator=dynamic(scheme.trim,0,.416,0,.62,.055,.47);
         small(scheme.metal,.03,.31,.23,.18,.061,.023);
         break;
       case 'clue':
@@ -195,7 +201,7 @@ export async function renderer(element){
       case 'extract':
         small(t.id==='A'?scheme.metal:scheme.wood,0,.012,0,1.33,.046,1.14);
         small(scheme.trim,0,.044,0,1.37,.022,.037);
-        indicator=small(scheme.red,.42,.057,-.43,.16,.016,.16);
+        indicator=dynamic(scheme.red,.42,.057,-.43,.16,.016,.16);
         break;
       case 'hatch':
         small(scheme.black,0,.016,0,.88,.045,.97);
@@ -203,9 +209,9 @@ export async function renderer(element){
         break;
       default:
         small(scheme.black,0,.58,0,.46,1.16,.35);
-        indicator=small(t.kind==='switch'?scheme.lamp:scheme.green,0,1.17,0,.39,.058,.28);
+        indicator=dynamic(t.kind==='switch'?scheme.lamp:scheme.green,0,1.17,0,.39,.058,.28);
     }
-    objectNodes.set(t.floor+':'+t.kind+':'+t.id,{node,indicator,t});
+    if(indicator)objectNodes.set(t.id,{node,indicator,t,region});
   }
   const gateNodes=new Map();
   for(const gate of GATES){
@@ -217,14 +223,13 @@ export async function renderer(element){
     const lamp=mesh(parent,unit,scheme.trim,gate.x,2.14,gate.z,.21,.09,.23);
     gateNodes.set(gate.id,{group,lamp});
   }
-  for(const floor of ['L0','B1'])for(const bucket of chunks[floor].values()){
-    for(const [mat,geos] of bucket.batches){
-      const combined=mergeGeometries(geos);
-      const mesh=new T.Mesh(combined,mat);mesh.receiveShadow=true;bucket.group.add(mesh);
-      geos.forEach(g=>g.dispose());
+  for(const [floor,regions] of Object.entries(regionIndex.floors)){
+    for(const region of regions.values()){
+      region.panel=wallInstances(region.group,unit,floor==='B1'?scheme.tunnelWall:scheme.wall,region.walls,'panel');
+      region.trim=wallInstances(region.group,unit,scheme.trim,region.walls,'trim');
     }
-    bucket.batches.clear();
   }
+  regionIndex.finish();
   const ambience=new T.HemisphereLight(0xb9cacc,0x534439,.78), fill=new T.DirectionalLight(0xffe4bf,.57);
   fill.position.set(4,12,7);scene.add(ambience,fill);
   const stageLight=new T.PointLight(0xffbf86,29,10,1.35);scene.add(stageLight);
@@ -270,22 +275,28 @@ export async function renderer(element){
     }
     return a;
   }
-  const views=new T.Ray(),candidate=new T.Vector3(),cameraGoal=new T.Vector3(),follow=new T.Vector3();
+  const views=new T.Ray(),candidate=new T.Vector3(),cameraGoal=new T.Vector3(),follow=new T.Vector3(),rayVector=new T.Vector3();
   const aimRay=new T.Raycaster(),ground=new T.Plane(new T.Vector3(0,1,0),0),pointer=new T.Vector2();
-  let yaw=.48,desired=.48,quality='low',scale=.73,brightness=1,floorSeen=null,frameStats=[],scaleAt=0;
-  let aspect=16/9,matchId;
-  const profiles={low:{dpr:1,min:.52},standard:{dpr:1.25,min:.67},high:{dpr:1.6,min:.83}};
+  let yaw=.48,desired=.48,scale=options.scale,brightness=1,floorSeen=null,matchId;
+  let lastRenderAt=0,reportAt=0,adaptiveAt=0,lastStats={},detailed=benchmark;
+  let textureTicket=0,textureTier='standard';
+  const reflectionMaterials=[scheme.floor,...Object.values(roomPaint).map(room=>room.floor)];
+  const baseSpecular=reflectionMaterials.map(mat=>mat.specular.clone());
   function resize(){
-    aspect=innerWidth/Math.max(1,innerHeight);
+    const aspect=innerWidth/Math.max(1,innerHeight);
     const h=Math.max(6.3,12/aspect);
     Object.assign(camera,{left:-h*aspect/2,right:h*aspect/2,top:h/2,bottom:-h/2,near:.1,far:65});
     camera.updateProjectionMatrix();
-    webgl.setPixelRatio(Math.min(devicePixelRatio||1,profiles[quality].dpr)*scale);
+    webgl.setPixelRatio(Math.min(devicePixelRatio||1,options.dpr)*scale);
     webgl.setSize(innerWidth,innerHeight,false);
   }
+  adjustment.reset(performance.now(),scale);
   window.addEventListener('resize',resize);resize();
   const sparks=new T.Group();scene.add(sparks);
-  const motes=Array.from({length:24},()=>mesh(sparks,new T.SphereGeometry(1,5,4),scheme.lamp,0,0,0,.026,.026,.026));
+  const moteGeometry=new T.SphereGeometry(1,5,4);
+  const motes=new T.InstancedMesh(moteGeometry,scheme.lamp,24);
+  motes.frustumCulled=false;sparks.add(motes);
+  const moteTransform=new T.Matrix4();
   const fxLight=new T.PointLight(0xff8944,0,4.2,1.8);
   fxLight.visible=false;scene.add(fxLight);
   const picture=(name,tint,count,blending,rate)=>{
@@ -296,7 +307,7 @@ export async function renderer(element){
       const sprite=new T.Sprite(new T.SpriteMaterial({map:texture,color:tint,blending,depthWrite:false,opacity:0}));
       sprite.visible=false;scene.add(sprite);return sprite;
     });
-    return {texture,sprites,rate};
+    return {name,texture,sprites,rate};
   };
   const flameFx=picture('fire',0xffdfae,4,T.AdditiveBlending,19);
   const smokeFx=picture('smoke',0x897e70,4,T.NormalBlending,12);
@@ -305,7 +316,20 @@ export async function renderer(element){
   const detected=Array.from({length:4},()=>mesh(mover,cylinder,scheme.red,0,0,0,.38,.038,.38));
   const warning=new T.Mesh(new T.PlaneGeometry(RULES.attackWidth*2,RULES.attackRange),new T.MeshBasicMaterial({color:0xb43c30,transparent:true,opacity:.32,depthWrite:false,side:T.DoubleSide}));
   warning.visible=false;scene.add(warning);
-  function flashingActor(s,me){
+  let shadowAt=-Infinity,shadowX,shadowZ,shadowAim;
+  flash.shadow.autoUpdate=false;
+  let sightSnapshot,sight,beam;
+  function worldFor(s){
+    if(sightSnapshot!==s){
+      sightSnapshot=s;
+      sight={gates:Object.fromEntries(s.gates.map(g=>[g.id,g])),
+        generators:Object.fromEntries(Object.entries(s.generators).map(([id,v])=>[id,{progress:v.online?1:0}])),
+        rules:{repair:1},contracted:s.contracted,outcome:s.outcome};
+    }
+    return sight;
+  }
+  const beamEnd={};
+  function flashingActor(s,me,at){
     const lit=me.flash?me:s.actors.find(v=>v.flash&&Math.hypot(v.x-me.x,v.z-me.z)<7);
     flash.visible=!!lit;
     if(!lit)return;
@@ -314,19 +338,91 @@ export async function renderer(element){
     actor.lens.getWorldPosition(flash.position);
     flash.position.y=Math.max(.36,flash.position.y);
     const yaw=lit.aim??lit.facing,dx=Math.sin(yaw),dz=Math.cos(yaw);
-    let d=1.2;
-    for(let run=1.4;run<=10;run+=.65){
-      const point={x:lit.x+dx*run,z:lit.z+dz*run,floor:lit.floor};
-      if(!lineClear({gates:Object.fromEntries(s.gates.map(g=>[g.id,g])),generators:Object.fromEntries(Object.entries(s.generators).map(([id,v])=>[id,{progress:v.online?1:0}])),rules:{repair:1},contracted:s.contracted,outcome:s.outcome},lit,point))break;
-      d=run;
+    if(!beam||beam.snapshot!==s||beam.id!==lit.id||Math.abs(beam.x-lit.x)>.12||
+      Math.abs(beam.z-lit.z)>.12||Math.abs(angle(yaw,beam.yaw))>.05){
+      let d=1.2;
+      const world=worldFor(s);
+      beamEnd.floor=lit.floor;
+      for(let run=1.4;run<=10;run+=.65){
+        beamEnd.x=lit.x+dx*run;beamEnd.z=lit.z+dz*run;
+        if(!lineClear(world,lit,beamEnd))break;
+        d=run;
+      }
+      beam={id:lit.id,snapshot:s,x:lit.x,z:lit.z,yaw,range:d+.45};
     }
-    flash.distance=d+.45;
+    flash.distance=beam.range;
     flash.target.position.set(flash.position.x+dx*8,flash.position.y-2.6,flash.position.z+dz*8);
     flash.target.updateMatrixWorld();
-    flash.castShadow=quality!=='low';
+    flash.castShadow=options.shadow!=='off';
+    const cadence=options.shadow==='high'?33:66;
+    if(flash.castShadow&&at-shadowAt>=cadence&&
+      (at-shadowAt>350||Math.abs(lit.x-shadowX)>.02||Math.abs(lit.z-shadowZ)>.02||Math.abs(angle(yaw,shadowAim))>.02)){
+      flash.shadow.needsUpdate=true;shadowAt=at;shadowX=lit.x;shadowZ=lit.z;shadowAim=yaw;
+    }
+  }
+  const actorsShown=new Set();
+  let appearanceSnapshot=undefined;
+  function updateAppearance(s){
+    if(appearanceSnapshot===s)return;
+    appearanceSnapshot=s;
+    for(const door of staticDoors)door.plate.visible=s?.rooms?.[door.id]===false;
+    const loot=new Map(s?.loot?.map(item=>[item.id,item]));
+    for(const {t,indicator,node} of objectNodes.values()){
+      if(t.kind==='repair')indicator.material=s?.generators?.[t.id]?.online?scheme.green:scheme.red;
+      if(t.kind==='extract'){
+        indicator.material=s?.exits?.[t.id]?.open?scheme.green:scheme.red;
+        node.visible=t.id==='A'||s?.exits?.B?.eligible===true;
+      }
+      if(t.kind==='loot'){
+        const box=loot.get(t.id);
+        indicator.rotation.x=box?.searched?.48:0;
+        indicator.material=box?.burn?scheme.black:scheme.trim;
+      }
+    }
+  }
+  function updateWalls(regions,floor,x,z,dt){
+    candidate.set(x,.50,z);
+    rayVector.subVectors(candidate,camera.position);
+    const lengthSquared=rayVector.lengthSq();
+    views.set(camera.position,rayVector.normalize());
+    const fadespeed=1-Math.exp(-8*dt);
+    for(const wall of fading)wall.goal=1;
+    for(const region of regions){
+      if(!region.panel||!views.intersectsBox(region.bounds))continue;
+      for(const wall of region.walls){
+        const hit=views.intersectBox(wall.box,cameraGoal);
+        if(hit&&cameraGoal.distanceToSquared(camera.position)<lengthSquared){wall.goal=.12;fading.add(wall);}
+      }
+    }
+    for(const wall of fading){
+      const sameFloor=wall.parent.floor===floor;
+      wall.alpha+=((sameFloor?wall.goal:1)-wall.alpha)*fadespeed;
+      if(!sameFloor||Math.abs(wall.alpha-wall.goal)<.024)wall.alpha=sameFloor?wall.goal:1;
+      const opaque=wall.alpha>=.99;
+      if(wall.edge.visible===opaque){
+        wall.edge.visible=!opaque;
+        const {parent,index}=wall;
+        parent.panel.setMatrixAt(index,opaque?wall.panelMatrix:hiddenMatrix);
+        parent.trim.setMatrixAt(index,opaque?wall.trimMatrix:hiddenMatrix);
+        parent.panel.instanceMatrix.needsUpdate=true;parent.trim.instanceMatrix.needsUpdate=true;
+      }
+      if(opaque&&wall.goal===1){fading.delete(wall);continue;}
+      if(opaque)continue;
+      for(const mat of wall.materials){mat.transparent=true;mat.opacity=wall.alpha;mat.depthWrite=wall.alpha>.96;}
+    }
+  }
+  for(const regions of Object.values(regionIndex.floors))for(const region of regions.values()){
+    region.walls.forEach((wall,index)=>wall.index=index);
   }
   function render(s,position,dt){
     const start=performance.now();
+    if(lost)return lastStats;
+    const elapsed=lastRenderAt?start-lastRenderAt:0;lastRenderAt=start;
+    const sections={};
+    let sectionStart=start;
+    const split=label=>{
+      if(detailed){const at=performance.now();sections[label]=at-sectionStart;sectionStart=at;}
+    };
     const me=s?.me&&Number.isFinite(s.me.x)?{...s.me,...position}:null;
     if(matchId!==s?.matchId){
       for(const a of avatar.values()){
@@ -344,21 +440,10 @@ export async function renderer(element){
     follow.lerp(cameraGoal,1-Math.exp(-7*dt));
     camera.position.set(follow.x+Math.sin(yaw)*14,follow.y+14/Math.sqrt(3),follow.z+Math.cos(yaw)*14);
     camera.lookAt(follow);camera.updateMatrixWorld();
-    for(const [id,world] of Object.entries(floors)){
-      world.visible=id===currentFloor;
-      if(world.visible)for(const bucket of chunks[id].values())bucket.group.visible=Math.hypot(bucket.x-x,bucket.z-z)<(quality==='low'?15:18);
-    }
-    candidate.set(x,.50,z);
-    views.set(camera.position,candidate.clone().sub(camera.position).normalize());
-    const length=candidate.distanceTo(camera.position);
-    for(const wall of wallParts){
-      if(wall.floor!==currentFloor||!wall.edge.parent.visible)continue;
-      const hit=views.intersectBox(wall.box,cameraGoal);
-      const goal=hit&&cameraGoal.distanceTo(camera.position)<length?.12:1;
-      wall.alpha+=(goal-wall.alpha)*(1-Math.exp(-8*dt));if(Math.abs(wall.alpha-goal)<.024)wall.alpha=goal;
-      for(const mat of wall.materials){mat.transparent=wall.alpha<.99;mat.opacity=wall.alpha;mat.depthWrite=wall.alpha>.96;}
-    }
-    const visible=new Set();
+    const activeRegions=regionIndex.select(currentFloor,camera,x,z);
+    updateWalls(activeRegions,currentFloor,x,z,dt);
+    split('cameraAndRegions');
+    const visible=actorsShown;visible.clear();
     if(me)for(const [index,rec] of [me,...s.actors].entries()){
       const a=actorNode(rec);
       visible.add(rec.id);a.group.visible=true;
@@ -379,6 +464,7 @@ export async function renderer(element){
       a.mixer.update(dt);a.device.visible=rec.flash;
     }
     for(const [id,a] of avatar)if(!visible.has(id)){a.group.visible=false;a.active=false;}
+    split('animation');
     if(patchLight.visible||s?.beamPatches?.length){
       const patch=s?.beamPatches?.[0];patchLight.visible=!!patch;
       if(patch)patchLight.position.set(patch.x,.7,patch.z);
@@ -391,24 +477,15 @@ export async function renderer(element){
     const fixture=locationProps.find(p=>p.floor===currentFloor&&Math.hypot(p.x-x,p.z-z)<4.15);
     const interior=fixture&&mode===0;
     stageLight.position.set(interior?x*.6+fixture.x*.4:x-.75,hall?2.15:3,interior?z*.6+fixture.z*.4:z-1.3);
-    for(const door of staticDoors)door.plate.visible=s?.rooms?.[door.id]===false;
-    for(const {t,indicator,node} of objectNodes.values()){
-      if(!s?.generators)break;
-      if(t.kind==='repair')indicator.material=s.generators[t.id]?.online?scheme.green:scheme.red;
-      if(t.kind==='extract'){indicator.material=s.exits[t.id]?.open?scheme.green:scheme.red;node.visible=t.id==='A'||s.exits.B.eligible;}
-      if(t.kind==='loot'){
-        const box=s.loot.find(v=>v.id===t.id);
-        indicator.rotation.x=box?.searched?.48:0;
-        indicator.material=box?.burn?scheme.black:scheme.trim;
-      }
-    }
+    updateAppearance(s);
     if(s?.gates)for(const g of s.gates){
-      const entry=gateNodes.get(g.id);if(!entry)continue;
+      const entry=gateNodes.get(g.id);if(!entry||!entry.group.parent.visible)continue;
       const remaining=g.until?cap((g.until-s.now)/2,0,1):0;
       const up=g.state==='open'?1:g.state==='opening'?1-remaining:g.state==='closing'?remaining:0;
       entry.group.position.y=up*2.14;entry.lamp.material=g.state==='open'?scheme.green:g.state==='closed'?scheme.red:scheme.lamp;
     }
-    if(me)flashingActor(s,me);else flash.visible=false;
+    if(me)flashingActor(s,me,start);else flash.visible=false;
+    split('lightingAndProps');
     const telegraph=me?[me,...s.actors].find(a=>a.attack):null;
     warning.visible=!!telegraph;
     if(telegraph){
@@ -420,12 +497,15 @@ export async function renderer(element){
     const origin=fire&&STATIC_TARGETS.find(t=>t.id===fire.id);
     sparks.visible=!!origin;
     if(origin){
-      const count=quality==='low'?9:quality==='standard'?17:24;
-      for(const [i,p] of motes.entries()){
-        p.visible=i<count;
+      const count=options.particles==='low'?9:options.particles==='standard'?17:24;
+      motes.count=count;
+      for(let i=0;i<count;i++){
         const life=((s.now-fire.burn)*.83+i*.116)%1;
-        p.position.set(origin.x+Math.sin(i*4.2+life)*.54,.45+life*1.43,origin.z+Math.cos(i*2.8)*.4);
+        moteTransform.makeScale(.026,.026,.026);
+        moteTransform.setPosition(origin.x+Math.sin(i*4.2+life)*.54,.45+life*1.43,origin.z+Math.cos(i*2.8)*.4);
+        motes.setMatrixAt(i,moteTransform);
       }
+      motes.instanceMatrix.needsUpdate=true;
     }
     const working=me&&[me,...s.actors].find(a=>a.action?.kind==='repair'&&
       (s.now-a.action.start)%1.5<.25);
@@ -434,7 +514,7 @@ export async function renderer(element){
       effect.texture.offset.set((frame%4)*.25,(3-Math.floor(frame/4))*.25);
       let count=0;
       for(const [index,sprite] of effect.sprites.entries()){
-        sprite.visible=Boolean(at)&&(index<2||quality!=='low');
+        sprite.visible=Boolean(at)&&(index<2||options.particles!=='low');
         if(!sprite.visible)continue;
         count++;
         const phase=(age*.65+index*.22)%1;
@@ -459,24 +539,119 @@ export async function renderer(element){
       const trap=me&&s.traps?.[i];node.visible=!!trap;
       if(trap)node.position.set(trap.x,.02,trap.z);
     }
+    split('effects');
+    if(detailed&&!benchmark)gpuTimer.begin();
     webgl.render(scene,camera);
+    if(detailed&&!benchmark)gpuTimer.end();
+    split('submission');
     const cost=performance.now()-start;
-    if(dt>0&&dt<.65){
-      frameStats.push(dt*1000);
-      if(frameStats.length>120)frameStats.shift();
+    meter.sample(elapsed,cost);
+    if(options.preset==='auto'&&!options.fixed&&start-adaptiveAt>=2500){
+      adaptiveAt=start;
+      const next=adjustment.update(start,meter.recent(96),options.fps);
+      if(Math.abs(scale-next)>.005){scale=next;resize();}
     }
-    if(start-scaleAt>2500&&frameStats.length>30){
-      scaleAt=start;
-      const average=frameStats.reduce((a,b)=>a+b,0)/frameStats.length;
-      const next=cap(scale+(average>43?-.075:average<24?.04:0),profiles[quality].min,1);
-      if(Math.abs(scale-next)>.004){scale=next;resize();}
+    if(detailed||start-reportAt>250){
+      reportAt=start;
+      const timing=meter.summary();
+      lastStats={calls:webgl.info.render.calls??webgl.info.render.drawCalls,triangles:webgl.info.render.triangles,textures:webgl.info.memory.textures,
+        geometries:webgl.info.memory.geometries,programs:webgl.info.programs?.length,cost,actors:visible.size,effects,
+        quality:options.preset,regions:activeRegions.length,activeLights:2+Number(stageLight.intensity>0)+Number(flash.visible)+Number(patchLight.visible)+Number(fxLight.visible),
+        shadowPasses:flash.visible&&flash.castShadow?1:0,frameTime:elapsed,api,adapter,dpr:webgl.getPixelRatio(),
+        gpu:gpuTimer.value,...timing,width:webgl.domElement.width,height:webgl.domElement.height};
     }
-    return {calls:webgl.info.render.calls,triangles:webgl.info.render.triangles,textures:webgl.info.memory.textures,cost,
-      actors:visible.size,effects,quality,frameTime:dt*1000,fps:frameStats.length*1000/(frameStats.reduce((a,b)=>a+b,0)||1),width:webgl.domElement.width,height:webgl.domElement.height};
+    if(benchmark)return {...lastStats,sections};
+    return lastStats;
   }
+  function settings(next){
+    options=graphicsOptions(next);
+    scale=adjustment.reset(performance.now(),options.scale);
+    const shadowSize=options.shadow==='high'?1024:512;
+    if(flash.shadow.mapSize.x!==shadowSize){
+      flash.shadow.mapSize.set(shadowSize,shadowSize);
+      flash.shadow.map?.dispose();flash.shadow.map=null;flash.shadow.needsUpdate=true;
+    }
+    reflectionMaterials.forEach((material,i)=>{
+      material.specular.copy(baseSpecular[i]).multiplyScalar(options.reflections==='matte'?.25:options.reflections==='high'?1.24:1);
+      material.shininess=options.reflections==='matte'?10:options.reflections==='high'?46:(material===scheme.floor?34:31);
+    });
+    for(const regions of Object.values(regionIndex.floors))for(const region of regions.values()){
+      for(const node of region.detail)node.visible=options.detail!=='reduced';
+    }
+    void switchTextures(options.textures);
+    resize();
+  }
+  async function switchTextures(tier){
+    const job=++textureTicket;
+    if(tier===textureTier)return;
+    const images=[flameFx,smokeFx,sparkFx];
+    const names=['hq-marble.webp',...images.map(fx=>'fx/'+fx.name+'.png')];
+    const loaded=await Promise.allSettled(names.map(name=>loader.loadAsync(asset(tier==='reduced'?'reduced/'+name:name))));
+    const maps=loaded.flatMap(item=>item.status==='fulfilled'?[item.value]:[]);
+    if(job!==textureTicket||maps.length!==names.length){maps.forEach(map=>map.dispose());return;}
+    const [floor,...effects]=maps;
+    floor.wrapS=floor.wrapT=T.RepeatWrapping;floor.colorSpace=T.SRGBColorSpace;
+    const floorMaterials=[...reflectionMaterials,scheme.below,scheme.wall,scheme.tunnelWall];
+    const old=floorMaterials[0].map;
+    for(const mat of floorMaterials)mat.map=floor;
+    for(const regions of Object.values(regionIndex.floors))for(const region of regions.values()){
+      for(const wall of region.walls)wall.materials[0].map=floor;
+    }
+    old.dispose();
+    for(const [i,fx] of images.entries()){
+      const map=effects[i];map.repeat.set(.25,.25);map.colorSpace=T.SRGBColorSpace;
+      fx.texture.dispose();fx.texture=map;
+      for(const sprite of fx.sprites)sprite.material.map=map;
+    }
+    textureTier=tier;
+  }
+  function resourceBudget(){
+    const activeMaterials=new Set(),textures=new Set(),geometry=new Set(),buffers=new Set();
+    function bytes(node){
+      const g=node.geometry;
+      let size=0;
+      for(const attr of [...Object.values(g.attributes),g.index,node.instanceMatrix]){
+        if(!attr)continue;
+        const data=attr.array??attr.data.array;
+        if(!buffers.has(data)){buffers.add(data);size+=data.byteLength;}
+      }
+      return size;
+    }
+    let geometryBytes=0;
+    scene.traverse(node=>{
+      if(!node.geometry&&!node.material)return;
+      if(node.geometry){geometry.add(node.geometry);geometryBytes+=bytes(node);}
+      for(const material of Array.isArray(node.material)?node.material:[node.material]){
+        if(!material)continue;
+        activeMaterials.add(material);
+        for(const value of Object.values(material))if(value?.isTexture)textures.add(value);
+      }
+    });
+    let estimatedTextureBytes=0;
+    for(const t of textures){
+      const w=t.image?.width??0,h=t.image?.height??0;
+      estimatedTextureBytes+=w*h*4*(t.generateMipmaps?4/3:1);
+    }
+    const rooms={};
+    for(const entries of Object.values(regionIndex.floors))for(const region of entries.values()){
+      const name=region.room??(region.floor==='B1'?'underbelly':'corridors');
+      const stats=rooms[name]??={regions:0,baseSubmissions:0,triangles:0};
+      stats.regions++;
+      region.group.traverse(node=>{
+        if(!node.geometry||region.walls.some(wall=>node.parent===wall.edge))return;
+        const geo=node.geometry;
+        const tris=(geo.index?.count??geo.attributes.position.count)/3;
+        stats.baseSubmissions++;stats.triangles+=tris*(node.count??1);
+      });
+    }
+    return {geometryBytes,estimatedTextureBytes:Math.round(estimatedTextureBytes),geometry:geometry.size,
+      residentMaterials:activeMaterials.size,residentTextures:textures.size,rooms};
+  }
+  settings(initial);
   return {
-    render,get yaw(){return yaw;},rotate(side){desired+=side*Math.PI/2;},
-    preset(next){if(profiles[next]){quality=next;scale=next==='low'?.73:1;resize();}},
+    render,resourceBudget,prepare(){return webgl.compileAsync(scene,camera);},get yaw(){return yaw;},adapter,rotate(side){desired+=side*Math.PI/2;},
+    preset(next){settings({preset:next});},settings,
+    diagnostics(active){detailed=benchmark||active;if(!detailed)gpuTimer.clear();},
     brightness(value){brightness=cap(Number(value)||1,.75,1.25);},
     aim(at,p){
       if(!at||!p)return null;
