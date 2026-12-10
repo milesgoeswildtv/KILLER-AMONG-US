@@ -2,6 +2,14 @@
 
 A multiplayer investigation game set inside Full Tilt Headquarters. Six to eight players investigate the same case. One is secretly the Killer and must reconstruct their own crime before an Investigator solves it.
 
+## Play the High FPS build
+
+Open [LØCKDØWN High FPS](https://killer-among-us.afterdarklabs.workers.dev/realtime/) and sign in with CrashØut. Create a private lobby, share its code, and have six players select distinct characters and ready up. The host starts the match. Open the original game at the site root.
+
+To run the Cloudflare deployment locally, use Node 24 and run `npm ci`, `npm run build`, then `npm run dev -- --port 8787`. Open `http://127.0.0.1:8787/realtime/` in separate browser profiles and choose **Enter local playtest**. Run `node --test tests/realtime-worker.mjs` while the local Worker is running to verify the release route with six sessions.
+
+The build emits the High FPS client into `public/realtime/`. The Worker authenticates through the same CrashØut integration as the root game. Each High FPS lobby stores its state in a separate `RealtimeRoom` Durable Object. It advances the shared rules in 25 Hz steps as requests arrive and saves periodic checkpoints and gameplay transitions. Lobby access requires both the CrashØut session and the match seat grant. Returning to the same lobby code with the same account recovers the seat. Finished or inactive rooms are removed according to their retention deadline.
+
 ## Play the concurrent Lockdown development build
 
 Run `npm ci` and `npm run dev:lockdown:v3 -- --port 3011`, then open `http://127.0.0.1:3011` and create a lobby. Invite other players or use **Fill with bots** to take the remaining seats. Start after all six seats are ready. Move with MP, use AP on contextual actions, and restore power to open extraction. See the [Phase 01–05 implementation report](docs/lockdown-concurrent.md) for rules, navigation diagrams and verification commands.

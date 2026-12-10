@@ -1,0 +1,160 @@
+import { DurableObject } from 'cloudflare:workers';
+import { GameError } from './lobby.js';
+import { randomToken } from './network-oauth.js';
+import { addSeat, command, createRealtime, input, seat, tick } from '../prototypes/vertical-slice-001/realtime/server/match.js';
+import { view } from '../prototypes/vertical-slice-001/realtime/server/view.js';
+
+const clock = () => Date.now() / 1000;
+const maxAge = 3600;
+const response = (data, status = 200) => ({ data, status });
+const rejected = (error, status) => response({ error }, status);
+
+function expiry(state) {
+  const anchor = state.phase === 'finished' ? state.endedAt : state.phase === 'lobby' ? state.createdAt : state.startedAt;
+  return anchor + maxAge;
+}
+
+function checkpoint(state) {
+  return JSON.stringify([state.phase, state.events?.findLast(event => event.type !== 'step')?.id, state.fullAt, state.contracted,
+    state.players.map(p => [p.id, p.health, p.action?.kind]),
+    Object.values(state.gates ?? {}).map(g => g.state)]);
+}
+
+export class RealtimeRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.storage = ctx.storage;
+    this.syncWindows = new Map();
+    ctx.blockConcurrencyWhile(async () => {
+      this.record = await this.storage.get('room');
+      this.savedAt = this.record?.state.now ?? 0;
+    });
+  }
+
+  async #save() {
+    this.savedAt = this.record.state.now;
+    await this.storage.put('room', this.record);
+  }
+
+  async #remove() {
+    this.record = undefined;
+    this.syncWindows.clear();
+    await Promise.all([this.storage.delete('room'), this.storage.deleteAlarm()]);
+  }
+
+  alarm() {
+    if (!this.record) return;
+    const until = expiry(this.record.state);
+    return until <= clock() ? this.#remove() : this.storage.setAlarm(Math.ceil(until * 1000));
+  }
+
+  async create(code, identity) {
+    const now = clock();
+    if (this.record && expiry(this.record.state) > now) return null;
+    this.syncWindows.clear();
+    const state = createRealtime(code, identity, now);
+    const player = seat(state, identity.subject);
+    player.seenAt = now;
+    const token = code + '.' + randomToken();
+    this.record = { state, grants: new Map([[identity.subject, token]]) };
+    await Promise.all([this.#save(), this.storage.setAlarm(Math.ceil(expiry(state) * 1000))]);
+    return response({ token, state: view(state, player) }, 201);
+  }
+
+  #advance(state, grants, now) {
+    // Advance in fixed steps. Small intervals between requests must accumulate.
+    const step = Math.round(state.rules.step * 1000);
+    let ms = Math.round(state.now * 1000);
+    const end = Math.round(now * 1000);
+    while (ms + step <= end && ['loading', 'active'].includes(state.phase)) {
+      ms += step;
+      tick(state, ms / 1000);
+    }
+    if (state.phase === 'lobby' || state.phase === 'finished') state.now = now;
+    if (state.phase !== 'lobby') return;
+    state.players = state.players.filter(player => {
+      if (now - player.seenAt <= state.rules.reconnect) return true;
+      grants.delete(player.subject);
+      this.syncWindows.delete(player.subject);
+      return false;
+    });
+    if (!seat(state, state.host)) state.host = state.players[0]?.subject;
+  }
+
+  #rateLimited(subject, now) {
+    let use = this.syncWindows.get(subject);
+    if (!use || now - use.start >= 1) {
+      use = { start: now, count: 0 };
+      this.syncWindows.set(subject, use);
+    }
+    return ++use.count > 35;
+  }
+
+  async request(identity, action, data, token) {
+    if (!this.record) return rejected('Lobby code unavailable.', 404);
+    const { state, grants } = this.record;
+    const now = clock();
+    if (expiry(state) <= now) {
+      await this.#remove();
+      return rejected('Lobby code unavailable.', 404);
+    }
+    if (action !== 'join' && (!token || grants.get(identity.subject) !== token)) {
+      return rejected('This match session is unavailable.', 401);
+    }
+    if (grants.has(identity.subject) && this.#rateLimited(identity.subject, now)) {
+      return rejected('Too many requests. Try again shortly.', 429);
+    }
+    const before = checkpoint(state);
+    this.#advance(state, grants, now);
+    if (state.players.length === 0) {
+      await this.#remove();
+      return rejected('Lobby code unavailable.', 404);
+    }
+
+    if (action === 'join') {
+      try {
+        addSeat(state, identity);
+      } catch (error) {
+        if (!(error instanceof GameError)) throw error;
+        return rejected(error.message, error.status);
+      }
+      const player = seat(state, identity.subject);
+      const grant = grants.get(identity.subject) ?? state.code + '.' + randomToken();
+      grants.set(identity.subject, grant);
+      player.seenAt = now;
+      await this.#save();
+      return response({ token: grant, state: view(state, player) }, 201);
+    }
+
+    const player = seat(state, identity.subject);
+    if (!player) return rejected('This match session is unavailable.', 401);
+    if (action === 'leave') {
+      if (!['lobby', 'finished'].includes(state.phase)) {
+        return rejected('Your seat stays assigned until the match ends.', 409);
+      }
+      state.players = state.players.filter(other => other !== player);
+      grants.delete(identity.subject);
+      this.syncWindows.delete(identity.subject);
+      if (state.host === player.subject) state.host = state.players[0]?.subject;
+      await (state.players.length ? this.#save() : this.#remove());
+      return response({ left: true });
+    }
+
+    player.seenAt = now;
+    const current = data.matchId === state.matchId;
+    if (current && data.input) input(state, player, data.input);
+    let notice;
+    let applied = false;
+    if (current && data.command) {
+      try {
+        command(state, player, data.command);
+        applied = true;
+      } catch (error) {
+        if (!(error instanceof GameError)) throw error;
+        notice = error.message;
+      }
+    }
+    if (applied || checkpoint(state) !== before || state.now - this.savedAt >= 1) await this.#save();
+    return response({ state: view(state, player), notice });
+  }
+}

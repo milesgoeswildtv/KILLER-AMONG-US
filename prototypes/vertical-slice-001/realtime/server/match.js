@@ -1,8 +1,7 @@
-import { randomInt, randomUUID } from 'node:crypto';
 import { suspects } from '../../../../public/characters.js';
 import { createMatch, joinMatch, findPlayer, publicSeat, requireRule } from '../../../../server/lobby.js';
 import { setupIntelligence } from '../../../../server/lockdown/concurrent/intelligence.js';
-import { shuffle } from '../../../../server/random.js';
+import { randomInt, shuffle } from '../../../../server/random.js';
 import { RULES, ITEMS, TRAPS, ABILITIES, FINISHED_STATES, CIRCUITS } from '../shared/config.js';
 import {
   GENERATORS, GATES, HATCHES, SPAWNS, STATIC_TARGETS, LOOT, EXITS, RECOVERY, TERMINAL, PANEL,
@@ -13,6 +12,7 @@ export const ROSTER=suspects.map(({id,name,title,profile,goldCard},index)=>({
   id,name:id==='sam'?'Samoxic':name,title,portrait:profile??goldCard,
   tint:[0x9c554f,0xa99a70,0x5f9a92,0x89966d,0xa66f81,0x786d83,0x66819f,0xac784e,0x6f7783,0x598a76,0x977e68,0x728cb0][index],
 }));
+const randomUUID=()=>crypto.randomUUID();
 const characterIds=new Set(ROSTER.map(x=>x.id));
 const alive=p=>p&&!FINISHED_STATES.includes(p.health);
 const standing=p=>alive(p)&&p.hp>0;

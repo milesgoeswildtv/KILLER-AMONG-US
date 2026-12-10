@@ -18,6 +18,7 @@ const time=()=>performance.now()/1000;
 const wallClock=()=>Date.now()/1000;
 const isDev=new URLSearchParams(location.search).get('dev')==='1';
 let token=sessionStorage.getItem(tokenKey),state=null,roster=[],predict=null,view=null,sampleMetrics={};
+let account=null,lobbyAvailable=false;
 let queue=[],sending=false,failures=0,seq=0,clockOffset=0,noticeUntil=0;
 let predictionWorld,networkMs=null,graphicsLost=false,clientWorkMs=0;
 let lastHud=0,lastPhase=null,lastMatch=null,lastEvent=0,lastFoot=null,lastRoom=null,visiblePanel=null;
@@ -229,10 +230,39 @@ $('#create').onclick=e=>join(e,true);
 const params=new URLSearchParams(location.search);
 if(params.has('code'))codeInput.value=params.get('code').slice(0,6).toUpperCase();
 $('#connection').textContent='PRIVATE SIX-SEAT PLAYTEST';
-try{
-  const result=await fetch(api('roster')).then(r=>r.json());roster=result.roster;
-  $('#connection').textContent=result.preview?'ACCELERATED TEST TIMING':'PRIVATE SIX-SEAT PLAYTEST';
-}catch{note('Match service unavailable');}
+async function loadRoster(){
+  try{
+    const reply=await fetch(api('roster'),{cache:'no-store'});
+    if(!reply.ok)throw new Error('Match service unavailable');
+    const result=await reply.json();
+    roster=result.roster;account=result.auth??null;
+    lobbyAvailable=!account||!!account.player;
+    const name=$('#name');
+    name.readOnly=!!account;
+    if(account?.player)name.value=account.player.name||'Player';
+    const signIn=$('#sign-in');
+    signIn.textContent=account?.local?'Enter local playtest':'Sign in with CrashØut';
+    signIn.disabled=!!account&&!account.local&&!account.networkAvailable;
+    $('#connection').textContent=result.preview?'ACCELERATED TEST TIMING':'PRIVATE SIX-SEAT PLAYTEST';
+  }catch{note('Match service unavailable');}
+}
+$('#sign-in').onclick=async()=>{
+  if(account?.local){
+    try{
+      const reply=await fetch('/api/auth/local',{method:'POST'});
+      if(!reply.ok)throw new Error('Local sign-in unavailable');
+      await loadRoster();
+    }catch(error){note(error.message);}
+    return;
+  }
+  const signIn=new URL('/api/auth/network/start',location.origin);
+  signIn.searchParams.set('game','realtime');
+  const code=codeInput.value.trim().toUpperCase();
+  if(/^[A-HJ-NP-Z2-9]{6}$/.test(code))signIn.searchParams.set('lobby',code);
+  location.assign(signIn);
+};
+await loadRoster();
+if(params.has('network'))note(params.get('network')==='cancelled'?'Sign-in cancelled.':'Sign-in could not finish. Please try again.');
 function toggleMetrics(){
   const display=$('#metrics');display.hidden=!display.hidden;
   view?.diagnostics(!display.hidden);
@@ -310,6 +340,7 @@ async function sync(){
     if(error.status===401||error.status===404){
       token=null;sessionStorage.removeItem(tokenKey);state=null;predict=null;queue=[];
       note('Match session ended. Join a new lobby.');
+      if(account)void loadRoster();
     }
     if(next){note('Connection interrupted. Check the current state before retrying.');}
   }finally{
@@ -324,7 +355,8 @@ function renderLobby(){
   $('#lobby').hidden=!show;
   $('#game').hidden=show;
   if(!show){renderedLobby='';return;}
-  $('#join-form').hidden=!!state;
+  $('#join-form').hidden=!!state||!lobbyAvailable;
+  $('#account').hidden=!!state||!account||lobbyAvailable;
   $('#seated').hidden=state?.phase!=='lobby';
   $('#results').hidden=state?.phase!=='finished';
   if(state?.phase==='loading'){

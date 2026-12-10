@@ -51,8 +51,8 @@ function provider() {
   };
   const codes = new Map();
   const request = (path, headers) => handleNetworkOAuth(new Request(origin + prefix + path, { headers }), env, storage, { fetcher, keys });
-  async function start() {
-    const response = await request('/start');
+  async function start(query = '') {
+    const response = await request('/start' + query);
     assert.equal(response.status, 302);
     const redirect = new URL(response.headers.get('location'));
     const cookie = response.headers.getSetCookie()[0].split(';')[0];
@@ -83,6 +83,17 @@ test('authorization code, state, nonce and PKCE establish a verified stable subj
   assert.equal(f.sessions.length, 2);
   assert.deepEqual(f.sessions[0].identity, { subject, name: 'Verified player' });
   assert.deepEqual(f.sessions[0].identity, f.sessions[1].identity);
+});
+
+test('High FPS sign-in keeps a validated invite and uses a fixed return route', async () => {
+  const f = provider();
+  const { flow, cookie } = await f.start('?game=realtime&lobby=ABCD23&return=https://example.com');
+  f.codes.set('realtime', { verifier: flow.verifier, token: await sign(flow.nonce) });
+  const result = await f.request('/callback?' + new URLSearchParams({ state: flow.state, code: 'realtime' }), { cookie });
+  assert.equal(result.headers.get('location'), '/realtime/?code=ABCD23');
+  const cancelled = await f.start('?game=realtime&lobby=HELLO!');
+  const cancelledResult = await f.request('/callback?state=' + cancelled.flow.state + '&error=access_denied', { cookie: cancelled.cookie });
+  assert.equal(cancelledResult.headers.get('location'), '/realtime/?network=cancelled');
 });
 
 test('cancelled sign-in, missing cookie and mismatched state do not create a session', async () => {

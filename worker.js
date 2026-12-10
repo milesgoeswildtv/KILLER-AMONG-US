@@ -5,7 +5,7 @@ import { advanceMatch, matchAlarmAt } from './server/bots.js';
 import { gameConfig } from './server/config.js';
 import { mapForMatch } from './server/maps.js';
 import { authenticate, authStorage, isLocal, localLogin, logout } from './server/identity.js';
-import { handleNetworkOAuth, json, oauthAvailable } from './server/network-oauth.js';
+import { handleNetworkOAuth, json, oauthAvailable, tokenFormat } from './server/network-oauth.js';
 import { applyAction, createMatch, GameError, joinMatch, viewMatch } from './server/match.js';
 import { randomInt } from './server/random.js';
 import { concurrentBoard } from './server/lockdown/concurrent/geometry.js';
@@ -15,8 +15,10 @@ import { handlePieceSettings, piecePlayerId, pieceRegistry } from './server/piec
 import { LOCKDOWN, LOCKDOWN_V2 } from './server/lockdown/config.js';
 import { applyLockdownAction, viewLockdown } from './server/lockdown/match.js';
 import { advanceLockdown, lockdownAlarmAt } from './server/lockdown/bots.js';
+import { ROSTER } from './prototypes/vertical-slice-001/realtime/server/match.js';
 
 export { GameIdentity } from './server/identity.js';
+export { RealtimeRoom } from './server/realtime-worker.js';
 
 // Preserve the deployed v1 namespace and its data during the cutover. The new
 // HTTP API only binds GameRoom and does not open or modify legacy match records.
@@ -26,6 +28,7 @@ export class MatchLobby extends DurableObject {
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const code = () => Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
+const lobbyCodeFormat = /^[A-HJ-NP-Z2-9]{6}$/;
 const route = /^\/api\/lobbies\/([A-HJ-NP-Z2-9]{6})(?:\/(join|action))?$/i;
 
 const deduction = { advance: advanceMatch, alarmAt: matchAlarmAt, apply: applyAction, view: viewMatch };
@@ -141,6 +144,50 @@ async function handleAPI(req, env, url) {
   return json(result.data, result.status);
 }
 
+async function handleRealtime(req, env, url) {
+  const action = url.pathname.slice('/realtime/api/'.length);
+  if (!['roster', 'create', 'join', 'sync', 'leave'].includes(action)) {
+    return json({ error: 'Unknown route.' }, 404);
+  }
+  if (req.method !== (action === 'roster' ? 'GET' : 'POST')) {
+    return json({ error: 'Method not allowed.' }, 405);
+  }
+  if (req.method === 'POST') requireOrigin(req, url);
+  const local = isLocal(url, env);
+  const identity = await authenticate(req, env);
+  if (action === 'roster') {
+    return json({
+      roster: ROSTER.map(({ id, name, title, tint }) => ({ id, name, title, tint })),
+      auth: { player: identity ? { name: identity.name } : null, local, networkAvailable: oauthAvailable(env, url.origin) },
+    });
+  }
+  if (!identity) return json({ error: 'Sign in to access the game.' }, 401);
+  const data = await commandBody(req);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new GameError('Invalid command.', 400);
+  const room = candidate => env.REALTIME_MATCHES.getByName(`${local ? 'local' : 'release'}:${candidate}`);
+  if (action === 'create') {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const candidate = code();
+      const result = await room(candidate).create(candidate, identity);
+      if (result) return json(result.data, result.status);
+    }
+    return json({ error: 'Could not reserve a lobby code. Try again.' }, 503);
+  }
+  if (action === 'join') {
+    const candidate = typeof data.code === 'string' ? data.code.trim().toUpperCase() : '';
+    if (!lobbyCodeFormat.test(candidate)) return json({ error: 'Enter a valid lobby code.' }, 400);
+    const result = await room(candidate).request(identity, action, data, null);
+    return json(result.data, result.status);
+  }
+  const token = req.headers.get('authorization')?.match(/^Bearer (\S+)$/)?.[1];
+  const [candidate, grant, extra] = (token ?? '').split('.');
+  if (extra !== undefined || !lobbyCodeFormat.test(candidate) || !tokenFormat.test(grant ?? '')) {
+    return json({ error: 'This match session is unavailable.' }, 401);
+  }
+  const result = await room(candidate).request(identity, action, data, token);
+  return json(result.data, result.status);
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -149,9 +196,11 @@ export default {
       if (url.pathname !== '/fx-lab') return Response.redirect(new URL('/fx-lab', url), 302);
       return env.ASSETS.fetch(req);
     }
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
+    if (url.pathname === '/realtime') return Response.redirect(new URL('/realtime/' + url.search, url), 308);
+    const realtime = url.pathname.startsWith('/realtime/api/');
+    if (!realtime && !url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
     try {
-      return await handleAPI(req, env, url);
+      return await (realtime ? handleRealtime(req, env, url) : handleAPI(req, env, url));
     } catch (error) {
       if (error instanceof GameError) return json({ error: error.message }, error.status);
       console.error('Game API operation failed');

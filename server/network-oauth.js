@@ -116,7 +116,7 @@ export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, k
     if (req.headers.get('sec-fetch-site') === 'cross-site') return json({ error: 'Start sign-in from the game.' }, 403);
     const lobby = url.searchParams.get('lobby') ?? '';
     const flow = { state: randomToken(), nonce: randomToken(), verifier: randomToken(48),
-      lobby: lobbyCode.test(lobby) ? lobby : null };
+      lobby: lobbyCode.test(lobby) ? lobby : null, realtime: url.searchParams.get('game') === 'realtime' };
     const handle = randomToken();
     await storage.createFlow(handle, flow, flowSeconds);
     const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(flow.verifier))));
@@ -130,13 +130,21 @@ export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, k
   }
 
   const clearFlow = secureCookie(flowCookie, '', 0);
-  const fail = reason => redirect('/?network=' + reason, clearFlow);
+  let destination = '/';
+  let invite = null;
+  const fail = reason => {
+    const search = new URLSearchParams({ network: reason });
+    if (destination === '/realtime/' && invite) search.set('code', invite);
+    return redirect(destination + '?' + search, clearFlow);
+  };
   try {
     const handle = readCookie(req, flowCookie);
     const state = url.searchParams.get('state');
     if (!tokenFormat.test(handle) || !tokenFormat.test(state ?? '')) return fail('expired');
     const flow = await storage.takeFlow(handle, state);
     if (!flow) return fail('expired');
+    destination = flow.realtime ? '/realtime/' : '/';
+    invite = flow.lobby;
     if (url.searchParams.get('error') === 'access_denied') return fail('cancelled');
     const code = url.searchParams.get('code');
     if (!code || code.length > 2048) return fail('failed');
@@ -148,7 +156,8 @@ export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, k
     const name = [claims.preferred_username, claims.name].find(value => typeof value === 'string' && value.trim());
     const identity = { subject: claims.sub.toLowerCase(), name: name?.trim().slice(0, 32) ?? '' };
     const session = await storage.openSession(tokenRecord(tokens, identity, Date.now()));
-    return redirect(flow.lobby ? '/?lobby=' + flow.lobby : '/', session, clearFlow);
+    const search = invite ? (flow.realtime ? '?code=' : '?lobby=') + invite : '';
+    return redirect(destination + search, session, clearFlow);
   } catch {
     return fail('failed');
   }

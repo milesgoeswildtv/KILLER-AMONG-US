@@ -7,7 +7,8 @@
   <section id="lobby" class="lobby">
     <header><div class="mark">Ø</div><div><p>KILLEЯ AMØNG US</p><h1>LØCKDØWN</h1></div></header>
     <div class="lobby-info"><span>FULL TILT HQ</span><span id="connection">Starting…</span></div>
-    <form id="join-form">
+    <div id="account" hidden><button id="sign-in" type="button">Sign in with CrashØut</button></div>
+    <form id="join-form" hidden>
       <label>Display name <input id="name" required maxlength="26" autocomplete="nickname" placeholder="Enter your name"></label>
       <label>Private lobby code <input id="code" maxlength="6" autocomplete="off" placeholder="ABC234"></label>
       <div class="buttons"><button id="create" type="button">Create lobby</button><button type="submit">Join lobby</button></div>

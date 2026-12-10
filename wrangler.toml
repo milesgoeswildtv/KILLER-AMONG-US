@@ -11,12 +11,13 @@ CRASHOUT_OIDC_REDIRECT_URI = "https://killer-among-us.afterdarklabs.workers.dev/
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/fx-lab", "/fx-lab/", "/fx-lab.html"]
+run_worker_first = ["/api/*", "/realtime", "/realtime/api/*", "/fx-lab", "/fx-lab/", "/fx-lab.html"]
 
 [durable_objects]
 bindings = [
   { name = "MATCHES", class_name = "GameRoom" },
-  { name = "IDENTITY", class_name = "GameIdentity" }
+  { name = "IDENTITY", class_name = "GameIdentity" },
+  { name = "REALTIME_MATCHES", class_name = "RealtimeRoom" }
 ]
 
 [[migrations]]
@@ -26,6 +27,10 @@ new_sqlite_classes = ["MatchLobby"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["GameRoom", "GameIdentity"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["RealtimeRoom"]
 
 [observability]
 enabled = true
