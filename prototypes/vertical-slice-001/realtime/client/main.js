@@ -3,9 +3,11 @@ import { graphicsOptions, normalizePreset, PRESETS, renderClock } from './graphi
 import { drawFrameGraph } from './diagnostics.js';
 import { enablePackagePreparation } from './package-preparation.js';
 import { makeInput } from '../../src/input.js';
-import { makeAudio } from '../../src/audio.js';
+import { audioOptions, makeAudio } from './audio.js';
+import { BUSES } from './audio-design.js';
+import { CAMERA_MAGNIFICATION, CAMERA_COMPARISONS } from './camera.js';
 import { asset } from '../../src/assets.js';
-import { blocked, distance } from '../shared/world.js';
+import { blocked, distance, stepSurface } from '../shared/world.js';
 import { TRAPS, RULES } from '../shared/config.js';
 import './style.css';
 
@@ -17,6 +19,7 @@ const tokenKey='lockdown-realtime-seat-v1';
 const time=()=>performance.now()/1000;
 const wallClock=()=>Date.now()/1000;
 const isDev=new URLSearchParams(location.search).get('dev')==='1';
+const cameraLab=isDev&&(import.meta.env.DEV||import.meta.env.VITE_LOCKDOWN_CAMERA_LAB==='1');
 let token=sessionStorage.getItem(tokenKey),state=null,roster=[],predict=null,view=null,sampleMetrics={};
 let account=null,lobbyAvailable=false;
 let queue=[],sending=false,failures=0,seq=0,clockOffset=0,noticeUntil=0;
@@ -25,10 +28,14 @@ let lastHud=0,lastPhase=null,lastMatch=null,lastEvent=0,lastFoot=null,lastRoom=n
 let renderedLobby='';
 const prefs={quality:'auto',brightness:1,side:false,touch:'auto',keyboard:'wasd',deadzone:.13,...(JSON.parse(localStorage.getItem(preferenceKey)||'{}'))};
 prefs.quality=normalizePreset(prefs.quality);
+prefs.audio=audioOptions(prefs.audio);
+let framing=CAMERA_MAGNIFICATION;
 let graphics=graphicsOptions({preset:prefs.quality,...(prefs.quality==='custom'?prefs.custom:undefined)});
 const clock=renderClock();
 const save=()=>localStorage.setItem(preferenceKey,JSON.stringify(prefs));
-const audio=makeAudio();
+const audio=makeAudio(prefs.audio);
+window.addEventListener('pointerup',()=>{void audio.unlock();},{passive:true});
+window.addEventListener('keydown',()=>{void audio.unlock();});
 const hudStatus=$('#notification'),codeInput=$('#code');
 const button=(label,fn,disabled=false)=>{
   const el=document.createElement('button');el.type='button';el.textContent=label;el.disabled=disabled;el.onclick=fn;return el;
@@ -99,7 +106,46 @@ function modes(){
   const light=node('label','Display brightness');
   const level=node('input');Object.assign(level,{type:'range',min:'.75',max:'1.25',step:'.05',value:prefs.brightness});
   level.oninput=()=>{prefs.brightness=Number(level.value);view?.brightness(prefs.brightness);save();};light.append(level);area.append(light);
+  area.append(button('Audio settings',audioSettings));
+  if(cameraLab)select('Camera comparison',CAMERA_COMPARISONS.map(value=>[value,value===1?'Baseline':'+'+Math.round((value-1)*100)+'%']),framing,
+    value=>setFraming(Number(value)));
   if(isDev)area.append(button('Performance overlay',toggleMetrics));
+}
+function setFraming(value){
+  if(!cameraLab||!CAMERA_COMPARISONS.includes(value))return framing;
+  framing=value;view?.framing(value);
+  return framing;
+}
+function audioSettings(){
+  const area=showPanel('Audio');
+  const change=(next)=>{
+    prefs.audio=audioOptions({...prefs.audio,...next});
+    audio.apply(prefs.audio);save();
+  };
+  const profile=node('label','Listening profile'),profiles=node('select');
+  for(const [name,label] of [['headphones','Headphones'],['speakers','Speakers'],['night','Reduced dynamic range']]){
+    const option=node('option',label);option.value=name;profiles.append(option);
+  }
+  profiles.value=prefs.audio.profile;
+  profiles.onchange=()=>change({profile:profiles.value});
+  profile.append(profiles);area.append(profile);
+  const mute=node('label','Mute all audio'),muted=node('input');
+  muted.type='checkbox';muted.checked=prefs.audio.muted;
+  muted.onchange=()=>change({muted:muted.checked});mute.append(muted);area.append(mute);
+  const labels={master:'Master',music:'Music',ambience:'Environmental ambience',machinery:'Machinery',
+    effects:'Spatial effects',character:'Character sounds',interface:'Interface',communication:'Communication'};
+  for(const id of Object.keys(BUSES)){
+    const field=node('label',labels[id]),slider=node('input');
+    Object.assign(slider,{type:'range',min:0,max:1,step:.01,value:prefs.audio.gains[id]});
+    slider.oninput=()=>change({gains:{...prefs.audio.gains,[id]:Number(slider.value)}});
+    field.append(slider);area.append(field);
+  }
+  const voices=node('label','Concurrent effects'),limit=node('select');
+  for(const count of [8,12,16]){
+    const option=node('option',String(count));option.value=count;limit.append(option);
+  }
+  limit.value=prefs.audio.voices;limit.onchange=()=>change({voices:Number(limit.value)});voices.append(limit);
+  area.append(voices,button('Back to settings',modes));
 }
 function objectives(){
   const me=state?.me;if(!me?.inventory)return;
@@ -273,7 +319,7 @@ renderer($('#world'),{initial:graphics,onContextChange:status=>{
   const message=$('#graphics-message');
   message.hidden=!graphicsLost;
   message.textContent=graphicsLost?'Graphics paused while the context recovers. Your match connection is still active.':'';
-}}).then(result=>{view=result;view.settings(graphics);view.brightness(prefs.brightness);view.diagnostics(isDev&&!$('#metrics').hidden);})
+}}).then(result=>{view=result;view.settings(graphics);view.framing(framing);view.brightness(prefs.brightness);view.diagnostics(isDev&&!$('#metrics').hidden);})
   .catch(error=>{console.error(error);note('3D renderer could not start. WebGL 2 is required.');});
 function applyState(next,notice){
   if(!next)return;
@@ -283,7 +329,6 @@ function applyState(next,notice){
   }
   if(next.outcome&&(!lastPhase||lastPhase!==next.outcome)&&next.phase==='active'){
     const banner=$('#transition');banner.hidden=false;
-    void audio.play('lockdown_alarm',.26);
     banner.textContent=next.outcome==='survivor'?'SURVIVOR LØCKDØWN':'KILLER LØCKDØWN';
     setTimeout(()=>{banner.hidden=true;},3300);
   }
@@ -309,14 +354,11 @@ function applyState(next,notice){
     }
   }else predict=null;
   if(notice)note(notice);
-  const cues={loot:'container_open',power:'generator_start',fire:'fire_ignite',gate:'door_open',hatch:'door_close',switch:'electrical_discharge',
-    hit:'electrical_discharge',trap:'electrical_discharge',exit:'door_open',telegraph:'electrical_discharge',strike:'container_open',miss:'door_close',down:'door_close'};
+  audio.own(next,before);
   for(const e of next.events??[]){
     if(e.id<=lastEvent)continue;
     lastEvent=e.id;
-    if(cues[e.type])void audio.play(cues[e.type],(e.clear?.49:.14)*e.strength,e.place);
-    if(e.type==='step')void audio.play(`step_${e.surface??'metal'}_0${e.id%2+1}`,(e.clear?.39:.10)*e.strength,e.place,e.pitch);
-    if(e.type==='flash'&&e.clear)audio.tick();
+    audio.event(e);
   }
 }
 function sampleInput(){
@@ -472,8 +514,8 @@ function loop(ms){
       predict.facing=Math.atan2(dx,dz);predict.vx=dx/dt;predict.vz=dz/dt;
       if(!lastFoot||distance(predict,lastFoot)>.71){
         lastFoot={...predict};
-        const surface=me.floor==='B1'||me.area==='Workshop'||me.area==='Kitchen'?'metal':'marble';
-        void audio.play(`step_${surface}_0${seq%2+1}`,i.sprint?.38:me.health==='DOWN'?.11:.20,null,i.sprint?1.19:1);
+        const surface=stepSurface(me.floor,predict.x,predict.z);
+        audio.footstep(surface,me.health==='DOWN'?'crawl':i.sprint?'sprint':me.health==='INJURED'?'injured':'walk');
       }
     }else{delete predict.facing;delete predict.vx;delete predict.vz;}
     if(i.aim!=null)predict.aim=i.aim;else delete predict.aim;
@@ -503,11 +545,7 @@ function loop(ms){
         `${m.actors} actors · ${m.activeLights} lights · ${m.effects} FX · ${m.programs} programs`;
       drawFrameGraph($('#perf-graph'),m.history,1000/(graphics.fps||60));
     }
-    if(me?.inventory)audio.update({...me,elapsed:state.now-state.startedAt,
-      ambience:me.area==='Workshop'?'workshop':me.floor==='B1'?'tunnel':'corridor',
-      generatorGain:me.area==='Workshop'&&state.generators.SW.online?.13:0,
-      fireGain:state.loot.some(c=>c.burn&&state.now-c.burn<12)?.09:0,
-      floor:me.floor==='B1'?'underbelly':'surface',lighting:state.lighting},view?.yaw??0);
+    audio.update(state,view?.yaw??0,predictionWorld,visiblePanel);
   }
   const remaining=performance.now()-predictedAt-renderMs;
   clientWorkMs=clientWorkMs*.92+((predictedAt-started)+remaining)*.08;
@@ -518,11 +556,16 @@ requestAnimationFrame(loop);
 if(isDev){
   const report=()=>({measuredAt:new Date().toISOString(),browser:navigator.userAgent,
     displayMode:matchMedia('(display-mode: standalone)').matches?'standalone':'browser',
-    frame:sampleMetrics,networkMs,clientWorkMs,graphics,resources:view?.resourceBudget()});
+    frame:sampleMetrics,networkMs,clientWorkMs,graphics,framing,audio:audio.stats(),resources:view?.resourceBudget()});
   $('#perf-export').onclick=()=>{
     const url=URL.createObjectURL(new Blob([JSON.stringify(report(),null,2)],{type:'application/json'}));
     const link=node('a');link.href=url;link.download='lockdown-performance.json';link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
   window.realtime={get state(){return structuredClone(state);},get stats(){return {...sampleMetrics};},report};
+  if(cameraLab)Object.assign(window.realtime,{setFraming,capture(fps=24){
+    const frames=view?.captureFrames(fps),stream=audio.captureAudio();
+    if(!frames||!stream)return null;
+    return new MediaStream([...frames.getVideoTracks(),...stream.getAudioTracks()]);
+  },stopCapture(){audio.stopCapture();}});
 }

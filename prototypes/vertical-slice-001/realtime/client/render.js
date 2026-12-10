@@ -7,6 +7,7 @@ import { asset } from '../../src/assets.js';
 import { adaptiveResolution, graphicsOptions } from './graphics.js';
 import { frameMeter, webglTimers } from './diagnostics.js';
 import { buildRegions, wallInstances } from './region.js';
+import { CAMERA_ELEVATION, CAMERA_MAGNIFICATION, CAMERA_COMPARISONS, cameraBounds } from './camera.js';
 
 const palettes={
   vault:[0x33403f,0x485758],control:[0x29383b,0x416566],high:[0x302528,0x6e303a],
@@ -309,17 +310,21 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     return a;
   }
   const views=new T.Ray(),candidate=new T.Vector3(),cameraGoal=new T.Vector3(),follow=new T.Vector3(),rayVector=new T.Vector3();
+  const wallSamples=[[0,.63],[-.22,1.35],[.22,1.35]];
   const aimRay=new T.Raycaster(),ground=new T.Plane(new T.Vector3(0,1,0),0),pointer=new T.Vector2();
   let yaw=.48,desired=.48,scale=options.scale,brightness=1,floorSeen=null,matchId;
+  let magnification=CAMERA_MAGNIFICATION;
+  const cameraRise=14*Math.tan(CAMERA_ELEVATION*Math.PI/180);
   let lastRenderAt=0,reportAt=0,adaptiveAt=0,lastStats={},detailed=benchmark;
   let textureTicket=0,textureTier='standard',textureFallback=false,ktxLoader;
   const reflectionMaterials=[scheme.floor,...Object.values(roomPaint).map(room=>room.floor)];
   const baseSpecular=reflectionMaterials.map(mat=>mat.specular.clone());
-  function resize(){
-    const aspect=innerWidth/Math.max(1,innerHeight);
-    const h=Math.max(6.3,12/aspect);
-    Object.assign(camera,{left:-h*aspect/2,right:h*aspect/2,top:h/2,bottom:-h/2,near:.1,far:65});
+  function project(){
+    Object.assign(camera,cameraBounds(innerWidth/Math.max(1,innerHeight),magnification),{near:.1,far:65});
     camera.updateProjectionMatrix();
+  }
+  function resize(){
+    project();
     webgl.setPixelRatio(Math.min(devicePixelRatio||1,options.dpr)*scale);
     webgl.setSize(innerWidth,innerHeight,false);
   }
@@ -437,17 +442,21 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     }
   }
   function updateWalls(regions,floor,x,z,dt){
-    candidate.set(x,.50,z);
-    rayVector.subVectors(candidate,camera.position);
-    const lengthSquared=rayVector.lengthSq();
-    views.set(camera.position,rayVector.normalize());
+    rayVector.subVectors(camera.position,follow).normalize();
     const fadespeed=1-Math.exp(-8*dt);
     for(const wall of fading)wall.goal=1;
-    for(const region of regions){
-      if(!region.panel||!views.intersectsBox(region.bounds))continue;
-      for(const wall of region.walls){
-        const hit=views.intersectBox(wall.box,cameraGoal);
-        if(hit&&cameraGoal.distanceToSquared(camera.position)<lengthSquared){wall.goal=.12;fading.add(wall);}
+    const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
+    for(const [offset,height] of wallSamples){
+      candidate.set(x+rightX*offset,height,z+rightZ*offset);
+      const length=rayVector.dot(cameraGoal.subVectors(camera.position,candidate));
+      views.set(candidate,rayVector);
+      for(const region of regions){
+        if(!region.panel||!views.intersectsBox(region.bounds))continue;
+        for(const wall of region.walls){
+          if(wall.goal===.12)continue;
+          const hit=views.intersectBox(wall.box,cameraGoal);
+          if(hit&&cameraGoal.distanceToSquared(candidate)<length*length){wall.goal=.12;fading.add(wall);}
+        }
       }
     }
     for(const wall of fading){
@@ -509,10 +518,11 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     yaw+=angle(desired,yaw)*(1-Math.exp(-8*dt));
     const currentFloor=me?.floor??'L0';
     const x=me?.x??35,z=me?.z??31;
-    cameraGoal.set(x-Math.sin(yaw)*.76+(me?.vx??0)*.17,.95,z-Math.cos(yaw)*.76+(me?.vz??0)*.17);
+    cameraGoal.set(x-Math.sin(yaw)*.76/magnification+(me?.vx??0)*.17/magnification,.95,
+      z-Math.cos(yaw)*.76/magnification+(me?.vz??0)*.17/magnification);
     if(floorSeen!==currentFloor){follow.copy(cameraGoal);floorSeen=currentFloor;}
     follow.lerp(cameraGoal,1-Math.exp(-7*dt));
-    camera.position.set(follow.x+Math.sin(yaw)*14,follow.y+14/Math.sqrt(3),follow.z+Math.cos(yaw)*14);
+    camera.position.set(follow.x+Math.sin(yaw)*14,follow.y+cameraRise,follow.z+Math.cos(yaw)*14);
     camera.lookAt(follow);camera.updateMatrixWorld();
     const activeRegions=regionIndex.select(currentFloor,camera,x,z,options.detail);
     updateWalls(activeRegions,currentFloor,x,z,dt);
@@ -752,6 +762,8 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     diagnostics(active){detailed=benchmark||active;if(!detailed)gpuTimer.clear();},
     resetTiming(){lastRenderAt=0;reportAt=0;adaptiveAt=performance.now();meter.reset();},
     brightness(value){brightness=cap(Number(value)||1,.75,1.25);},
+    framing(value){if(CAMERA_COMPARISONS.includes(value)){magnification=value;project();}return magnification;},
+    captureFrames(fps){return webgl.domElement.captureStream(fps);},
     aim(at,p){
       if(!at||!p)return null;
       pointer.set(at.x/innerWidth*2-1,1-at.y/innerHeight*2);

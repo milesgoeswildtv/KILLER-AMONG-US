@@ -10,6 +10,8 @@ const getRect=coordinates=>rect(...coordinates);
 export const ROOMS=plan.areas.map(area=>({...area,rect:getRect(area.bounds)}));
 export const roomAt=(floor,x,z)=>floor==='L0'?ROOMS.find(room=>contains(room.rect,x,z))?.id??null:null;
 export const areaAt=(floor,x,z)=>floor==='B1'?'The Underbelly':ROOMS.find(room=>contains(room.rect,x,z))?.name??'HQ Galleries';
+export const stepSurface=(floor,x,z)=>floor==='B1'?'concrete':
+  ['workshop','kitchen','back'].includes(roomAt(floor,x,z))?'metal':'marble';
 
 function strips(points,width){
   const half=width/2;

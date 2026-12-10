@@ -1,0 +1,40 @@
+master_filename,category,gameplay_event,duration_seconds,loop,channels,sample_rate_hz,master_format,runtime_files,variations,sync_reference,priority,tempo_bpm,tonal_center,compatible_stems
+stem_drone.wav,Music,Menu lobby and all phases,16,Yes,Mono,48000,WAV PCM 24 bit,stem_drone.ogg + stem_drone.m4a,1,4 bars at 60 BPM starting on bar 1 beat 1,P1,60,D,All
+stem_dissonance.wav,Music,Blackout injury and Killer Lockdown,16,Yes,Mono,48000,WAV PCM 24 bit,stem_dissonance.ogg + stem_dissonance.m4a,1,Same sample zero and tail crossing as stem_drone,P1,60,D with E-flat tension,drone + texture + pulse + tension + lockdown + urgency
+stem_texture.wav,Music,Exploration power restoration and Underbelly,16,Yes,Mono,48000,WAV PCM 24 bit,stem_texture.ogg + stem_texture.m4a,1,Same sample zero and tail crossing as stem_drone,P1,60,D or unpitched,All
+stem_pulse.wav,Music,Loading power restoration and DOWN,16,Yes,Mono,48000,WAV PCM 24 bit,stem_pulse.ogg + stem_pulse.m4a,1,Accents on beats 1 and 3 with no hard transient at restart,P1,60,D or unpitched,All
+stem_tension.wav,Music,Investigation injury and Last Chance,16,Yes,Mono,48000,WAV PCM 24 bit,stem_tension.ogg + stem_tension.m4a,1,Sparse piano with tails wrapped into the same loop,P1,60,D minor,All
+stem_lockdown.wav,Music,Public Lockdown outcome,16,Yes,Mono,48000,WAV PCM 24 bit,stem_lockdown.ogg + stem_lockdown.m4a,1,Fade over 1–4 beats without resetting phase,P1,60,D minor with open fifth,All
+stem_urgency.wav,Music,Extraction and final countdown,16,Yes,Mono,48000,WAV PCM 24 bit,stem_urgency.ogg + stem_urgency.m4a,1,Align downbeat with pulse and leave footstep frequency space,P1,60,D or unpitched,All
+room_vault.wav,Ambience,Vault security interior,8,Yes,Mono,48000,WAV PCM 24 bit,room_vault.ogg + room_vault.m4a,1,Steady gravity bed with soft seams,P2,,,
+room_control.wav,Ambience,Control Room air with equipment layer separate,8,Yes,Mono,48000,WAV PCM 24 bit,room_control.ogg + room_control.m4a,1,Background room bed only with no active fan baked in,P2,,,
+room_high.wav,Ambience,High Roller private lounge,8,Yes,Mono,48000,WAV PCM 24 bit,room_high.ogg + room_high.m4a,1,Original muffled lounge tail with no recognizable recording,P2,,,
+room_after.wav,Ambience,Afterhours distorted lounge decay,8,Yes,Mono,48000,WAV PCM 24 bit,room_after.ogg + room_after.m4a,1,Soft residual bass with active ventilation separate,P2,,,
+room_casino.wav,Ambience,Casino Floor air volume,8,Yes,Mono,48000,WAV PCM 24 bit,room_casino.ogg + room_casino.m4a,1,Diffuse and spacious with no crowd or footsteps,P2,,,
+room_kitchen.wav,Ambience,Kitchen space and distant plumbing,8,Yes,Mono,48000,WAV PCM 24 bit,room_kitchen.ogg + room_kitchen.m4a,1,Separate refrigeration motor from unpowered air,P2,,,
+room_workshop.wav,Ambience,Workshop enclosed facility,8,Yes,Mono,48000,WAV PCM 24 bit,room_workshop.ogg + room_workshop.m4a,1,Acoustic texture with no normal running generator baked in,P2,,,
+room_office.wav,Ambience,Back Office clock and air,8,Yes,Mono,48000,WAV PCM 24 bit,room_office.ogg + room_office.m4a,1,Keep clock small and leave a soft tail crossover,P2,,,
+room_back.wav,Ambience,Back Room racks and structural air,8,Yes,Mono,48000,WAV PCM 24 bit,room_back.ogg + room_back.m4a,1,No source that suggests nearby players,P2,,,
+room_underbelly.wav,Ambience,Underbelly pipes distant water and concrete,8,Yes,Mono,48000,WAV PCM 24 bit,room_underbelly.ogg + room_underbelly.m4a,1,Use dry pipes and let room send produce echo,P1,,,
+room_gallery.wav,Ambience,HQ corridor transition,8,Yes,Mono,48000,WAV PCM 24 bit,room_gallery.ogg + room_gallery.m4a,1,Neutral crossfade between rooms,P2,,,
+generator_motor.wav,Machinery,Offline-to-online power machinery loop,12,Yes,Mono,48000,WAV PCM 24 bit,generator_motor.ogg + generator_motor.m4a,1,Start under generator_start tail and remain phase stable,P1,,,
+generator_load.wav,Machinery,Future separately authored protected-circuit load variation,12,Yes,Mono,48000,WAV PCM 24 bit,generator_load.ogg + generator_load.m4a,1,Same loop length as generator_motor and polarity matched,P2,,,
+generator_start.wav,Machinery,Startup on the online edge,1.8,No,Mono,48000,WAV PCM 24 bit,generator_start.ogg + generator_start.m4a,1,First relay by 80 ms then settle into idle fundamental,P1,,,
+power_decay.wav,Machinery,Sabotage and electrical shutdown,2.4,No,Mono,48000,WAV PCM 24 bit,power_decay.ogg + power_decay.m4a,1,Immediate breaker followed by flywheel tail,P1,,,
+repair_loop.wav,Machinery,Generator repair while progress advances,4,Yes,Mono,48000,WAV PCM 24 bit,repair_loop.ogg + repair_loop.m4a,1,No high-pitched impulse at loop edges,P1,,,
+repair_tap.wav,Character,Start generator repair pose,0.72,No,Mono,48000,WAV PCM 24 bit,repair_tap.ogg + repair_tap.m4a,1,Tool on casing in first 100 ms,P2,,,
+relay.wav,Machinery,Protected circuits and fixture relay,0.31,No,Mono,48000,WAV PCM 24 bit,relay.ogg + relay.m4a,1,Relay transient starts within 20 ms,P2,,,
+gate_motor.wav,Machinery,Mechanical gate movement,2.4,No,Mono,48000,WAV PCM 24 bit,gate_motor.ogg + gate_motor.m4a,1,Follow two-second gate schedule and let tail ring,P1,,,
+gate_latch.wav,Machinery,Future dedicated gate endpoint cue,0.6,No,Mono,48000,WAV PCM 24 bit,gate_latch.ogg + gate_latch.m4a,1,Transient on authoritative final gate state,P2,,,
+step_concrete_01.wav,Character,Underbelly locomotion contact,0.30,No,Mono,48000,WAV PCM 24 bit,step_concrete_01.ogg + step_concrete_01.m4a,4 numbered beginning at 01,First contact within 20 ms and no baked tunnel echo,P1,,,
+step_marble_03.wav,Character,Additional HQ marble variation,0.30,No,Mono,48000,WAV PCM 24 bit,step_marble_03.ogg + step_marble_03.m4a,2 numbered beginning at 03,Match peak and perceived level of 01 and 02,P2,,,
+step_metal_03.wav,Character,Additional metal floor variation,0.35,No,Mono,48000,WAV PCM 24 bit,step_metal_03.ogg + step_metal_03.m4a,2 numbered beginning at 03,Match peak and perceived level of 01 and 02,P2,,,
+cloth.wav,Character,Field revival and handling movement,0.52,No,Mono,48000,WAV PCM 24 bit,cloth.ogg + cloth.m4a,1,Soft material movement synced to start of pose,P3,,,
+breath.wav,Character,Injury and DOWN change,1.22,No,Mono,48000,WAV PCM 24 bit,breath.ogg + breath.m4a,3 numbered clean variants for future voice integration,Attack below 90 ms with no intelligible speech,P2,,,
+strain_loop.wav,Character,Injured and DOWN local breathing,4,Yes,Mono,48000,WAV PCM 24 bit,strain_loop.ogg + strain_loop.m4a,1,One quiet breath with wrap-safe silence,P2,,,
+flash_click.wav,Character,Flashlight and short filtered Walkie cue,0.12,No,Mono,48000,WAV PCM 24 bit,flash_click.ogg + flash_click.m4a,1,Immediate contact and dry tail,P3,,,
+lighter.wav,Character,Samoxic ignition windup,0.39,No,Mono,48000,WAV PCM 24 bit,lighter.ogg + lighter.m4a,1,Rustle first and spark aligned to authored thumb flick,P2,,,
+salvage_pickup.wav,Character,Future equipment-specific handling,0.45,No,Mono,48000,WAV PCM 24 bit,salvage_pickup.ogg + salvage_pickup.m4a,1,Position transient at validated pickup completion,P3,,,
+lockdown_green.wav,Interface,Survivor Lockdown outcome,2.8,No,Mono,48000,WAV PCM 24 bit,lockdown_green.ogg + lockdown_green.m4a,1,Distinct rising intervals and soft decay under score,P1,,D,
+lockdown_crimson.wav,Interface,Optional replacement for Killer Lockdown alarm,2.8,No,Mono,48000,WAV PCM 24 bit,lockdown_crimson.ogg + lockdown_crimson.m4a,1,Distinct descending or pressured interval without siren loop,P1,,D with E-flat tension,
+lockout_chime.wav,Interface,Future dedicated Lockout event,2.4,No,Mono,48000,WAV PCM 24 bit,lockout_chime.ogg + lockout_chime.m4a,1,Public match termination with quiet tail,P2,,D,

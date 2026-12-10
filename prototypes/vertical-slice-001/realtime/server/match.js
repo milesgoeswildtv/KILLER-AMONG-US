@@ -6,7 +6,7 @@ import { RULES, ITEMS, TRAPS, ABILITIES, FINISHED_STATES, CIRCUITS } from '../sh
 import { advanceBots } from './bots.js';
 import {
   GENERATORS, GATES, HATCHES, SPAWNS, STATIC_TARGETS, LOOT, EXITS, RECOVERY, TERMINAL, PANEL,
-  distance, lineClear, roomAt, areaAt, blocked, circuit, fullPower, powered, protectedGenerator, roomOpen,
+  distance, lineClear, roomAt, areaAt, blocked, circuit, fullPower, powered, protectedGenerator, roomOpen, stepSurface,
 } from '../shared/world.js';
 
 export const ROSTER=suspects.map(({id,name,title,profile,goldCard},index)=>({
@@ -523,7 +523,7 @@ function movePlayer(s,p,dt){
   p.stepDistance+=Math.hypot(p.x-x,p.z-z);
   if(p.stepDistance>=(sprint?.92:p.health==='DOWN'?.44:.70)){
     p.stepDistance=0;
-    const surface=p.floor==='B1'||['workshop','kitchen','back'].includes(roomAt(p.floor,p.x,p.z))?'metal':'marble';
+    const surface=stepSurface(p.floor,p.x,p.z);
     worldEvent(s,'step',p,{player:p.id,surface,pitch:sprint?1.15:p.health==='DOWN'?.72:p.health==='INJURED'?.88:1});
   }
   p.aim=movement.aim??p.facing;

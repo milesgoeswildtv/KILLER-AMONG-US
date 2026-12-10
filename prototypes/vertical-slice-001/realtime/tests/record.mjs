@@ -9,6 +9,7 @@ import { route, surveyWorld } from './navigation.mjs';
 const out=process.env.REALTIME_CAPTURE||'/tmp/lockdown-v04-capture';
 mkdirSync(join(out,'frames'),{recursive:true});mkdirSync(join(out,'screens'),{recursive:true});
 const scenario=process.env.REALTIME_SEQUENCE;
+const immersion=scenario==='immersion';
 const server=makeServer({fast:true,rules:{...FAST,grace:260,natural:520,absolute:720,
   ...(scenario==='encounter'?{trapArm:1.3,trapCooldown:2.8}:scenario==='flash'?{loot:{flashlight:54}}:{})}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -144,14 +145,88 @@ try{
       }).catch(e=>pending?.reject(e)).finally(()=>{c.busy=false;});
     }
   },86);
-  await cdp.send('Page.startScreencast',{format:'jpeg',quality:81,maxWidth:1024,maxHeight:576,everyNthFrame:1});
+  if(!immersion)await cdp.send('Page.startScreencast',{format:'jpeg',quality:81,maxWidth:1024,maxHeight:576,everyNthFrame:1});
   const generatorCrew=clients.slice(1,5);
   const genJobs=generatorCrew.map(async(c,i)=>{
     const id=allPower[i];if(id==='SW'&&!casinoOnly&&!tourOnly&&!finishOnly&&!encounterOnly)return;await drive(c,GENERATORS[id],1.6);await interact(c,'repair',id);
     await until(()=>c.state.generators[id].online);
   });
   void Promise.allSettled(genJobs).then(report=>console.log('Generator crew:',report.map(r=>r.reason?.message??r.status)));
-  if(encounterOnly){
+  if(immersion){
+    await page.mouse.click(512,290);
+    await page.waitForFunction(()=>realtime.report().audio.context==='running');
+    const box=LOOT.find(p=>p.room==='workshop'&&p.id.endsWith(':3'));
+    await drive(host,point(11.75,46.75),.50);
+    const comparisons=[];
+    for(const factor of [1,1.25,1.5,1.75,2]){
+      const applied=await page.evaluate(value=>realtime.setFraming(value),factor);
+      if(applied!==factor)throw Error('Build with VITE_LOCKDOWN_CAMERA_LAB=1 before capturing.');
+      await delay(1400);
+      const file='camera-'+Math.round((factor-1)*100);
+      await shot(file);
+      comparisons.push({file,report:await page.evaluate(()=>realtime.report())});
+    }
+    await page.evaluate(()=>realtime.setFraming(1.5));
+    await drive(host,box,1.17);
+    await delay(1200);
+    await page.evaluate(()=>{
+      const stream=realtime.capture(24);
+      if(!stream?.getAudioTracks().length)throw Error('In-game audio stream is missing.');
+      const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8,opus',videoBitsPerSecond:3500000});
+      const chunks=[];
+      recorder.ondataavailable=event=>chunks.push(event.data);
+      window.finishImmersionCapture=()=>new Promise(resolve=>{
+        recorder.onstop=()=>{
+          stream.getVideoTracks().forEach(track=>track.stop());
+          realtime.stopCapture();
+          const reader=new FileReader();
+          reader.onload=()=>resolve(reader.result.slice(reader.result.indexOf(';base64,')+8));
+          reader.readAsDataURL(new Blob(chunks,{type:recorder.mimeType}));
+        };
+        recorder.stop();
+      });
+      recorder.start(500);
+    });
+    await clip('Workshop ignition',async()=>{
+      await order(host,{act:'ability',id:box.id});
+      await until(()=>host.state.loot.find(v=>v.id===box.id)?.burn);
+    },3200);
+    await clip('Restore the Workshop generator',async()=>{
+      await drive(host,GENERATORS.SW,1.4);
+      await interact(host,'repair','SW');
+      await until(()=>host.state.generators.SW.online);
+    },3200);
+    await Promise.all(genJobs);
+    const killer=clients.find(c=>me(c).role==='Killer');
+    const voters=clients.filter(c=>c!==host&&me(c).role==='Survivor').slice(0,3);
+    const gathering=Promise.allSettled(voters.map(c=>drive(c,TERMINAL,1.10)));
+    const hatch=HATCHES.find(h=>h.id==='workshop');
+    await clip('Enter the Underbelly',async()=>{
+      await drive(host,point(hatch.x,hatch.z),1.1);
+      await interact(host,'hatch',hatch.id);
+      await until(()=>me(host).floor==='B1');
+      await drive(host,point(20,39,'B1'),.51);
+    },3000);
+    const gate=GATES.find(g=>g.id==='west-rail');
+    await clip('Underbelly gate motor',async()=>{
+      await drive(host,point(gate.x,gate.z+1.14,'B1'),.48);
+      await interact(host,'gate',gate.id);
+      await until(()=>host.state.gates.find(g=>g.id===gate.id)?.state==='closed');
+    },1800);
+    const ready=await gathering;
+    if(ready.every(result=>result.status==='fulfilled')){
+      await clip('Survivor Lockdown',async()=>{
+        await Promise.all(voters.map(c=>order(c,{act:'submit',suspect:me(killer).character})));
+        await until(()=>host.state.outcome==='survivor');
+      },3700);
+    }
+    const data=await page.evaluate(()=>window.finishImmersionCapture());
+    const recording=Buffer.from(data,'base64');
+    if(recording.length<1000)throw Error('The gameplay capture contains insufficient audio and video data.');
+    writeFileSync(join(out,'immersion.webm'),recording);
+    const report=await page.evaluate(()=>realtime.report());
+    writeFileSync(join(out,'immersion.json'),JSON.stringify({comparisons,report,clips},null,2));
+  }else if(encounterOnly){
     await Promise.all(genJobs);
     const killer=clients.find(c=>me(c).role==='Killer');
     const crew=clients.filter(c=>me(c).role==='Survivor'&&c!==host);
