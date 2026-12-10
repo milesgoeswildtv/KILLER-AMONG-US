@@ -219,3 +219,15 @@ export function lineClear(state,a,b){
   if(roomAt('L0',a.x,a.z)!==roomAt('L0',b.x,b.z)&&ROOMS.some(r=>!roomOpen(state,r.id)&&segmentHits(a,b,r.rect)))return false;
   return !SOLIDS.some(s=>s.h>=1.48&&segmentHits(a,b,s)&&!contains(s,a.x,a.z)&&!contains(s,b.x,b.z));
 }
+
+export function visibleTo(s,viewer,entity){
+  if(viewer.floor!==entity.floor)return false;
+  const blinded=Boolean(viewer.status.BLINDED),d=distance(viewer,entity);
+  let range=s.lighting===3?s.rules.blackoutVisibility:viewer.floor==='B1'?s.rules.undergroundVisibility:s.rules.visibility;
+  if(blinded)range*=.5;
+  if(d>range){
+    const dx=entity.x-viewer.x,dz=entity.z-viewer.z;
+    if(blinded||!viewer.flash||d>s.rules.flashRange||Math.sin(viewer.aim)*dx+Math.cos(viewer.aim)*dz<.86*d)return false;
+  }
+  return lineClear(s,viewer,entity);
+}

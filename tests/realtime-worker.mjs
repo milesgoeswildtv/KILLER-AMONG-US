@@ -36,6 +36,8 @@ test('the hosted High FPS path preserves the existing game and supports six auth
   const page = await fetch(base + '/realtime/');
   assert.equal(page.status, 200);
   const html = await page.text();
+  assert.doesNotMatch(html, /Display name|id="name"/i);
+  assert.match(html, /Sign in with CrashØut NetwØrk/);
   const script = html.match(/src="(\/realtime\/assets\/index-[^"]+\.js)"/)?.[1];
   assert.ok(script);
   assert.equal((await fetch(base + script)).status, 200);
@@ -96,4 +98,22 @@ test('the hosted High FPS path preserves the existing game and supports six auth
   assert.equal(rejoined.state.me.role, initial[1].me.role);
   assert.equal(rejoined.state.deadline, initial[1].deadline);
   await check(await post(realtime + 'leave', { cookie: replacement, token: rejoined.token }), 409);
+});
+
+test('a signed-in host can start a match with five playable bots', async () => {
+  const cookie = await signIn();
+  const { token, state: lobby } = await check(await post(realtime + 'create', { cookie }), 201);
+  const sync = async (matchId, command) => check(await post(realtime + 'sync', { cookie, token, data: { matchId, command } }), 200);
+  const { state: filled } = await sync(lobby.matchId, { act: 'fillBots' });
+  const bots = filled.seats.filter(seat => seat.bot && seat.ready && seat.connected);
+  assert.equal(bots.length, 5);
+  await sync(lobby.matchId, { act: 'choose', character: bots[0].character });
+  await sync(lobby.matchId, { act: 'ready', ready: true });
+  const { state: loading } = await sync(lobby.matchId, { act: 'start' });
+  assert.equal(loading.phase, 'loading');
+  await wait(3200);
+  const { state: active } = await sync(loading.matchId);
+  assert.equal(active.phase, 'active');
+  assert.equal(active.revealed, null);
+  assert.ok(active.roster.every(player => !('role' in player)));
 });

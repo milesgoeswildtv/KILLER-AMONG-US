@@ -66,12 +66,12 @@ export function makeServer({rules=RULES,fast=false,desktopRoot=root,legacyRoot=n
     if(bursts.size>1500)for(const [k,v] of bursts)if(clock-v.start>8)bursts.delete(k);
     for(const [code,s] of rooms){
       if(s.phase==='lobby'){
-        const expired=s.players.filter(p=>clock-(p.seenAt??s.createdAt)>s.rules.reconnect);
+        const expired=s.players.filter(p=>!p.bot&&clock-(p.seenAt??s.createdAt)>s.rules.reconnect);
         if(expired.length){
           s.players=s.players.filter(p=>!expired.includes(p));
           for(const [token,entry] of sessions)if(entry.code===code&&expired.some(p=>p.subject===entry.subject))sessions.delete(token);
-          if(!s.players.some(p=>p.subject===s.host))s.host=s.players[0]?.subject;
-          if(!s.players.length){rooms.delete(code);continue;}
+          if(!s.players.some(p=>p.subject===s.host))s.host=s.players.find(p=>!p.bot)?.subject;
+          if(!s.host){rooms.delete(code);continue;}
         }
       }
       if(clock-(s.endedAt&&s.phase==='finished'?s.endedAt:s.startedAt&&s.phase!=='lobby'?s.startedAt:s.createdAt)>3600){
@@ -99,27 +99,26 @@ export function makeServer({rules=RULES,fast=false,desktopRoot=root,legacyRoot=n
         res.writeHead(404).end();return;
       }
       const method=path.slice(apiPath.length);
-      if(method==='roster'&&req.method==='GET')return json(res,200,{roster:ROSTER.map(({id,name,title,tint})=>({id,name,title,tint})),preview:fast});
+      if(method==='roster'&&req.method==='GET')return json(res,200,{roster:ROSTER.map(({id,name,title,tint})=>({id,name,title,tint})),preview:fast,localPreview:true});
       if(req.method!=='POST')return json(res,405,{error:'Use POST.'});
       if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)
         throw rejection('Cross-origin gameplay request refused.',403);
       if(method==='create'||method==='join'){
         rateLimit('join:'+req.socket.remoteAddress,36,10);
         const data=await body(req);
-        const name=typeof data.name==='string'?data.name.trim().slice(0,26):'';
-        if(!name)throw rejection('Enter a display name.');
         const subject=randomBytes(20).toString('base64url');
+        const identity={subject,name:'Local player '+subject.slice(0,4).toUpperCase()};
         const token=randomBytes(32).toString('base64url');
         let code=typeof data.code==='string'?data.code.toUpperCase().trim():'';
         let state=rooms.get(code);
         if(method==='create'){
           if(rooms.size>=160)throw rejection('Preview at capacity.',503);
           do{code=Array.from({length:6},()=>alphabet[randomInt(alphabet.length)]).join('');}while(rooms.has(code));
-          state=createRealtime(code,{subject,name},now(),rules);
+          state=createRealtime(code,identity,now(),rules);
           rooms.set(code,state);
         }else{
           if(!state)throw rejection('Lobby code unavailable.',404);
-          addSeat(state,{subject,name});
+          addSeat(state,identity);
         }
         const p=seat(state,subject);p.seenAt=now();
         sessions.set(token,{code,subject});
@@ -138,8 +137,8 @@ export function makeServer({rules=RULES,fast=false,desktopRoot=root,legacyRoot=n
         if(!['lobby','finished'].includes(s.phase))throw rejection('Your seat stays assigned until the match ends.',409);
         s.players=s.players.filter(other=>other!==p);
         sessions.delete(token);
-        if(s.host===p.subject)s.host=s.players[0]?.subject;
-        if(!s.players.length)rooms.delete(s.code);
+        if(s.host===p.subject)s.host=s.players.find(other=>!other.bot)?.subject;
+        if(!s.host)rooms.delete(s.code);
         return json(res,200,{left:true});
       }
       p.seenAt=now();

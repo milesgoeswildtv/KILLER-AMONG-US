@@ -73,12 +73,12 @@ export class RealtimeRoom extends DurableObject {
     if (state.phase === 'lobby' || state.phase === 'finished') state.now = now;
     if (state.phase !== 'lobby') return;
     state.players = state.players.filter(player => {
-      if (now - player.seenAt <= state.rules.reconnect) return true;
+      if (player.bot || now - player.seenAt <= state.rules.reconnect) return true;
       grants.delete(player.subject);
       this.syncWindows.delete(player.subject);
       return false;
     });
-    if (!seat(state, state.host)) state.host = state.players[0]?.subject;
+    if (!seat(state, state.host)) state.host = state.players.find(player => !player.bot)?.subject;
   }
 
   #rateLimited(subject, now) {
@@ -106,7 +106,7 @@ export class RealtimeRoom extends DurableObject {
     }
     const before = checkpoint(state);
     this.#advance(state, grants, now);
-    if (state.players.length === 0) {
+    if (state.phase === 'lobby' && !state.host) {
       await this.#remove();
       return rejected('Lobby code unavailable.', 404);
     }
@@ -135,8 +135,8 @@ export class RealtimeRoom extends DurableObject {
       state.players = state.players.filter(other => other !== player);
       grants.delete(identity.subject);
       this.syncWindows.delete(identity.subject);
-      if (state.host === player.subject) state.host = state.players[0]?.subject;
-      await (state.players.length ? this.#save() : this.#remove());
+      if (state.host === player.subject) state.host = state.players.find(other => !other.bot)?.subject;
+      await (state.host ? this.#save() : this.#remove());
       return response({ left: true });
     }
 

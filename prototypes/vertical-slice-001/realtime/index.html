@@ -7,9 +7,8 @@
   <section id="lobby" class="lobby">
     <header><div class="mark">Ø</div><div><p>KILLEЯ AMØNG US</p><h1>LØCKDØWN</h1></div></header>
     <div class="lobby-info"><span>FULL TILT HQ</span><span id="connection">Starting…</span></div>
-    <div id="account" hidden><button id="sign-in" type="button">Sign in with CrashØut</button></div>
+    <div id="account" hidden><button id="sign-in" type="button">Sign in with CrashØut NetwØrk</button></div>
     <form id="join-form" hidden>
-      <label>Display name <input id="name" required maxlength="26" autocomplete="nickname" placeholder="Enter your name"></label>
       <label>Private lobby code <input id="code" maxlength="6" autocomplete="off" placeholder="ABC234"></label>
       <div class="buttons"><button id="create" type="button">Create lobby</button><button type="submit">Join lobby</button></div>
     </form>
@@ -17,7 +16,7 @@
       <div class="lobby-code"><span>PRIVATE LOBBY</span><b id="current-code"></b><button id="copy-code">Copy code</button></div>
       <div id="seats"></div>
       <div id="roster"></div>
-      <div class="buttons"><button id="ready">Ready</button><button id="start" hidden>Start match</button><button data-leave>Leave lobby</button></div>
+      <div class="buttons"><button id="ready">Ready</button><button id="start" hidden>Start match</button><button id="fill-bots" hidden>Fill with bots</button><button id="remove-bots" hidden>Remove bots</button><button data-leave>Leave lobby</button></div>
     </section>
     <section id="results" hidden><h2>Match results</h2><div id="results-list"></div><button id="return">Return to lobby</button> <button data-leave>Leave match</button></section>
     <div class="lobby-tools"><button type="button" data-act="settings">Settings</button><button type="button" id="prepare-files" hidden>Prepare game files</button></div>

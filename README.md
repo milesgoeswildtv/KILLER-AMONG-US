@@ -4,7 +4,7 @@ A multiplayer investigation game set inside Full Tilt Headquarters. Six to eight
 
 ## Play the High FPS build
 
-Open [LØCKDØWN High FPS](https://killer-among-us.afterdarklabs.workers.dev/realtime/) and sign in with CrashØut. Create a private lobby, share its code, and have six players select distinct characters and ready up. The host starts the match. Open the original game at the site root.
+Open [LØCKDØWN High FPS](https://killer-among-us.afterdarklabs.workers.dev/realtime/) and sign in with CrashØut NetwØrk. The game takes your player identity from your account. Create a private lobby and share its code, or choose **Fill with bots** to play solo or fill open seats. Each human selects a character and readies up before the host starts. The original game is available at the site root.
 
 To run the Cloudflare deployment locally, use Node 24 and run `npm ci`, `npm run build`, then `npm run dev -- --port 8787`. Open `http://127.0.0.1:8787/realtime/` in separate browser profiles and choose **Enter local playtest**. Run `node --test tests/realtime-worker.mjs` while the local Worker is running to verify the release route with six sessions.
 

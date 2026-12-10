@@ -24,8 +24,8 @@ const api=async(path,body,token)=>{
   if(!r.ok)throw Error(result.error);
   return result;
 };
-const host=await api('create',{name:'Samoxic'});
-const clients=[host,...await Promise.all(Array.from({length:5},(_,i)=>api('join',{name:'Tilt crew '+(i+2),code:host.state.code})))];
+const host=await api('create',{});
+const clients=[host,...await Promise.all(Array.from({length:5},()=>api('join',{code:host.state.code})))];
 const sync=async(c,command,input)=>{
   const result=await api('sync',{matchId:c.state.matchId,command,input},c.token);
   c.state=result.state;

@@ -3,6 +3,7 @@ import { createMatch, joinMatch, findPlayer, publicSeat, requireRule } from '../
 import { setupIntelligence } from '../../../../server/lockdown/concurrent/intelligence.js';
 import { randomInt, shuffle } from '../../../../server/random.js';
 import { RULES, ITEMS, TRAPS, ABILITIES, FINISHED_STATES, CIRCUITS } from '../shared/config.js';
+import { advanceBots } from './bots.js';
 import {
   GENERATORS, GATES, HATCHES, SPAWNS, STATIC_TARGETS, LOOT, EXITS, RECOVERY, TERMINAL, PANEL,
   distance, lineClear, roomAt, areaAt, blocked, circuit, fullPower, powered, protectedGenerator, roomOpen,
@@ -31,6 +32,7 @@ const location=p=>({x:p.x,z:p.z,floor:p.floor});
 
 export function createRealtime(code,identity,now,rules=RULES){
   const state=createMatch(code,identity);
+  state.players[0].seenAt=now;
   return Object.assign(state,{rules,now,createdAt:now,eventId:0,matchId:randomUUID()});
 }
 export function addSeat(state,identity){
@@ -42,7 +44,7 @@ export function publicLobby(state,player){
   return {
     code:state.code, phase:state.phase, matchId:state.matchId, now:state.now,
     startAt:state.startAt, host:player.subject===state.host, meId:player.id,
-    seats:state.players.map(p=>({...publicSeat(state,p),connected:state.now-(p.seenAt??state.createdAt)<9})),
+    seats:state.players.map(p=>({...publicSeat(state,p),connected:p.bot||state.now-(p.seenAt??state.createdAt)<9})),
   };
 }
 function beginMatch(s,random){
@@ -76,20 +78,38 @@ export function lobbyCommand(s,p,c,random=randomInt){
   if(c.act==='return'){
     requireRule(p.subject===s.host&&s.phase==='finished','Only the host can reopen a finished lobby.');
     s.phase='lobby';s.epoch++;s.createdAt=s.now;
-    for(const player of s.players)player.ready=false;
+    for(const player of s.players)player.ready=player.bot;
     return;
   }
   requireRule(s.phase==='lobby','The match has already started.');
+  if(c.act==='fillBots'||c.act==='removeBots'){
+    requireRule(s.host===p.subject,'Only the host can manage bots.',403);
+    if(c.act==='removeBots')s.players=s.players.filter(other=>!other.bot);
+    else{
+      const available=ROSTER.filter(c=>!s.players.some(other=>other.character===c.id));
+      while(s.players.length<s.rules.seats){
+        const {id:character,name}=available.shift();
+        s.players.push({subject:'bot:'+randomUUID(),id:randomUUID(),name,character,bot:true,ready:true});
+      }
+    }
+    return;
+  }
   if(c.act==='choose'){
     requireRule(characterIds.has(c.character),'Choose a roster character.');
-    requireRule(!s.players.some(other=>other!==p&&other.character===c.character),'Character already selected.');
+    const occupant=s.players.find(other=>other!==p&&other.character===c.character);
+    requireRule(!occupant||occupant.bot,'Character already selected.');
+    const previous=p.character;
     p.character=c.character;p.ready=false;
+    if(occupant){
+      const replacement=ROSTER.find(c=>c.id===previous)??ROSTER.find(c=>!s.players.some(other=>other.character===c.id));
+      Object.assign(occupant,{character:replacement.id,name:replacement.name});
+    }
   }else if(c.act==='ready'){
     requireRule(p.character,'Select a character first.');
     p.ready=Boolean(c.ready);
   }else if(c.act==='start'){
     requireRule(s.host===p.subject,'Only the host can start.');
-    requireRule(s.players.length===s.rules.seats&&s.players.every(other=>other.ready&&other.character&&s.now-other.seenAt<9),'Six connected and ready players are required.');
+    requireRule(s.players.length===s.rules.seats&&s.players.every(other=>other.ready&&other.character&&(other.bot||s.now-other.seenAt<9)),'Six connected and ready players are required.');
     beginMatch(s,random);
   }else requireRule(false,'Unknown lobby action.');
 }
@@ -569,6 +589,13 @@ export function tick(s,now,dt=s.rules.step){
     for(const p of s.players)if(p.role==='Survivor')eliminate(s,p,'Lockout');
     return finish(s);
   }
+  if(s.players.some(p=>p.bot)){
+    if(s.players.every(p=>p.bot||now-p.seenAt>s.rules.reconnect)){
+      for(const p of s.players)if(p.role==='Survivor')eliminate(s,p,'Connection grace expired');
+      return finish(s);
+    }
+    if(s.players.some(p=>!p.bot&&now-p.seenAt<3))advanceBots(s,input,command,paceFor);
+  }
   for(const gate of Object.values(s.gates)){
     if(gate.until!==null&&gate.until<=now){
       if(gate.state==='opening'){gate.state='open';gate.until=null;}
@@ -576,7 +603,7 @@ export function tick(s,now,dt=s.rules.step){
     }
   }
   for(const p of s.players){
-    if(alive(p)&&now-p.seenAt>s.rules.reconnect)eliminate(s,p,'Connection grace expired');
+    if(!p.bot&&alive(p)&&now-p.seenAt>s.rules.reconnect)eliminate(s,p,'Connection grace expired');
     if(!alive(p))continue;
     for(const [key,value] of Object.entries(p.status))if(value.until<=now)delete p.status[key];
     movePlayer(s,p,dt);

@@ -11,6 +11,7 @@
 @media(max-width:620px){#roster{grid-template-columns:repeat(4,minmax(0,1fr))}#join-form{grid-template-columns:1fr}#match-header .buttons{gap:.25rem}#match-header button{padding:.35rem}}
 
 .lobby-tools{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem}
+#seated .buttons{flex-wrap:wrap}
 #graphics-message{position:absolute;z-index:10;left:50%;top:64px;transform:translateX(-50%);max-width:90vw;padding:.75rem;background:var(--glass);border:1px solid var(--line)}
 #metrics{pointer-events:none;max-width:calc(100vw - 2rem)}
 #metrics output{display:block;white-space:pre-line}

@@ -197,6 +197,8 @@ window.addEventListener('keydown',e=>{
 $('#interact').onclick=primary;
 $('#ready').onclick=()=>send({act:'ready',ready:!state.seats.find(p=>p.id===state.meId)?.ready});
 $('#start').onclick=()=>send({act:'start'});
+$('#fill-bots').onclick=()=>send({act:'fillBots'});
+$('#remove-bots').onclick=()=>send({act:'removeBots'});
 $('#return').onclick=()=>send({act:'return'});
 for(const exit of document.querySelectorAll('[data-leave]'))exit.onclick=async()=>{
   try{
@@ -218,10 +220,10 @@ async function request(endpoint,data){
 async function join(event,create){
   event.preventDefault();
   if(token)return;
-  const name=$('#name').value,code=codeInput.value;
+  const code=codeInput.value;
   void audio.unlock();
   try{
-    const next=await request(create?'create':'join',{name,code});
+    const next=await request(create?'create':'join',create?{}:{code});
     token=next.token;sessionStorage.setItem(tokenKey,token);applyState(next.state);sync();
   }catch(error){note(error.message);}
 }
@@ -236,12 +238,9 @@ async function loadRoster(){
     if(!reply.ok)throw new Error('Match service unavailable');
     const result=await reply.json();
     roster=result.roster;account=result.auth??null;
-    lobbyAvailable=!account||!!account.player;
-    const name=$('#name');
-    name.readOnly=!!account;
-    if(account?.player)name.value=account.player.name||'Player';
+    lobbyAvailable=result.localPreview===true||!!account?.player;
     const signIn=$('#sign-in');
-    signIn.textContent=account?.local?'Enter local playtest':'Sign in with CrashØut';
+    signIn.textContent=account?.local?'Enter local playtest':'Sign in with CrashØut NetwØrk';
     signIn.disabled=!!account&&!account.local&&!account.networkAvailable;
     $('#connection').textContent=result.preview?'ACCELERATED TEST TIMING':'PRIVATE SIX-SEAT PLAYTEST';
   }catch{note('Match service unavailable');}
@@ -378,11 +377,13 @@ function renderLobby(){
   const own=state.seats.find(p=>p.id===state.meId);
   $('#ready').disabled=!own?.character;$('#ready').textContent=own?.ready?'Unready':'Ready';
   $('#start').hidden=!state.host;$('#start').disabled=state.seats.length!==6||!state.seats.every(p=>p.ready&&p.connected);
+  $('#fill-bots').hidden=!state.host||state.seats.length===6;
+  $('#remove-bots').hidden=!state.host||!state.seats.some(p=>p.bot);
   const seats=$('#seats');seats.replaceChildren();
-  for(const p of state.seats)seats.append(node('span',p.name+(p.ready?' · ready':'')+(p.connected?'':' · offline'),p.ready?'seat-ready':''));
+  for(const p of state.seats)seats.append(node('span',p.name+(p.bot?' · bot':p.ready?' · ready':'')+(p.connected?'':' · offline'),p.ready?'seat-ready':''));
   const cards=$('#roster');cards.replaceChildren();
   for(const c of roster){
-    const card=button('',()=>send({act:'choose',character:c.id}),state.seats.some(p=>p.id!==state.meId&&p.character===c.id));
+    const card=button('',()=>send({act:'choose',character:c.id}),state.seats.some(p=>!p.bot&&p.id!==state.meId&&p.character===c.id));
     const image=node('img');image.src=asset(`roster/${c.id}.webp`);image.alt='';image.loading='lazy';
     card.append(image,node('span',c.name));card.title=c.title;
     if(own?.character===c.id)card.classList.add('active');

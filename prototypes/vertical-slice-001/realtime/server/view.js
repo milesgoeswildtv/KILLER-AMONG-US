@@ -1,21 +1,10 @@
 import { ITEMS, ABILITIES, FINISHED_STATES, CIRCUITS } from '../shared/config.js';
-import { STATIC_TARGETS, GATES, distance, lineClear, roomAt, areaAt, circuit, fullPower, powered, protectedGenerator, roomOpen } from '../shared/world.js';
+import { STATIC_TARGETS, GATES, distance, lineClear, roomAt, areaAt, circuit, fullPower, powered, protectedGenerator, roomOpen, visibleTo as visible } from '../shared/world.js';
 import { publicLobby, gateControl, hatchAvailable, exitReady } from './match.js';
 
 const standing=p=>p.hp>0&&!FINISHED_STATES.includes(p.health);
 const equipped=(p,t)=>p.inventory.some(item=>item?.type===t);
 const floorPosition=p=>({x:p.x,z:p.z,floor:p.floor});
-function visible(s,viewer,entity){
-  if(viewer.floor!==entity.floor)return false;
-  const blinded=Boolean(viewer.status.BLINDED),d=distance(viewer,entity);
-  let range=s.lighting===3?s.rules.blackoutVisibility:viewer.floor==='B1'?s.rules.undergroundVisibility:s.rules.visibility;
-  if(blinded)range*=.5;
-  if(d>range){
-    const dx=entity.x-viewer.x,dz=entity.z-viewer.z;
-    if(blinded||!viewer.flash||d>s.rules.flashRange||Math.sin(viewer.aim)*dx+Math.cos(viewer.aim)*dz<.86*d)return false;
-  }
-  return lineClear(s,viewer,entity);
-}
 function presentedAction(s,p,own){
   const a=p.action;
   if(!a)return null;
