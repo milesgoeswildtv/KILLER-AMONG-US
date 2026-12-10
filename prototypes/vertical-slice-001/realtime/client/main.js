@@ -351,6 +351,7 @@ if(token)sync();
 
 function renderLobby(){
   const show=!state||['lobby','loading','finished'].includes(state.phase);
+  document.documentElement.classList.toggle('in-match',!show);
   $('#lobby').hidden=!show;
   $('#game').hidden=show;
   if(!show){renderedLobby='';return;}

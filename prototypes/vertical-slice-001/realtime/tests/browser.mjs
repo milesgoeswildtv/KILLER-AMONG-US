@@ -77,15 +77,27 @@ try{
   const sprint=await mobile.locator('#touch-sprint').boundingBox();
   const rotate=await mobile.getByRole('button',{name:'Rotate right'}).boundingBox();
   const cdp=await mobile.context().newCDPSession(mobile);
-  const j={x:stick.x+stick.width*.80,y:stick.y+stick.height*.5,id:1};
+  const j={x:stick.x+stick.width*.5,y:stick.y+stick.height*.5,id:1};
+  const dragged={...j,x:j.x+stick.width*.7,y:j.y-stick.height*.7};
   const s={x:sprint.x+sprint.width*.5,y:sprint.y+sprint.height*.5,id:2};
   const c={x:rotate.x+rotate.width*.5,y:rotate.y+rotate.height*.5,id:3};
+  const viewport=()=>mobile.evaluate(()=>[scrollX,scrollY,visualViewport.pageLeft,visualViewport.pageTop,visualViewport.scale]);
+  const startingViewport=await viewport();
+  await mobile.evaluate(()=>{
+    window.joystickMoves=[];
+    document.addEventListener('touchmove',event=>{
+      if(event.target.closest('#joystick'))window.joystickMoves.push(event.defaultPrevented);
+    },{passive:true});
+  });
   const before=await state(mobile);
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[j]});
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[j,s]});
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[j,s,c]});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[dragged,s,c]});
   await delay(600);
   await shot(mobile,'03-multitouch');
+  assert.deepEqual(await viewport(),startingViewport);
+  assert.ok((await mobile.evaluate(()=>window.joystickMoves)).includes(true),'Joystick must cancel native touch scrolling.');
   const moved=await state(mobile);
   assert.ok(Math.hypot(moved.me.x-before.me.x,moved.me.z-before.me.z)>.12);
   assert.ok(moved.me.stamina<before.me.stamina);
@@ -93,6 +105,8 @@ try{
   await delay(420);
   const released=await state(mobile);await delay(400);const stopped=await state(mobile);
   assert.ok(Math.hypot(stopped.me.x-released.me.x,stopped.me.z-released.me.z)<.16);
+  assert.equal(await mobile.locator('#stick').evaluate(element=>element.style.transform),'');
+  assert.equal(await mobile.locator('#touch-sprint').evaluate(element=>element.classList.contains('on')),false);
   const mobileMetrics=await metrics(mobile);
   await mobile.reload();
   await mobile.waitForFunction(()=>window.realtime?.state?.phase==='active');

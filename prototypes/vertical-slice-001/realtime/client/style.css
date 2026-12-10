@@ -12,6 +12,9 @@
 
 .lobby-tools{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem}
 #seated .buttons{flex-wrap:wrap}
+html.in-match,html.in-match body{overscroll-behavior:none}
+html.in-match body{position:fixed;inset:0;width:auto;height:auto}
+#world,#joystick,#touch-actions{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #graphics-message{position:absolute;z-index:10;left:50%;top:64px;transform:translateX(-50%);max-width:90vw;padding:.75rem;background:var(--glass);border:1px solid var(--line)}
 #metrics{pointer-events:none;max-width:calc(100vw - 2rem)}
 #metrics output{display:block;white-space:pre-line}
