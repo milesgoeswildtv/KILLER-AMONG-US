@@ -48,6 +48,15 @@ async function walk(client,goal){
 
 try{
   await mkdir(out,{recursive:true});
+  const fresh=await browser.newPage();
+  try{
+    await fresh.goto(root+'?dev=1');
+    await fresh.waitForFunction(()=>window.realtime?.stats.calls>0);
+    assert.equal(await fresh.evaluate(()=>window.realtime.state),null);
+    const create=fresh.getByRole('button',{name:'Create lobby'});
+    await create.click();
+    await fresh.getByRole('button',{name:'Fill with bots'}).waitFor();
+  }finally{await fresh.close();}
   const host=await request('create',{});
   clients.push(host,...await Promise.all(Array.from({length:5},()=>request('join',{code:host.state.code}))));
   assert.ok(clients.every(client=>!client.state.killer&&client.state.seats.every(seat=>!('role' in seat))));

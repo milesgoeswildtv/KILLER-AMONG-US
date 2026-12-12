@@ -638,7 +638,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     fxLight.visible=!!origin;
     if(origin){fxLight.position.set(origin.x,1.2,origin.z);fxLight.intensity=8+Math.sin(age*21)*2.3;}
     const effects=runFx(flameFx,origin,age,'flame')+runFx(smokeFx,origin,age,'smoke')+
-      runFx(sparkFx,working,working?.action?s.now-working.action.start:s.now%1,'spark');
+      runFx(sparkFx,working,working?(working.action?s.now-working.action.start:s.now%1):0,'spark');
     for(const [i,node] of pickups.entries()){
       const item=me&&s.items?.[i];node.visible=!!item;
       if(item){node.position.set(item.x,.18,item.z);node.rotation.y=s.now*.85;}
