@@ -1,3 +1,4 @@
+import { deliverProgressionEvent, lockdownProgressionEvents, progressionEndpoint, retryMs } from './server/network-progression.js';
 import { DurableObject } from 'cloudflare:workers';
 import { suspects } from './public/characters.js';
 import { makeBoard } from './server/board.js';
@@ -216,6 +217,8 @@ export class GameRoom extends DurableObject {
     this.boards = new Map();
     this.sql = ctx.storage.sql;
     this.sql.exec('CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
+    this.sql.exec('CREATE TABLE IF NOT EXISTS progression_presence (subject TEXT PRIMARY KEY, match_id TEXT NOT NULL, last_seen INTEGER NOT NULL)');
+    this.sql.exec('CREATE TABLE IF NOT EXISTS progression_outbox (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
   }
 
   read() {
@@ -223,12 +226,54 @@ export class GameRoom extends DurableObject {
     return row ? JSON.parse(row.data) : null;
   }
 
-  async save(record, previousAlarm, engine) {
-    this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)', JSON.stringify(record));
+  async schedule(record, engine, retryAt = Date.now() + retryMs) {
     const deadline = engine.alarmAt(record.state, engine.config);
-    // Alarm operations are enqueued before another RPC can enter this object.
-    if (deadline && deadline !== previousAlarm) await this.storage.setAlarm(deadline);
-    else if (!deadline && previousAlarm) await this.storage.deleteAlarm();
+    const pending = this.sql.exec('SELECT 1 FROM progression_outbox LIMIT 1').toArray().length;
+    const next = Math.min(deadline ?? Infinity, pending ? retryAt : Infinity);
+    if (Number.isFinite(next)) await this.storage.setAlarm(next);
+    else await this.storage.deleteAlarm();
+  }
+
+  async save(record, previousAlarm, engine) {
+    let queued = 0;
+    this.storage.transactionSync(() => {
+      const { state } = record;
+      if (!record.local && record.mode === 'lockdown-v3' && state.phase === 'finished' &&
+          record.progressionMatch !== state.matchId && progressionEndpoint(this.env)) {
+        const seen = new Map(this.sql.exec('SELECT subject,last_seen FROM progression_presence WHERE match_id=?', state.matchId)
+          .toArray().map(row => [row.subject, row.last_seen]));
+        const events = lockdownProgressionEvents(state, seen);
+        for (const entry of events) this.sql.exec('INSERT OR IGNORE INTO progression_outbox VALUES (?,?)', entry.id, JSON.stringify(entry));
+        queued = events.length;
+        record.progressionMatch = state.matchId;
+      }
+      if (state.matchId) this.sql.exec('DELETE FROM progression_presence WHERE match_id<>?', state.matchId);
+      this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)', JSON.stringify(record));
+    });
+    // Preserve gameplay deadlines when an outbox also needs an alarm.
+    if (queued || this.sql.exec('SELECT 1 FROM progression_outbox LIMIT 1').toArray().length) {
+      await this.schedule(record, engine, Date.now() + (queued ? 100 : retryMs));
+    } else {
+      const deadline = engine.alarmAt(record.state, engine.config);
+      if (deadline && deadline !== previousAlarm) await this.storage.setAlarm(deadline);
+      else if (!deadline && previousAlarm) await this.storage.deleteAlarm();
+    }
+  }
+
+  async flushProgression() {
+    const endpoint = progressionEndpoint(this.env);
+    const entries = this.sql.exec('SELECT id,data FROM progression_outbox LIMIT 32').toArray();
+    const results = await Promise.all(entries.map(async row => {
+      const entry = JSON.parse(row.data);
+      if (Date.now() - Date.parse(entry.occurred_at) >= 10 * 60_000) return [row.id, 'expired'];
+      if (!endpoint) return [row.id, 'retry'];
+      return [row.id, await deliverProgressionEvent(endpoint, this.env.NETWORK_PROGRESSION_ADAPTER_KEY, entry)];
+    }));
+    for (const [id, outcome] of results) {
+      if (outcome === 'retry') continue;
+      if (outcome !== 'delivered') console.warn('NetwØrk progression delivery', outcome);
+      this.sql.exec('DELETE FROM progression_outbox WHERE id=?', id);
+    }
   }
 
   boardFor(state, config) {
@@ -277,6 +322,14 @@ export class GameRoom extends DurableObject {
     const board = this.boardFor(state, config);
     const now = Date.now();
     const previousAlarm = engine.alarmAt(state, config);
+    if (!local && record.mode === 'lockdown-v3' && state.phase === 'playing' &&
+        state.players.some(player => !player.bot && player.subject === identity.subject) &&
+        progressionEndpoint(this.env)) {
+      this.sql.exec(`INSERT INTO progression_presence VALUES (?,?,?) ON CONFLICT(subject) DO UPDATE
+        SET match_id=excluded.match_id,last_seen=excluded.last_seen
+        WHERE excluded.match_id<>progression_presence.match_id OR excluded.last_seen>progression_presence.last_seen+1000`,
+      identity.subject, state.matchId, now);
+    }
     let changed = engine.advance(state, config, board, now);
     try {
       if (action === 'join') changed = joinMatch(state, identity, config.seats) || changed;
@@ -314,5 +367,12 @@ export class GameRoom extends DurableObject {
     const previousAlarm = engine.alarmAt(record.state, config);
     if (engine.advance(record.state, config, board, Date.now())) await this.save(record, previousAlarm, engine);
     else if (previousAlarm) await this.storage.setAlarm(previousAlarm);
+    if (this.sql.exec('SELECT 1 FROM progression_outbox LIMIT 1').toArray().length) {
+      // Schedule recovery before awaiting the NetwØrk call.
+      await this.schedule(record, engine);
+      await this.flushProgression();
+      const latest = this.read();
+      if (latest) await this.schedule(latest, matchEngine(latest, this.env));
+    }
   }
 }

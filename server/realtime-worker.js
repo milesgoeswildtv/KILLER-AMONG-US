@@ -5,6 +5,8 @@ import { addSeat, command, createRealtime, input, seat, tick } from '../prototyp
 import { view } from '../prototypes/vertical-slice-001/realtime/server/view.js';
 import { BLACKOUT_RULES } from '../prototypes/vertical-slice-001/realtime/shared/config.js';
 
+import { deliverProgressionEvent, outboxPrefix, progressionEndpoint, progressionEvents, retryMs } from './network-progression.js';
+
 const clock = () => Date.now() / 1000;
 const maxAge = 3600;
 const response = (data, status = 200) => ({ data, status });
@@ -34,20 +36,58 @@ export class RealtimeRoom extends DurableObject {
   }
 
   async #save() {
-    this.savedAt = this.record.state.now;
-    await this.storage.put('room', this.record);
+    const { state } = this.record;
+    this.savedAt = state.now;
+    if (state.phase !== 'finished' || this.record.progressionMatch === state.matchId) {
+      await this.storage.put('room', this.record);
+      return;
+    }
+    const record = { ...this.record, progressionMatch: state.matchId };
+    const events = progressionEndpoint(this.env) ? progressionEvents(state) : [];
+    // Persist the terminal checkpoint and its outbox in one storage transaction.
+    await this.storage.transaction(async transaction => {
+      await transaction.put('room', record);
+      for (const event of events) await transaction.put(outboxPrefix + event.id, event);
+      if (events.length) await transaction.setAlarm(Date.now() + 100);
+    });
+    if (this.record.state.matchId === state.matchId) this.record.progressionMatch = state.matchId;
+  }
+
+  async #schedule() {
+    const pending = await this.storage.list({ prefix: outboxPrefix, limit: 1 });
+    if (pending.size) await this.storage.setAlarm(Date.now() + retryMs);
+    else if (this.record) await this.storage.setAlarm(Math.ceil(expiry(this.record.state) * 1000));
+    else await this.storage.deleteAlarm();
   }
 
   async #remove() {
     this.record = undefined;
     this.syncWindows.clear();
-    await Promise.all([this.storage.delete('room'), this.storage.deleteAlarm()]);
+    await this.storage.delete('room');
+    await this.#schedule();
   }
 
-  alarm() {
-    if (!this.record) return;
-    const until = expiry(this.record.state);
-    return until <= clock() ? this.#remove() : this.storage.setAlarm(Math.ceil(until * 1000));
+  async alarm() {
+    const endpoint = progressionEndpoint(this.env);
+    const entries = await this.storage.list({ prefix: outboxPrefix, limit: 32 });
+    const remove = [];
+    if (endpoint) {
+      const results = await Promise.all([...entries].map(async ([id, event]) => [
+        id, await deliverProgressionEvent(endpoint, this.env.NETWORK_PROGRESSION_ADAPTER_KEY, event),
+      ]));
+      for (const [id, result] of results) {
+        if (result === 'retry') continue;
+        if (result !== 'delivered') console.warn('NetwØrk progression delivery', result);
+        remove.push(id);
+      }
+    } else {
+      for (const [id, event] of entries) {
+        if (Date.now() - Date.parse(event.occurred_at) >= 10 * 60_000) remove.push(id);
+      }
+    }
+    if (remove.length) await this.storage.delete(remove);
+    if (this.record && expiry(this.record.state) <= clock()) await this.#remove();
+    else await this.#schedule();
   }
 
   async create(code, identity) {
@@ -59,7 +99,8 @@ export class RealtimeRoom extends DurableObject {
     player.seenAt = now;
     const token = code + '.' + randomToken();
     this.record = { state, grants: new Map([[identity.subject, token]]) };
-    await Promise.all([this.#save(), this.storage.setAlarm(Math.ceil(expiry(state) * 1000))]);
+    await this.#save();
+    await this.#schedule();
     return response({ token, state: view(state, player) }, 201);
   }
 
@@ -107,7 +148,9 @@ export class RealtimeRoom extends DurableObject {
       return rejected('Too many requests. Try again shortly.', 429);
     }
     const before = checkpoint(state);
+    const phase = state.phase;
     this.#advance(state, grants, now);
+    if (phase !== 'finished' && state.phase === 'finished') await this.#save();
     if (state.phase === 'lobby' && !state.host) {
       await this.#remove();
       return rejected('Lobby code unavailable.', 404);
