@@ -1,4 +1,4 @@
-import { renderer } from './render.js';
+import { characterPortrait, frontEnd } from './after-dark/front.js';
 import { graphicsOptions, normalizePreset, PRESETS, renderClock } from './graphics.js';
 import { drawFrameGraph } from './diagnostics.js';
 import { enablePackagePreparation } from './package-preparation.js';
@@ -10,6 +10,7 @@ import { asset } from '../../src/assets.js';
 import { blocked, distance, stepSurface } from '../shared/world.js';
 import { TRAPS, RULES } from '../shared/config.js';
 import './style.css';
+import './after-dark/style.css';
 
 const $=selector=>document.querySelector(selector);
 const base=import.meta.env.BASE_URL;
@@ -21,13 +22,17 @@ const wallClock=()=>Date.now()/1000;
 const isDev=new URLSearchParams(location.search).get('dev')==='1';
 const cameraLab=isDev&&(import.meta.env.DEV||import.meta.env.VITE_LOCKDOWN_CAMERA_LAB==='1');
 let token=sessionStorage.getItem(tokenKey),state=null,roster=[],predict=null,view=null,sampleMetrics={};
-let account=null,lobbyAvailable=false;
+let account=null,lobbyAvailable=false,serviceConnected=false,joining=false,viewPromise;
 let submittedSkill=null;
 let queue=[],sending=false,failures=0,seq=0,clockOffset=0,noticeUntil=0;
 let predictionWorld,networkMs=null,graphicsLost=false,clientWorkMs=0;
 let lastHud=0,lastPhase=null,lastMatch=null,lastEvent=0,lastFoot=null,lastRoom=null,visiblePanel=null;
 let renderedLobby='';
-const prefs={quality:'auto',brightness:1,side:false,touch:'auto',keyboard:'wasd',deadzone:.13,...(JSON.parse(localStorage.getItem(preferenceKey)||'{}'))};
+const prefs={quality:'auto',brightness:1,side:false,touch:'auto',keyboard:'wasd',deadzone:.13,...readPreferences()};
+function readPreferences(){
+  try{return JSON.parse(localStorage.getItem(preferenceKey)||'{}')??{};}catch{return {};}
+}
+prefs.cinema={quality:'auto',animate:true,grain:true,effects:true,distortion:'subtle',motion:true,...prefs.cinema};
 prefs.quality=normalizePreset(prefs.quality);
 prefs.audio=audioOptions(prefs.audio);
 let framing=CAMERA_MAGNIFICATION;
@@ -50,8 +55,11 @@ const phaseTitle=node('strong'),phaseDetail=node('small');
 $('#phase').append(phaseTitle,phaseDetail);
 const fmt=t=>{const sec=Math.max(0,Math.ceil(t||0));return [Math.floor(sec/60),sec%60].map(x=>String(x).padStart(2,'0')).join(':');};
 function note(text){
-  hudStatus.textContent=text;noticeUntil=time()+3.2;
-  if(!state||state.phase==='lobby')$('#lobby-message').textContent=text;
+  if(state?.phase==='active'){hudStatus.textContent=text;noticeUntil=time()+3.2;}
+  else $('#lobby-message').textContent=text;
+}
+function packageNote(text){
+  $('#prepare-status').textContent=text;
 }
 function send(c){if(queue.length<9)queue.push(c);}
 function touchLayout(){
@@ -65,60 +73,76 @@ function showPanel(title){
 }
 function closePanel(){$('#panel').hidden=true;visiblePanel=null;input.clear();}
 $('#close-panel').onclick=closePanel;
-function modes(){
-  const area=showPanel('Settings');
+function modes(area=showPanel('Settings'),section='all'){
+  area.replaceChildren();
   function select(label,values,current,change){
     const field=node('label',label),list=node('select');
     for(const [value,text] of values){const option=node('option',text);option.value=value;list.append(option);}
     list.value=current;list.onchange=()=>{change(list.value);save();};field.append(list);area.append(field);
   }
   const apply=next=>{graphics=graphicsOptions(next);view?.settings(graphics);clock.reset();};
-  select('Graphics',[['auto','Auto'],['compatibility','Compatibility'],['performance','Performance'],
-    ['balanced','Balanced'],['ultra','Ultra'],['custom','Custom']],prefs.quality,v=>{
-    if(v==='custom'&&!prefs.custom){
-      const {preset,...choices}=graphics;prefs.custom=choices;
+  if(section==='all'||section==='display'){
+    select('Gameplay graphics',[['auto','Auto'],['compatibility','Compatibility'],['performance','Performance'],
+      ['balanced','Balanced'],['ultra','Ultra'],['custom','Custom']],prefs.quality,v=>{
+      if(v==='custom'&&!prefs.custom){
+        const {preset,...choices}=graphics;prefs.custom=choices;
+      }
+      prefs.quality=v;
+      apply({...((v==='custom')?prefs.custom:undefined),preset:v});
+      modes(area,section);
+      area.querySelector('select')?.focus();
+    });
+    if(prefs.quality==='custom'){
+      const choice=(title,key,values,numeric=false)=>{
+        if(!values.includes(graphics[key]))values=[graphics[key],...values];
+        select(title,values.map(value=>[String(value),String(value)]),String(graphics[key]),v=>{
+          prefs.custom={...prefs.custom,[key]:numeric?Number(v):v};
+          apply({...prefs.custom,preset:'custom'});
+        });
+      };
+      select('Frame cap',[[0,'Display refresh'],...[30,45,60,90,120,144,165,240].map(n=>[n,n+' FPS'])],
+        graphics.fps,v=>{prefs.custom={...prefs.custom,fps:Number(v)};apply({...prefs.custom,preset:'custom'});});
+      choice('Render scale','scale',[.5,.6,.7,.8,.9,1,1.15,1.25],true);
+      choice('Device pixel ratio cap','dpr',[.75,1,1.25,1.5,2,2.5,3],true);
+      choice('Shadows','shadow',['off','standard','high']);
+      choice('Reflections','reflections',['matte','standard','high']);
+      choice('Particle density','particles',['low','standard','high']);
+      choice('Environmental detail','detail',['reduced','high']);
+      choice('Textures','textures',['reduced','standard','compressed']);
     }
-    prefs.quality=v;
-    apply({...((v==='custom')?prefs.custom:undefined),preset:v});
-    modes();
-  });
-  if(prefs.quality==='custom'){
-    const choice=(title,key,values,numeric=false)=>{
-      if(!values.includes(graphics[key]))values=[graphics[key],...values];
-      select(title,values.map(value=>[String(value),String(value)]),String(graphics[key]),v=>{
-        prefs.custom={...prefs.custom,[key]:numeric?Number(v):v};
-        apply({...prefs.custom,preset:'custom'});
-      });
-    };
-    select('Frame cap',[[0,'Display refresh'],...[30,45,60,90,120,144,165,240].map(n=>[n,n+' FPS'])],
-      graphics.fps,v=>{prefs.custom={...prefs.custom,fps:Number(v)};apply({...prefs.custom,preset:'custom'});});
-    choice('Render scale','scale',[.5,.6,.7,.8,.9,1,1.15,1.25],true);
-    choice('Device pixel ratio cap','dpr',[.75,1,1.25,1.5,2,2.5,3],true);
-    choice('Shadows','shadow',['off','standard','high']);
-    choice('Reflections','reflections',['matte','standard','high']);
-    choice('Particle density','particles',['low','standard','high']);
-    choice('Environmental detail','detail',['reduced','high']);
-    choice('Textures','textures',['reduced','standard','compressed']);
+    const light=node('label','Display brightness');
+    const level=node('input');Object.assign(level,{type:'range',min:'.75',max:'1.25',step:'.05',value:prefs.brightness});
+    level.oninput=()=>{prefs.brightness=Number(level.value);view?.brightness(prefs.brightness);save();};light.append(level);area.append(light);
   }
-  select('Touch controls',[['auto','Automatic'],['on','Always show'],['off','Always hide']],prefs.touch,v=>{prefs.touch=v;touchLayout();});
-  select('Keyboard layout',[['wasd','WASD and arrows'],['zqsd','ZQSD and arrows']],prefs.keyboard,v=>{prefs.keyboard=v;input.setLayout(v);});
-  select('Joystick side',[['right','Right'],['left','Left']],prefs.side?'right':'left',v=>{prefs.side=v==='right';touchLayout();});
-  select('Joystick dead zone',[['0.08','Small'],['0.13','Standard'],['0.2','Large']],String(prefs.deadzone),v=>{input.analog.deadzone=Number(v);prefs.deadzone=Number(v);});
-  const light=node('label','Display brightness');
-  const level=node('input');Object.assign(level,{type:'range',min:'.75',max:'1.25',step:'.05',value:prefs.brightness});
-  level.oninput=()=>{prefs.brightness=Number(level.value);view?.brightness(prefs.brightness);save();};light.append(level);area.append(light);
-  area.append(button('Audio settings',audioSettings));
-  if(cameraLab)select('Camera comparison',CAMERA_COMPARISONS.map(value=>[value,value===1?'Baseline':'+'+Math.round((value-1)*100)+'%']),framing,
+  if(section==='all'||section==='controls'){
+    select('Touch controls',[['auto','Automatic'],['on','Always show'],['off','Always hide']],prefs.touch,v=>{prefs.touch=v;touchLayout();});
+    select('Keyboard layout',[['wasd','WASD and arrows'],['zqsd','ZQSD and arrows']],prefs.keyboard,v=>{prefs.keyboard=v;input.setLayout(v);});
+    select('Joystick side',[['right','Right'],['left','Left']],prefs.side?'right':'left',v=>{prefs.side=v==='right';touchLayout();});
+    select('Joystick dead zone',[['0.08','Small'],['0.13','Standard'],['0.2','Large']],String(prefs.deadzone),v=>{input.analog.deadzone=Number(v);prefs.deadzone=Number(v);});
+  }
+  if(section==='all')area.append(button('Audio settings',()=>audioSettings()));
+  if(section==='display'){
+    const change=(key,value)=>{prefs.cinema[key]=value;save();front.configure();};
+    select('Cinematic quality',[['auto','Automatic'],['light','Lightweight'],['full','Full']],prefs.cinema.quality,v=>change('quality',v));
+    select('Distortion intensity',[['off','Off'],['subtle','Subtle'],['full','Full']],prefs.cinema.distortion,v=>change('distortion',v));
+    for(const [id,title,negative] of [['animate','Background animation'],['grain','Film grain'],['effects','Reduced visual effects',true],['motion','Reduced motion',true]]){
+      const field=node('label',title),control=node('input');
+      control.type='checkbox';control.checked=negative?prefs.cinema[id]===false:prefs.cinema[id]!==false;
+      control.onchange=()=>change(id,negative?!control.checked:control.checked);
+      field.append(control);area.append(field);
+    }
+  }
+  if(cameraLab&&section!=='controls')select('Camera comparison',CAMERA_COMPARISONS.map(value=>[value,value===1?'Baseline':'+'+Math.round((value-1)*100)+'%']),framing,
     value=>setFraming(Number(value)));
-  if(isDev)area.append(button('Performance overlay',toggleMetrics));
+  if(isDev&&section==='all')area.append(button('Performance overlay',toggleMetrics));
 }
 function setFraming(value){
   if(!cameraLab||!CAMERA_COMPARISONS.includes(value))return framing;
   framing=value;view?.framing(value);
   return framing;
 }
-function audioSettings(){
-  const area=showPanel('Audio');
+function audioSettings(area=showPanel('Audio'),menu=false){
+  area.replaceChildren();
   const change=(next)=>{
     prefs.audio=audioOptions({...prefs.audio,...next});
     audio.apply(prefs.audio);save();
@@ -146,7 +170,8 @@ function audioSettings(){
     const option=node('option',String(count));option.value=count;limit.append(option);
   }
   limit.value=prefs.audio.voices;limit.onchange=()=>change({voices:Number(limit.value)});voices.append(limit);
-  area.append(voices,button('Back to settings',modes));
+  area.append(voices);
+  if(!menu)area.append(button('Back to settings',()=>modes()));
 }
 function objectives(){
   const me=state?.me;if(!me?.inventory)return;
@@ -216,7 +241,7 @@ function primary(){
 }
 function dispatch(action){
   void audio.unlock();
-  if(action==='settings'){if(visiblePanel)closePanel();else modes();return;}
+  if(action==='settings'){if(state?.phase==='active'){if(visiblePanel)closePanel();else modes();}return;}
   if(action==='diagnostics'&&isDev){toggleMetrics();return;}
   if(action==='objectives'){if(visiblePanel)closePanel();else objectives();return;}
   if(action==='utility'){if(visiblePanel)closePanel();else equipment();return;}
@@ -259,7 +284,7 @@ for(const exit of document.querySelectorAll('[data-leave]'))exit.onclick=async()
   try{
     await request('leave',{});
     token=null;state=null;predict=null;queue=[];renderedLobby='';
-    sessionStorage.removeItem(tokenKey);$('#lobby-message').textContent='';
+    sessionStorage.removeItem(tokenKey);front.sync(null);scheduleDisplay(false);$('#lobby-message').textContent='';
   }catch(error){note(error.message);}
 };
 $('#copy-code').onclick=async()=>{try{await navigator.clipboard.writeText(state.code);note('Lobby code copied');}catch{note(state.code);}};
@@ -274,32 +299,53 @@ async function request(endpoint,data){
 }
 async function join(event,create){
   event.preventDefault();
-  if(token)return;
-  const code=codeInput.value;
+  if(token||joining||!lobbyAvailable)return;
+  const code=codeInput.value.trim().toUpperCase();
+  if(!create&&!/^[A-HJ-NP-Z2-9]{6}$/.test(code)){
+    note('Enter a six-character lobby code.');codeInput.focus();return;
+  }
+  joining=true;front.access(lobbyAvailable,serviceConnected,joining);
+  note(create?'Creating private lobby…':'Connecting to private lobby…');
   void audio.unlock();
   try{
     const next=await request(create?'create':'join',create?{}:{code});
-    token=next.token;sessionStorage.setItem(tokenKey,token);applyState(next.state);sync();
-  }catch(error){note(error.message);}
+    token=next.token;sessionStorage.setItem(tokenKey,token);$('#lobby-message').textContent='';applyState(next.state);sync();
+  }catch(error){note(error.message||'Could not connect to the lobby. Try again.');}
+  finally{joining=false;front.access(lobbyAvailable,serviceConnected,joining);}
 }
 $('#join-form').onsubmit=e=>join(e,false);
 $('#create').onclick=e=>join(e,true);
 const params=new URLSearchParams(location.search);
 if(params.has('code'))codeInput.value=params.get('code').slice(0,6).toUpperCase();
-$('#connection').textContent='PRIVATE SIX-SEAT PLAYTEST';
+const front=frontEnd({
+  preferences:()=>prefs.cinema,
+  openSettings:(tab,area)=>tab==='audio'?audioSettings(area,true):modes(area,tab),
+  menuAudio:(active,scene)=>audio.setMenu(active,scene?.audio),
+  menuCue:()=>{void audio.unlock().then(()=>audio.menuCue());},
+  deepLink:params.has('code'),
+});
 async function loadRoster(){
+  $('#connection').textContent='Connecting to the match service…';
   try{
     const reply=await fetch(api('roster'),{cache:'no-store'});
     if(!reply.ok)throw new Error('Match service unavailable');
     const result=await reply.json();
-    roster=result.roster;account=result.auth??null;
+    roster=result.roster;account=result.auth??null;serviceConnected=true;
+    front.roster(roster);
+    renderedLobby='';
+    if(state)renderLobby();
     lobbyAvailable=result.localPreview===true||!!account?.player;
     const signIn=$('#sign-in');
     signIn.textContent=account?.local?'Enter local playtest':'Sign in with CrashØut NetwØrk';
     signIn.disabled=!!account&&!account.local&&!account.networkAvailable;
-    $('#connection').textContent=result.preview?'ACCELERATED TEST TIMING':'PRIVATE SIX-SEAT PLAYTEST';
-  }catch{note('Match service unavailable');}
+    $('#connection').textContent=result.preview?'Local playtest · accelerated timing':result.localPreview?'Local playtest · standard timing':lobbyAvailable?'CrashØut NetwØrk · connected':'CrashØut NetwØrk · sign-in required';
+    front.access(lobbyAvailable,serviceConnected);
+  }catch{
+    serviceConnected=false;lobbyAvailable=false;front.access(false,false);
+    $('#connection').textContent='Match service unavailable';note('Could not connect to the match service. Try again.');
+  }
 }
+$('#ad-retry').onclick=()=>{void loadRoster();};
 $('#sign-in').onclick=async()=>{
   if(account?.local){
     try{
@@ -315,21 +361,31 @@ $('#sign-in').onclick=async()=>{
   if(/^[A-HJ-NP-Z2-9]{6}$/.test(code))signIn.searchParams.set('lobby',code);
   location.assign(signIn);
 };
-await loadRoster();
-if(params.has('network'))note(params.get('network')==='cancelled'?'Sign-in cancelled.':'Sign-in could not finish. Please try again.');
+void loadRoster().then(()=>{
+  if(params.has('network'))note(params.get('network')==='cancelled'?'Sign-in cancelled.':'Sign-in could not finish. Please try again.');
+});
 function toggleMetrics(){
   const display=$('#metrics');display.hidden=!display.hidden;
   view?.diagnostics(!display.hidden);
 }
-enablePackagePreparation($('#prepare-files'),base,()=>state?.phase==='active',note,()=>view?.prepare?.());
-renderer($('#world'),{initial:graphics,onContextChange:status=>{
-  graphicsLost=status==='lost';
-  input.clear();clock.reset();
-  const message=$('#graphics-message');
-  message.hidden=!graphicsLost;
-  message.textContent=graphicsLost?'Graphics paused while the context recovers. Your match connection is still active.':'';
-}}).then(result=>{view=result;view.settings(graphics);view.framing(framing);view.brightness(prefs.brightness);view.diagnostics(isDev&&!$('#metrics').hidden);})
-  .catch(error=>{console.error(error);note('3D renderer could not start. WebGL 2 is required.');});
+enablePackagePreparation($('#prepare-files'),base,()=>state?.phase==='active',packageNote,()=>view?.prepare?.());
+function initView(){
+  if(viewPromise)return;
+  viewPromise=import('./render.js').then(({renderer})=>renderer($('#world'),{initial:graphics,onContextChange:status=>{
+    graphicsLost=status==='lost';
+    input.clear();clock.reset();
+    const message=$('#graphics-message');
+    message.hidden=!graphicsLost;
+    message.textContent=graphicsLost?'Graphics paused while the context recovers. Your match connection is still active.':'';
+  }})).then(result=>{
+    view=result;view.settings(graphics);view.framing(framing);view.brightness(prefs.brightness);
+    view.diagnostics(isDev&&!$('#metrics').hidden);clock.reset();
+  }).catch(error=>{
+    viewPromise=null;
+    console.error(error);
+    note('3D renderer could not start. WebGL 2 is required.');
+  });
+}
 function applyState(next,notice){
   if(!next)return;
   const before=state;
@@ -345,6 +401,10 @@ function applyState(next,notice){
   if(next.phase==='loading'&&!next.blackout)note(`Private assignment · ${next.role}`);
   if(next.phase==='active'&&before?.phase!=='active')view?.resetTiming();
   state=next;clockOffset=next.now-wallClock();
+  front.sync(next.phase);
+  if(next.phase!=='active')renderLobby();
+  scheduleDisplay(next.phase==='active');
+  if(next.phase==='loading'||next.phase==='active'&&before?.phase!=='active')initView();
   predictionWorld=next.phase==='active'&&next.generators?{
     rules:{radius:RULES.radius,repair:1,blackout:next.blackout},gates:Object.fromEntries(next.gates.map(g=>[g.id,g])),
     generators:Object.fromEntries(Object.entries(next.generators).map(([id,g])=>[id,{progress:g.online?1:0}])),
@@ -389,7 +449,7 @@ async function sync(){
   }catch(error){
     failures++;
     if(error.status===401||error.status===404){
-      token=null;sessionStorage.removeItem(tokenKey);state=null;predict=null;queue=[];
+      token=null;sessionStorage.removeItem(tokenKey);state=null;predict=null;queue=[];front.sync(null);scheduleDisplay(false);
       note('Match session ended. Join a new lobby.');
       if(account)void loadRoster();
     }
@@ -402,23 +462,15 @@ async function sync(){
 if(token)sync();
 
 function renderLobby(){
-  const show=!state||['lobby','loading','finished'].includes(state.phase);
-  document.documentElement.classList.toggle('in-match',!show);
-  $('#lobby').hidden=!show;
-  $('#game').hidden=show;
-  if(!show){renderedLobby='';return;}
-  $('#join-form').hidden=!!state||!lobbyAvailable;
-  $('#account').hidden=!!state||!account||lobbyAvailable;
-  $('#seated').hidden=state?.phase!=='lobby';
-  $('#results').hidden=state?.phase!=='finished';
+  if(!state||state.phase==='active'){renderedLobby='';return;}
   const reveal=$('#role-reveal');
   reveal.hidden=state?.phase!=='loading'||!state.blackout;
   if(state?.phase==='loading'){
     const begins=fmt(state.startAt-(wallClock()+clockOffset));
     if(state.blackout){
       reveal.textContent=state.role==='Killer'?'YOU ARE THE KILLER':`YOU ARE A SURVIVOR · KILLER IS ${subject(state.killer.character).name.toUpperCase()}`;
-      $('#lobby-message').textContent=`Starting in ${begins}`;
-    }else $('#lobby-message').textContent=`Private assignment · ${state.role} · starting in ${begins}`;
+      labelText($('#lobby-message'),`Starting in ${begins}`);
+    }else labelText($('#lobby-message'),`Private assignment · ${state.role} · starting in ${begins}`);
     return;
   }
   if(!state)return;
@@ -444,7 +496,7 @@ function renderLobby(){
   const cards=$('#roster');cards.replaceChildren();
   for(const c of roster){
     const card=button('',()=>send({act:'choose',character:c.id}),state.seats.some(p=>!p.bot&&p.id!==state.meId&&p.character===c.id));
-    const image=node('img');image.src=asset(`roster/${c.id}.webp`);image.alt='';image.loading='lazy';
+    const image=node('img');image.src=characterPortrait(c.id)??asset(`roster/${c.id}.webp`);image.alt='';image.loading='lazy';
     card.append(image,node('span',c.name));card.title=c.title;
     if(own?.character===c.id)card.classList.add('active');
     cards.append(card);
@@ -556,7 +608,24 @@ function renderGame(){
     $('#progress').style.transform=`scaleX(${me.action?.progress??elapsed})`;
   }
 }
-let previous=performance.now();
+let previous=performance.now(),frameId=0,menuTimer;
+function maintainMenu(){
+  if(state?.phase==='loading')renderLobby();
+  if(!document.hidden)audio.update(state,0,null,visiblePanel);
+}
+function scheduleDisplay(active){
+  if(active){
+    clearInterval(menuTimer);menuTimer=undefined;
+    if(!frameId){
+      previous=performance.now();
+      frameId=requestAnimationFrame(loop);
+    }
+  }else{
+    if(frameId)cancelAnimationFrame(frameId);
+    frameId=0;
+    if(!menuTimer)menuTimer=setInterval(maintainMenu,135);
+  }
+}
 function loop(ms){
   const started=performance.now();
   const dt=Math.min(.12,(ms-previous)/1000);previous=ms;
@@ -586,7 +655,7 @@ function loop(ms){
   const predictedAt=performance.now();
   const elapsed=clock.next(ms,graphics.fps);
   let renderMs=0;
-  if(view&&!document.hidden&&elapsed!==null){
+  if(view&&state?.phase==='active'&&!document.hidden&&elapsed!==null){
     const began=performance.now();
     sampleMetrics=view.render(state,predict,Math.min(.12,elapsed/1000));
     renderSkill();
@@ -613,10 +682,10 @@ function loop(ms){
   }
   const remaining=performance.now()-predictedAt-renderMs;
   clientWorkMs=clientWorkMs*.92+((predictedAt-started)+remaining)*.08;
-  requestAnimationFrame(loop);
+  frameId=requestAnimationFrame(loop);
 }
 document.addEventListener('visibilitychange',()=>{previous=performance.now();clock.reset();view?.resetTiming();});
-requestAnimationFrame(loop);
+scheduleDisplay(false);
 if(isDev){
   const report=()=>({measuredAt:new Date().toISOString(),browser:navigator.userAgent,
     displayMode:matchMedia('(display-mode: standalone)').matches?'standalone':'browser',

@@ -51,10 +51,11 @@ try{
   const fresh=await browser.newPage();
   try{
     await fresh.goto(root+'?dev=1');
-    await fresh.waitForFunction(()=>window.realtime?.stats.calls>0);
+    await fresh.waitForSelector('#archive-frames .archive-media');
+    assert.equal(await fresh.locator('#world canvas').count(),0);
     assert.equal(await fresh.evaluate(()=>window.realtime.state),null);
-    const create=fresh.getByRole('button',{name:'Create lobby'});
-    await create.click();
+    await fresh.locator('#ad-home [data-screen-target=create]').click();
+    await fresh.locator('#create').click();
     await fresh.getByRole('button',{name:'Fill with bots'}).waitFor();
   }finally{await fresh.close();}
   const host=await request('create',{});

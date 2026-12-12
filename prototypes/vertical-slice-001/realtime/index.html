@@ -1,27 +1,60 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101314"><link rel="manifest" href="./lockdown.webmanifest"><link rel="icon" href="./assets/lockdown-icon-192.png" type="image/png"><title>LØCKDØWN · FULL TILT HQ</title></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101314"><link rel="manifest" href="./lockdown.webmanifest"><link rel="icon" href="./assets/lockdown-icon-192.png" type="image/png"><title>KILLEЯ AMØNG US · AFTER DARK</title></head>
 <body>
 <main id="app">
+  <noscript><p class="ad-no-script">Enable JavaScript to enter Killeя Amøng Us.</p></noscript>
   <div id="world"></div>
   <div class="vignette"></div>
-  <section id="lobby" class="lobby">
-    <header><div class="mark">Ø</div><div><p>KILLEЯ AMØNG US</p><h1>LØCKDØWN</h1></div></header>
-    <div class="lobby-info"><span>FULL TILT HQ</span><span id="connection">Starting…</span></div>
-    <div id="account" hidden><button id="sign-in" type="button">Sign in with CrashØut NetwØrk</button></div>
-    <form id="join-form" hidden>
-      <label>Private lobby code <input id="code" maxlength="6" autocomplete="off" placeholder="ABC234"></label>
-      <div class="buttons"><button id="create" type="button">Create lobby</button><button type="submit">Join lobby</button></div>
-    </form>
-    <section id="seated" hidden>
-      <div class="lobby-code"><span>PRIVATE LOBBY</span><b id="current-code"></b><button id="copy-code">Copy code</button></div>
-      <div id="seats"></div>
-      <div id="roster"></div>
-      <div class="buttons"><button id="ready">Ready</button><button id="start" hidden>Start match</button><button id="fill-bots" hidden>Fill with bots</button><button id="remove-bots" hidden>Remove bots</button><button data-leave>Leave lobby</button></div>
-    </section>
-    <section id="results" hidden><h2>Match results</h2><div id="results-list"></div><button id="return">Return to lobby</button> <button data-leave>Leave match</button></section>
-    <div class="lobby-tools"><button type="button" data-act="settings">Settings</button><button type="button" id="prepare-files" hidden>Prepare game files</button></div>
-    <p id="lobby-message" role="status"></p>
-    <strong id="role-reveal" role="status" hidden></strong>
+  <section id="lobby" class="after-dark" data-screen="home" data-boot aria-label="After Dark">
+    <div class="archive" aria-hidden="true"><div id="archive-frames"></div><div class="archive-shade"></div></div>
+    <button id="skip-intro" class="ad-text" type="button" hidden>Skip intro <span aria-hidden="true">↵</span></button>
+    <header class="ad-header">
+      <h1 id="ad-title" class="wordmark" aria-label="Killeя Amøng Us"><span>KILLEЯ</span><span>AMØNG US</span></h1>
+      <span class="ad-edition">AFTER DARK</span>
+      <button id="ad-back" type="button" class="ad-text" hidden><span aria-hidden="true">←</span> <span id="ad-back-label">Home</span></button>
+    </header>
+    <div class="ad-body">
+      <nav id="ad-home" aria-label="Main menu">
+        <button type="button" data-screen-target="create">CREATE LOBBY <span aria-hidden="true">↗</span></button>
+        <button type="button" data-screen-target="join">JOIN LOBBY <span aria-hidden="true">↗</span></button>
+        <button type="button" data-screen-target="roster">THE SHIT LIST <span aria-hidden="true">↗</span></button>
+        <button type="button" data-screen-target="settings">SETTINGS <span aria-hidden="true">↗</span></button>
+      </nav>
+      <section id="ad-access" class="ad-sheet" hidden>
+        <h2 id="ad-access-title" tabindex="-1"></h2>
+        <div id="account" hidden><p>Use your CrashØut NetwØrk identity to enter.</p><button id="sign-in" type="button">Sign in with CrashØut NetwØrk</button></div>
+        <div id="create-form" hidden><p>Open a private six-seat lobby. Share its code to bring in other players.</p><button id="create" type="button">Create lobby</button></div>
+        <form id="join-form" hidden novalidate>
+          <label for="code">Private lobby code</label>
+          <input id="code" maxlength="6" minlength="6" autocomplete="off" inputmode="text" autocapitalize="characters" spellcheck="false" placeholder="ABC234">
+          <button type="submit">Join lobby</button>
+        </form>
+        <button id="ad-retry" class="ad-text" type="button" hidden>Retry connection</button>
+      </section>
+      <section id="ad-roster" class="ad-sheet" hidden><h2 tabindex="-1">The Shit List</h2><div id="ad-cast"></div></section>
+      <section id="ad-profile" class="ad-sheet" hidden></section>
+      <section id="ad-settings" class="ad-sheet" hidden>
+        <h2 tabindex="-1">Settings</h2>
+        <nav id="ad-settings-nav" aria-label="Settings sections"></nav>
+        <div id="ad-setting-area"></div>
+        <div id="ad-files" hidden>
+          <p>Verify and cache the game package on this device for a faster match load.</p>
+          <button type="button" id="prepare-files" hidden>Prepare game files</button>
+          <p id="prepare-status" role="status"></p>
+        </div>
+      </section>
+      <section id="seated" class="ad-sheet" hidden>
+        <div class="lobby-code"><span>PRIVATE LOBBY</span><b id="current-code"></b><button id="copy-code">Copy code</button></div>
+        <div id="seats"></div>
+        <h2 tabindex="-1">Choose your character</h2>
+        <div id="roster"></div>
+        <div class="buttons"><button id="ready">Ready</button><button id="start" hidden>Start match</button><button id="fill-bots" hidden>Fill with bots</button><button id="remove-bots" hidden>Remove bots</button><button data-leave>Leave lobby</button><button data-screen-target="settings">Settings</button></div>
+      </section>
+      <section id="results" class="ad-sheet" hidden><h2 tabindex="-1">Match results</h2><div id="results-list"></div><button id="return">Return to lobby</button> <button data-leave>Leave match</button></section>
+      <section id="ad-loading" class="ad-sheet" hidden><h2 tabindex="-1">Entering Full Tilt HQ</h2><strong id="role-reveal" role="status" hidden></strong></section>
+      <p id="lobby-message" role="status"></p>
+    </div>
+    <footer class="ad-footer"><span id="connection" role="status">Connecting to the match service…</span><span id="archive-caption" aria-hidden="true"></span></footer>
   </section>
   <section id="game" hidden>
     <header id="match-header"><div class="identity"><b>FULL TILT HQ</b><small id="floor"></small></div><div id="phase"></div><div class="buttons"><button data-act="objectives" aria-label="Objectives and intelligence">Intel</button><button data-act="settings" aria-label="Settings">⚙</button></div></header>

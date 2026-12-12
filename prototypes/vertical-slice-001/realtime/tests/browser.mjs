@@ -38,11 +38,13 @@ const metrics=async page=>page.evaluate(async ()=>{
 let interval;
 try{
   await Promise.all([desktop.goto(url),mobile.goto(url)]);
+  await desktop.locator('#ad-home [data-screen-target=create]').click();
   await desktop.locator('#create').click();
   await desktop.waitForFunction(()=>window.realtime?.state?.code);
   const {code}=await state(desktop);
+  await mobile.locator('#ad-home [data-screen-target=join]').click();
   await mobile.locator('#code').fill(code);
-  await mobile.getByRole('button',{name:'Join lobby'}).click();
+  await mobile.locator('#join-form button').click();
   await mobile.waitForFunction(()=>window.realtime?.state?.code);
   const guests=await Promise.all(Array.from({length:4},()=>client('join',{code})));
   assert.ok(guests.every(c=>c.token));

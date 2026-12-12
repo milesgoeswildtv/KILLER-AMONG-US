@@ -30,7 +30,7 @@ export function audioOptions(value={}){
 export function makeAudio(initial){
   let options=audioOptions(initial),ctx,master,limiter,wet,echo,dampener,monitor,duckGain,scoreAt,duckUntil=0;
   let listener=null,yaw=0,geometry=null,state,previous,nextTexture=0,lastFootSurface='',foot=0,generation=0,pending=0,lastMixMs=0;
-  let nextParanoia=0;
+  let nextParanoia=0,menuActive=false,menuLayer=null,nextMenuAccent=0;
   let pcmBytes=0,peakBytes=0,mixTotal=0,mixes=0,voicesPeak=0,loads=0,loadMs=0;
   const buses={},buffers=new Map(),loops=new Map(),voices=[],watched=new Map();
   const supported=document.createElement('audio');
@@ -266,6 +266,25 @@ export function makeAudio(initial){
     loop(generateId('motor',id),'generator_motor','machinery',generator.online?(blackout?.27:.73):0,at);
     loop(generateId('repair',id),'immersion/repair_loop','machinery',repairing?.40:0,at);
   }
+  function setMenu(active, layer){
+    if(menuActive===active&&menuLayer===layer)return;
+    menuActive=active;menuLayer=layer;
+    if(active)nextMenuAccent=(ctx?.currentTime??0)+12;
+  }
+  function menuCue(){
+    if(menuActive)void play('immersion/relay','interface',.095,null,1.22,false,false);
+  }
+  function menuMix(now){
+    loop('menu:air','ventilation','ambience',menuActive?.14:0);
+    loop('menu:electric','electrical_hum','ambience',menuActive?.07:0);
+    loop('menu:surveillance','ventilation','ambience',menuActive&&menuLayer==='ventilation'?.055:0);
+    loop('menu:blackout','electrical_hum','machinery',menuActive&&menuLayer==='electrical_hum'?.055:0);
+    if(menuActive&&now>=nextMenuAccent){
+      nextMenuAccent=now+17+Math.random()*25;
+      const accent=Math.random()<.5?'distant_metal_clank':'immersion/relay';
+      void play(accent,'ambience',.07,null,.83+Math.random()*.22,false,false);
+    }
+  }
   function update(next,heading,world,panel){
     state=next;listener=next?.me?.inventory?next.me:null;yaw=heading;geometry=world;
     if(ctx?.state!=='running'||document.hidden)return;
@@ -276,6 +295,7 @@ export function makeAudio(initial){
       void play('immersion/paranoia','interface',.37,null,1,true,false);
     }
     if(duckUntil&&now>=duckUntil){duckUntil=0;smooth(duckGain.gain,1,.55);}
+    menuMix(now);
     const mix=scoreLevels(state,panel);
     STEMS.forEach((id,i)=>loop(generateId('score',id),'immersion/stem_'+id,'music',mix[i],null,true));
     const profile=acousticProfile(listener,state);
@@ -302,7 +322,7 @@ export function makeAudio(initial){
       loop('breathing','immersion/strain_loop','character',listener.hp===1?.16:listener.health==='DOWN'?.24:0);
     }
     for(const [id,entry] of loops){
-      if(!profile&&!id.startsWith('score:')&&entry.off===null)loop(id,'','ambience',0);
+      if(!profile&&!id.startsWith('score:')&&!id.startsWith('menu:')&&entry.off===null)loop(id,'','ambience',0);
       if(entry.off!==null&&entry.off<=now){dispose(entry);loops.delete(id);}
     }
     previous=profile;
@@ -317,9 +337,9 @@ export function makeAudio(initial){
       void ctx.suspend().catch(()=>{});
     }else void unlock();
   });
-  return {unlock,apply,update,event,own,footstep,
+  return {unlock,apply,update,event,own,footstep,setMenu,menuCue,
     get options(){return options;},
-    stats(){return {context:ctx?.state??'locked',loops:loops.size,voices:voices.filter(voice=>voice.source).length,voicesPeak,
+    stats(){return {context:ctx?.state??'locked',menuActive,menuLoops:[...loops.keys()].filter(id=>id.startsWith('menu:')).length,loops:loops.size,voices:voices.filter(voice=>voice.source).length,voicesPeak,
       pending,decodedBytes:pcmBytes,peakDecodedBytes:peakBytes,decodedBuffers:loads,meanLoadAndDecodeMs:loadMs/Math.max(1,loads),
       mixSamples:mixes,meanMixMs:mixTotal/Math.max(1,mixes),lastMixMs};},
     captureAudio(){

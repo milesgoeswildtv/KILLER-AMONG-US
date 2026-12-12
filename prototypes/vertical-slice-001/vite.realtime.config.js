@@ -17,7 +17,7 @@ function gamePackage(){
       await copyFile(source,join(transcoder,file));
     }
     const files=await readdir(join(out,'assets'),{recursive:true,withFileTypes:true});
-    const paths=files.filter(f=>f.isFile()&&/\.(?:js|css|glb|ogg|m4a|webp|png|ktx2|wasm)$/.test(f.name))
+    const paths=files.filter(f=>f.isFile()&&/\.(?:js|css|glb|ogg|m4a|webp|avif|png|mp4|webm|ktx2|wasm)$/.test(f.name))
       .map(f=>join(f.parentPath,f.name).slice(out.length+1).split(sep).join('/'));
     paths.push('lockdown.webmanifest');
     paths.sort();
