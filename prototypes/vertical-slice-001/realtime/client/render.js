@@ -9,6 +9,8 @@ import { frameMeter, webglTimers } from './diagnostics.js';
 import { buildRegions, wallInstances } from './region.js';
 import { CAMERA_ELEVATION, CAMERA_MAGNIFICATION, CAMERA_COMPARISONS, cameraBounds } from './camera.js';
 import { blackoutLighting } from './blackout-light.js';
+import { flashlightHaze, workshopArt, workshopDust, workshopSurface } from './workshop.js';
+import { cinematicGrade } from './grade.js';
 
 const palettes={
   vault:[0x33403f,0x485758],control:[0x29383b,0x416566],high:[0x302528,0x6e303a],
@@ -76,7 +78,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   webgl.domElement.addEventListener('webglcontextrestored',()=>{
     lost=false;meter.reset();onContextChange?.('restored');
   });
-  const loader=new T.TextureLoader();
+  const loader=new T.TextureLoader(),grade=cinematicGrade(webgl);
   const marble=loader.load(asset('hq-marble.webp'));marble.wrapS=marble.wrapT=T.RepeatWrapping;marble.colorSpace=T.SRGBColorSpace;
   const scheme={
     floor:material(0x817c76,{map:marble,shininess:34,specular:0x282522}),
@@ -107,13 +109,15 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   function piece(floor,mat,x,y,z,w,h,d,shape=unit,detail=false,casts=false){
     regionIndex.piece(chunk(floor,x,z),mat,shape,[x,y,z,w,h,d,0],{detail,casts});
   }
+  const workshop=workshopArt({loader,sectorLight,regionIndex,mesh,webgl});
   const staticDoors=[];
   const locationProps=[];
   for(const [floor,data] of Object.entries(FLOORS)){
     for(const r of data.tiles){
       const x=(r.x1+r.x2)/2,z=(r.z1+r.z2)/2;
       const paint=floor==='B1'?scheme.below:roomPaint[roomAt(floor,x,z)]?.floor??scheme.floor;
-      regionIndex.slab(chunk(floor,x,z),paint,r);
+      const ref=floor==='L0'&&workshopSurface(x,z);
+      regionIndex.slab(chunk(floor,x,z),ref?workshop.paints[ref==='shop'?'floor':'link']:paint,r);
     }
     for(const wall of data.walls){
       const aligned=wall.axis==='x',length=wall.to-wall.from,center=(wall.from+wall.to)/2;
@@ -121,13 +125,15 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       const w=aligned?length:.19,d=aligned?.19:length;
       const parent=chunk(floor,x,z);
       const edge=new T.Group();edge.visible=false;parent.group.add(edge);
-      const wallMat=floor==='B1'?scheme.tunnelWall:scheme.wall;
+      const style=floor==='L0'&&workshopSurface(x,z);
+      const wallMat=style?workshop.paints[style==='shop'?'wall':'linkWall']:floor==='B1'?scheme.tunnelWall:scheme.wall;
       const panelMesh=mesh(edge,unit,wallMat,x,h/2,z,w-.002,h,d-.002);
       const trimMesh=mesh(edge,unit,scheme.trim,x,.34,z,w+.034,.08,d+.034);
-      parent.walls.push({edge,meshes:[panelMesh,trimMesh],base:[wallMat,scheme.trim],alpha:1,parent,
+      const cladding=style?workshop.decorateWall(wall,edge,style):null;
+      parent.walls.push({edge,cladding,meshes:[panelMesh,trimMesh],base:[wallMat,scheme.trim],alpha:1,parent,
         panel:[x,h/2,z,w-.002,h,d-.002,0],trim:[x,.34,z,w+.034,.08,d+.034,0],
         box:new T.Box3(new T.Vector3(x-w/2,0,z-d/2),new T.Vector3(x+w/2,h,z+d/2))});
-      if(length>1.4){
+      if(!style&&length>1.4){
         const faceOffset=aligned?.13:0;
         piece(floor,floor==='B1'?scheme.metal:scheme.black,x,h-.35,z+faceOffset,aligned?length:.12,.075,aligned?.065:length,unit,true);
         if(floor==='B1'){
@@ -147,11 +153,16 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     for(const [x,z] of room.entries){
       const sideX=Math.abs(x-b.x1)<.01||Math.abs(x-b.x2)<.01;
       const nearMin=sideX?x===b.x1:z===b.z1;
-      const parent=chunk('L0',x,z).group;
+      const region=chunk('L0',x,z);
+      const parent=region.group;
       const door=new T.Group();door.position.set(x,0,z);door.rotation.y=sideX?Math.PI*.5:0;
       parent.add(door);
-      for(const edge of [-1,1])mesh(door,unit,scheme.trim,edge*1.03,1.45,0,.13,2.9,.24);
-      mesh(door,unit,scheme.trim,0,2.85,0,2.18,.17,.24);
+      const jamb=room.id==='workshop'?workshop.paints.steel:scheme.trim;
+      for(const edge of [-1,1]){
+        mesh(door,unit,jamb,edge*1.03,1.45,0,.13,2.9,.24);
+        if(room.id==='workshop')mesh(door,unit,workshop.paints.oxide,edge*1.03,.31,0,.17,.60,.27);
+      }
+      mesh(door,unit,jamb,0,2.85,0,2.18,.17,.24);
       const plaque=mesh(door,signage.signs.get(room.id),signage.material,0,2.53,nearMin?-.135:.135,1,1,1);
       if(nearMin)plaque.rotation.y=Math.PI;
       const plate=mesh(door,unit,scheme.black,0,1.19,0,1.94,2.37,.19);
@@ -159,7 +170,9 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     }
     locationProps.push({x:(b.x1+b.x2)/2,z:(b.z1+b.z2)/2,floor:'L0',color:palettes[room.id][1]});
   }
+  workshop.floorDetails();
   for(const p of PROPS){
+    if(p.room==='workshop'){workshop.furniture(p);continue;}
     const {x,z,w,h,d,type}=p,paint=roomPaint[p.room].finish;
     if(h>1.5){
       piece('L0',scheme.black,x,h/2,z,w,h,d,unit,false,true);
@@ -202,6 +215,10 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     let indicator=null;
     switch(t.kind){
       case 'repair':
+        if(t.id==='SW'){
+          indicator=workshop.generator(node);
+          break;
+        }
         small(scheme.black,0,.27,0,1.18,.54,.83);
         small(scheme.metal,0,.65,0,1.23,.58,.87);
         small(scheme.black,0,.79,.445,1.11,.33,.026);
@@ -211,6 +228,10 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
         regionIndex.piece(region,scheme.metal,cylinder,[t.x+.43,.5,t.z-.31,.24,1.12,.26,0],{shadow:false});
         break;
       case 'loot':
+        if(t.room==='workshop'){
+          indicator=workshop.supplyCase(node);
+          break;
+        }
         small(scheme.wood,0,.20,0,.59,.40,.44);
         indicator=dynamic(scheme.trim,0,.416,0,.62,.055,.47);
         small(scheme.metal,.03,.31,.23,.18,.061,.023);
@@ -248,11 +269,21 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     const lamp=mesh(parent,unit,scheme.trim,gate.x,2.14,gate.z,.21,.09,.23);
     gateNodes.set(gate.id,{group,lamp});
   }
-  for(const [floor,regions] of Object.entries(regionIndex.floors)){
+  for(const regions of Object.values(regionIndex.floors)){
     for(const region of regions.values()){
-      region.panel=wallInstances(region.group,unit,floor==='B1'?scheme.tunnelWall:scheme.wall,region.walls,'panel');
-      if(region.panel)region.panel.castShadow=true;
-      for(const wall of region.walls)wall.meshes[0].castShadow=true;
+      const materials=new Map();
+      for(const wall of region.walls){
+        const key=wall.base[0];
+        if(!materials.has(key))materials.set(key,[]);
+        materials.get(key).push(wall);
+      }
+      for(const [finish,walls] of materials){
+        const panels=wallInstances(region.group,unit,finish,walls,'panel');
+        panels.castShadow=true;
+        walls.forEach((wall,index)=>{
+          wall.panelBatch=panels;wall.panelIndex=index;wall.meshes[0].castShadow=true;
+        });
+      }
       region.trim=wallInstances(region.group,unit,scheme.trim,region.walls,'trim');
     }
   }
@@ -271,8 +302,13 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   const ambience=new T.HemisphereLight(0xb9cacc,0x534439,.78), fill=new T.DirectionalLight(0xffe4bf,.57);
   fill.position.set(4,12,7);scene.add(ambience,fill);
   const stageLight=new T.PointLight(0xffbf86,29,10,1.35);scene.add(stageLight);
+  const shopFixture=new T.PointLight(0xc6e4db,26,3.15,1.85);
+  shopFixture.position.set(9.6,2.2,46.68);shopFixture.visible=false;scene.add(shopFixture);
   const patchLight=new T.PointLight(0xe9ecc9,10,3.8,1.35);patchLight.visible=false;scene.add(patchLight);
-  const flash=new T.SpotLight(0xfff2d4,72,11,.39,.6,1.25);flash.visible=false;scene.add(flash,flash.target);
+  const flash=new T.SpotLight(0xfff2d4,72,11,Math.acos(BLACKOUT_RULES.flashConeCos),.61,1.55);
+  flash.visible=false;scene.add(flash,flash.target);
+  flash.shadow.normalBias=.019;flash.shadow.bias=-.00016;flash.shadow.camera.near=.13;
+  const haze=flashlightHaze(scene,lineClear),workshopMotes=workshopDust(scene);
   const avatar=new Map(),mover=new T.Group();scene.add(mover);
   const characterAssets={high:'samoxic.glb',lod1:'samoxic-lod1.glb',lod2:'samoxic-lod2.glb'};
   const modelFile=benchmark&&Object.hasOwn(characterAssets,characterLod)?characterAssets[characterLod]:characterAssets.lod2;
@@ -297,7 +333,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   }).filter(Boolean);
   library.set('strike',new T.AnimationClip('strike',strikeTimes.at(-1),strikeTracks));
   const actorPalette=[0xa87e70,0x82a492,0x92a593,0xbd9982,0x929aae,0xa391a2,0xaaa073,0xa17b71,0x739b91,0xab8b76,0x93a0b0,0x8c9d7d];
-  function actorNode(rec){
+  function actorNode(rec,local){
     let a=avatar.get(rec.id);
     if(!a){
       const group=new T.Group(),model=clone(character.scene);
@@ -305,7 +341,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       model.traverse(m=>{
         if(m.isMesh){
           m.material=m.material.clone();
-          sectorLight.material(m.material);
+          sectorLight.material(m.material,{hero:local});
           if(/fabric|leather/i.test(m.material.name))m.material.color.lerp(new T.Color(actorPalette[Array.from(rec.character).reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%actorPalette.length]),.57);
           m.castShadow=true;
         }
@@ -338,6 +374,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     project();
     webgl.setPixelRatio(Math.min(devicePixelRatio||1,options.dpr)*scale);
     webgl.setSize(innerWidth,innerHeight,false);
+    grade.resize(options.grade==='cinema');
   }
   adjustment.reset(performance.now(),scale);
   window.addEventListener('resize',resize);resize();
@@ -381,9 +418,9 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   function flashingActor(s,me,at){
     const lit=me.flash?me:s.actors.find(v=>v.flash&&Math.hypot(v.x-me.x,v.z-me.z)<7);
     flash.visible=!!lit;
-    if(!lit)return;
+    if(!lit){haze.hide();sectorLight.lightSurface(null);return;}
     const actor=avatar.get(lit.id);
-    if(!actor)return;
+    if(!actor){haze.hide();sectorLight.lightSurface(null);return;}
     actor.lens.getWorldPosition(flash.position);
     flash.position.y=Math.max(.36,flash.position.y);
     const yaw=lit.aim??lit.facing,dx=Math.sin(yaw),dz=Math.cos(yaw);
@@ -400,9 +437,21 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       beam={id:lit.id,snapshot:s,x:lit.x,z:lit.z,yaw,range:d+.45};
     }
     flash.distance=s.blackout?BLACKOUT_RULES.flashRange:beam.range;
-    flash.target.position.set(flash.position.x+dx*8,flash.position.y-(s.blackout?1.05:2.6),flash.position.z+dz*8);
+    const stage=workshopSurface(lit.x,lit.z)&&lit.floor==='L0';
+    flash.intensity=stage?114:72;
+    flash.color.setHex(stage?0xffedca:0xfff2d4);
+    flash.map=gl&&stage&&s.blackout&&options.surfaces!=='low'?workshop.optics:null;
+    if(stage){
+      beamEnd.floor=lit.floor;beamEnd.x=flash.position.x+dx*.17;beamEnd.z=flash.position.z+dz*.17;
+      if(lineClear(worldFor(s),lit,beamEnd)){flash.position.x=beamEnd.x;flash.position.z=beamEnd.z;}
+    }
+    flash.target.position.set(flash.position.x+dx*8,flash.position.y-(s.blackout&&stage?3.15:s.blackout?1.05:2.6),flash.position.z+dz*8);
     flash.target.updateMatrixWorld();
     flash.castShadow=!!s.blackout||options.shadow!=='off';
+    if(gl&&stage&&s.blackout)sectorLight.lightSurface(lit,worldFor(s),at,yaw);
+    else sectorLight.lightSurface(null);
+    if(stage&&s.blackout&&options.haze!=='off')haze.update(flash,lit,yaw,worldFor(s),at,options.haze);
+    else haze.hide();
     const cadence=options.shadow==='high'?33:66;
     if(flash.castShadow&&at-shadowAt>=cadence&&
       (shadowId!==lit.id||shadowFloor!==lit.floor||at-shadowAt>350||Math.abs(lit.x-shadowX)>.02||
@@ -453,7 +502,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       if(t.kind==='loot'){
         const box=loot.get(t.id);
         indicator.rotation.x=box?.searched?.48:0;
-        indicator.material=box?.burn?scheme.black:scheme.trim;
+        indicator.material=box?.burn?scheme.black:t.room==='workshop'?workshop.paints.casePaint:scheme.trim;
       }
     }
   }
@@ -467,7 +516,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       const length=rayVector.dot(cameraGoal.subVectors(camera.position,candidate));
       views.set(candidate,rayVector);
       for(const region of regions){
-        if(!region.panel||!views.intersectsBox(region.bounds))continue;
+        if(!region.walls.length||!views.intersectsBox(region.bounds))continue;
         for(const wall of region.walls){
           if(wall.goal===.12)continue;
           const hit=views.intersectBox(wall.box,cameraGoal);
@@ -482,10 +531,11 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       const opaque=wall.alpha>=.99;
       if(wall.edge.visible===opaque){
         wall.edge.visible=!opaque;
-        const {parent,index}=wall;
-        parent.panel.setMatrixAt(index,opaque?wall.panelMatrix:hiddenMatrix);
+        const {parent,index,panelBatch,panelIndex}=wall;
+        panelBatch.setMatrixAt(panelIndex,opaque?wall.panelMatrix:hiddenMatrix);
         parent.trim.setMatrixAt(index,opaque?wall.trimMatrix:hiddenMatrix);
-        parent.panel.instanceMatrix.needsUpdate=true;parent.trim.instanceMatrix.needsUpdate=true;
+        panelBatch.instanceMatrix.needsUpdate=true;parent.trim.instanceMatrix.needsUpdate=true;
+        if(wall.cladding)wall.cladding.visible=opaque;
       }
       if(opaque){
         if(wall.materials){
@@ -501,9 +551,9 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       }
       if(!wall.materials){
         wall.materials=wall.base.map((material,i)=>{
-          const faded=fadePool.get(material)?.pop()??material.clone();
+          const faded=fadePool.get(material)?.pop()?.copy(material)??material.clone();
           faded.map=material.map;
-          sectorLight.material(faded);
+          sectorLight.clone(material,faded);
           wall.meshes[i].material=faded;
           return faded;
         });
@@ -547,13 +597,14 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     split('cameraAndRegions');
     const visible=actorsShown;visible.clear();
     if(me)for(const [index,rec] of [me,...s.actors].entries()){
-      const a=actorNode(rec);
+      const a=actorNode(rec,index===0);
       visible.add(rec.id);a.group.visible=true;
       const lerp=index===0?1:1-Math.exp(-13*dt);
       if(a.lastFloor!==rec.floor||!a.active){a.group.position.set(rec.x,0,rec.z);a.lastFloor=rec.floor;}
       else a.group.position.lerp(candidate.set(rec.x,0,rec.z),lerp);
-      a.active=true;a.group.rotation.y+=angle(rec.attack?.yaw??rec.facing,a.group.rotation.y)*(1-Math.exp(-15*dt));
       const speed=Math.hypot(rec.vx,rec.vz);
+      const focus=rec.flash&&speed<.28?rec.aim??rec.facing:rec.facing;
+      a.active=true;a.group.rotation.y+=angle(rec.attack?.yaw??focus,a.group.rotation.y)*(1-Math.exp(-15*dt));
       const name=rec.health==='DOWN'?'crawl':rec.attack?(library.has(rec.attack.animation)?rec.attack.animation:'strike'):
         rec.action?actionClip[rec.action.kind]??'idle':rec.flash?speed>.11?'flashlight_walk':'flashlight_hold':
         rec.health==='INJURED'?(speed>.11?'injured_walk':'injured_idle'):speed>2.82?'run':speed>.11?'walk':'idle';
@@ -581,13 +632,16 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     const interior=fixture&&mode===0;
     stageLight.position.set(interior?x*.6+fixture.x*.4:x-.75,hall?2.15:3,interior?z*.6+fixture.z*.4:z-1.3);
     updateAppearance(s);
+    shopFixture.visible=me?.floor==='L0'&&Boolean(workshopSurface(x,z))&&Boolean(s.quadrants?.SW)&&options.surfaces!=='low';
+    workshop.animate(s,dt);
+    workshopMotes(s,me,start,options.haze);
     if(s?.gates)for(const g of s.gates){
       const entry=gateNodes.get(g.id);if(!entry||!entry.group.parent.visible)continue;
       const remaining=g.until?cap((g.until-s.now)/2,0,1):0;
       const up=g.state==='open'?1:g.state==='opening'?1-remaining:g.state==='closing'?remaining:0;
       entry.group.position.y=up*2.14;entry.lamp.material=g.state==='open'?scheme.green:g.state==='closed'?scheme.red:scheme.lamp;
     }
-    if(me)flashingActor(s,me,start);else flash.visible=false;
+    if(me)flashingActor(s,me,start);else{flash.visible=false;haze.hide();sectorLight.lightSurface(null);}
     const beamCount=otherFlashlights(s,me);
     split('lightingAndProps');
     const telegraph=me?[me,...s.actors].find(a=>a.attack):null;
@@ -649,14 +703,14 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     }
     split('effects');
     if(detailed&&!benchmark)gpuTimer.begin();
-    webgl.render(scene,camera);
+    const gradePasses=grade.paint(scene,camera);
     if(detailed&&!benchmark)gpuTimer.end();
     split('submission');
     const cost=performance.now()-start;
     meter.sample(elapsed,cost);
-    if(['auto','compatibility'].includes(options.preset)&&!options.fixed&&start-adaptiveAt>=2500){
+    if(['auto','low'].includes(options.preset)&&!options.fixed&&start-adaptiveAt>=2500){
       adaptiveAt=start;
-      const next=adjustment.update(start,meter.recent(96),options.fps,options.preset==='compatibility'?options.scale:1);
+      const next=adjustment.update(start,meter.recent(96),options.fps,options.preset==='low'?options.scale:1);
       if(Math.abs(scale-next)>.005){scale=next;resize();}
     }
     const refresh=start-reportAt>250;
@@ -665,8 +719,8 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       const timing=refresh?meter.summary():{fps:lastStats.fps,average:lastStats.average,low:lastStats.low,cpu:lastStats.cpu,history:lastStats.history};
       lastStats={calls:webgl.info.render.calls??webgl.info.render.drawCalls,triangles:webgl.info.render.triangles,textures:webgl.info.memory.textures,
         geometries:webgl.info.memory.geometries,programs:webgl.info.programs?.length,cost,actors:visible.size,effects,
-        quality:options.preset,regions:activeRegions.length,activeLights:2+Number(stageLight.intensity>0)+Number(flash.visible)+Number(patchLight.visible)+Number(fxLight.visible)+beamCount,
-        shadowPasses:flash.visible&&flash.castShadow?1:0,flashlights:Number(flash.visible)+beamCount,modelFile,textureTier,textureFallback,frameTime:elapsed,api,adapter,dpr:webgl.getPixelRatio(),
+        quality:options.preset,regions:activeRegions.length,activeLights:2+Number(stageLight.intensity>0)+Number(shopFixture.visible)+Number(flash.visible)+Number(patchLight.visible)+Number(fxLight.visible)+beamCount,
+        shadowPasses:flash.visible&&flash.castShadow?1:0,gradePasses,gradeBytes:grade.bytes,surfaces:options.surfaces,flashlights:Number(flash.visible)+beamCount,modelFile,textureTier,textureFallback,frameTime:elapsed,api,adapter,dpr:webgl.getPixelRatio(),
         gpu:gpuTimer.value,...timing,width:webgl.domElement.width,height:webgl.domElement.height};
     }
     if(benchmark)return {...lastStats,sections};
@@ -675,6 +729,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   function settings(next){
     options=graphicsOptions(next);
     scale=adjustment.reset(performance.now(),options.scale);
+    workshop.settings(options);
     const shadowSize=options.shadow==='high'?1024:options.shadow==='off'?256:512;
     if(flash.shadow.mapSize.x!==shadowSize){
       flash.shadow.mapSize.set(shadowSize,shadowSize);
@@ -722,7 +777,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     const old=floorMaterials[0].map;
     for(const mat of floorMaterials)mat.map=floor;
     for(const regions of Object.values(regionIndex.floors))for(const region of regions.values()){
-      for(const wall of region.walls)if(wall.materials)wall.materials[0].map=floor;
+      for(const wall of region.walls)if(wall.materials&&floorMaterials.includes(wall.base[0]))wall.materials[0].map=floor;
     }
     old.dispose();
     for(const [i,fx] of images.entries()){
@@ -776,7 +831,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       });
     }
     return {geometryBytes,estimatedTextureBytes:Math.round(estimatedTextureBytes),geometry:geometry.size,
-      residentMaterials:activeMaterials.size,residentTextures:textures.size,rooms};
+      residentMaterials:activeMaterials.size,residentTextures:textures.size,estimatedGradeBytes:grade.bytes,rooms};
   }
   settings(initial);
   return {

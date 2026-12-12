@@ -4,12 +4,16 @@ import { adaptiveResolution,graphicsOptions,renderClock } from '../client/graphi
 import { frameMeter } from '../client/diagnostics.js';
 
 test('graphics settings migrate old profiles and reject invalid numeric overrides',()=>{
-  assert.equal(graphicsOptions({preset:'standard'}).preset,'balanced');
+  assert.equal(graphicsOptions({preset:'standard'}).preset,'medium');
   assert.equal(graphicsOptions({preset:'performance'}).fps,0);
   assert.equal(graphicsOptions({preset:'compatibility'}).fps,30);
+  assert.equal(graphicsOptions({preset:'low'}).haze,'off');
+  assert.equal(graphicsOptions({preset:'medium'}).surfaces,'medium');
+  assert.equal(graphicsOptions({preset:'high'}).haze,'light');
+  assert.equal(graphicsOptions({preset:'ultra'}).grade,'cinema');
   const custom=graphicsOptions({preset:'custom',scale:.1,dpr:Infinity,fps:-1,textures:'arbitrary'});
   assert.equal(custom.scale,.5);
-  assert.equal(custom.dpr,1.25);
+  assert.equal(custom.dpr,1);
   assert.equal(custom.fps,0);
   assert.equal(custom.textures,'standard');
 });

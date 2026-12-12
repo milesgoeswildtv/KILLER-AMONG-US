@@ -1,18 +1,18 @@
 export const PRESETS={
-  compatibility:{scale:.70,dpr:1,fps:30,shadow:'off',reflections:'standard',particles:'low',detail:'high',textures:'standard'},
-  performance:{scale:.8,dpr:1,fps:0,shadow:'off',reflections:'standard',particles:'standard',detail:'high',textures:'standard'},
-  balanced:{scale:1,dpr:1.25,fps:0,shadow:'standard',reflections:'standard',particles:'standard',detail:'high',textures:'standard'},
-  ultra:{scale:1,dpr:2,fps:0,shadow:'high',reflections:'high',particles:'high',detail:'high',textures:'standard'},
-  auto:{scale:.86,dpr:1.25,fps:0,shadow:'standard',reflections:'standard',particles:'standard',detail:'high',textures:'standard'},
+  low:{scale:.72,dpr:1,fps:30,shadow:'off',reflections:'matte',particles:'low',detail:'reduced',textures:'reduced',surfaces:'low',haze:'off',grade:'off'},
+  medium:{scale:.90,dpr:1,fps:0,shadow:'standard',reflections:'standard',particles:'standard',detail:'high',textures:'standard',surfaces:'medium',haze:'off',grade:'off'},
+  high:{scale:1,dpr:1.25,fps:0,shadow:'standard',reflections:'standard',particles:'standard',detail:'high',textures:'standard',surfaces:'high',haze:'light',grade:'off'},
+  ultra:{scale:1,dpr:2,fps:0,shadow:'high',reflections:'high',particles:'high',detail:'high',textures:'compressed',surfaces:'ultra',haze:'full',grade:'cinema'},
+  auto:{scale:.86,dpr:1.25,fps:0,shadow:'standard',reflections:'standard',particles:'standard',detail:'high',textures:'standard',surfaces:'medium',haze:'off',grade:'off'},
 };
-const legacy={low:'performance',standard:'balanced',high:'ultra'};
+const legacy={compatibility:'low',performance:'medium',standard:'medium',balanced:'medium'};
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const finite=(value,fallback)=>Number.isFinite(value)?value:fallback;
 const permits=(value,options,fallback)=>options.includes(value)?value:fallback;
 export const normalizePreset=name=>Object.hasOwn(legacy,name)?legacy[name]:Object.hasOwn(PRESETS,name)||name==='custom'?name:'auto';
 export function graphicsOptions({preset='auto',...overrides}={}){
   preset=normalizePreset(preset);
-  const base=PRESETS[preset]??PRESETS.balanced;
+  const base=PRESETS[preset]??PRESETS.medium;
   const options={preset,...base,...overrides};
   options.scale=clamp(finite(options.scale,base.scale),.5,1.25);
   options.dpr=clamp(finite(options.dpr,base.dpr),.75,3);
@@ -22,6 +22,9 @@ export function graphicsOptions({preset='auto',...overrides}={}){
   options.particles=permits(options.particles,['low','standard','high'],base.particles);
   options.detail=permits(options.detail,['reduced','high'],base.detail);
   options.textures=permits(options.textures,['reduced','standard','compressed'],base.textures);
+  options.surfaces=permits(options.surfaces,['low','medium','high','ultra'],base.surfaces);
+  options.haze=permits(options.haze,['off','light','full'],base.haze);
+  options.grade=permits(options.grade,['off','cinema'],base.grade);
   return options;
 }
 

@@ -1,5 +1,5 @@
 import { characterPortrait, frontEnd } from './after-dark/front.js';
-import { graphicsOptions, normalizePreset, PRESETS, renderClock } from './graphics.js';
+import { graphicsOptions, normalizePreset, renderClock } from './graphics.js';
 import { drawFrameGraph } from './diagnostics.js';
 import { enablePackagePreparation } from './package-preparation.js';
 import { makeInput } from '../../src/input.js';
@@ -82,8 +82,7 @@ function modes(area=showPanel('Settings'),section='all'){
   }
   const apply=next=>{graphics=graphicsOptions(next);view?.settings(graphics);clock.reset();};
   if(section==='all'||section==='display'){
-    select('Gameplay graphics',[['auto','Auto'],['compatibility','Compatibility'],['performance','Performance'],
-      ['balanced','Balanced'],['ultra','Ultra'],['custom','Custom']],prefs.quality,v=>{
+    select('Gameplay graphics',[['auto','Auto'],['low','Low'],['medium','Medium'],['high','High'],['ultra','Ultra'],['custom','Custom']],prefs.quality,v=>{
       if(v==='custom'&&!prefs.custom){
         const {preset,...choices}=graphics;prefs.custom=choices;
       }
@@ -109,6 +108,9 @@ function modes(area=showPanel('Settings'),section='all'){
       choice('Particle density','particles',['low','standard','high']);
       choice('Environmental detail','detail',['reduced','high']);
       choice('Textures','textures',['reduced','standard','compressed']);
+      choice('Workshop materials','surfaces',['low','medium','high','ultra']);
+      choice('Atmospheric flashlight','haze',['off','light','full']);
+      choice('Cinematic grade','grade',['off','cinema']);
     }
     const light=node('label','Display brightness');
     const level=node('input');Object.assign(level,{type:'range',min:'.75',max:'1.25',step:'.05',value:prefs.brightness});
@@ -561,7 +563,7 @@ function renderGame(){
     state.outcome?'REVEALED KILLER':'PRIVATE · KILLER'):'SURVIVOR');
   labelText($('#area'),me.area);
   $('#room-goal').textContent=state.blackout?(me.afterhoursLocked?'AFTERHØURS sealed · external Øverride required':
-    state.contracted?'Escape A online':me.flash?'Restore quadrant power':'Use your flashlight · F / LIGHT'):
+    state.contracted?'Escape A online':me.illuminated?'Quadrant powered':me.flash?'Restore quadrant power':'Use your flashlight · F / LIGHT'):
     state.contracted?'Evacuate closed sectors':state.exits?.A.eligible?'Extraction available':'Restore power · investigate · survive';
   const profile=$('#portrait');
   if(profile.dataset.id!==me.character){profile.src=asset(`roster/${me.character}.webp`);profile.dataset.id=me.character;}

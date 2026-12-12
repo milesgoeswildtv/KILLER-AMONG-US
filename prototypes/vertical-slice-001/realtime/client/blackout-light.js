@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { ROOMS } from '../shared/world.js';
+import { ROOMS, lineClear } from '../shared/world.js';
+import { BLACKOUT_RULES } from '../shared/config.js';
 
 const doors=['control','after','kitchen','office'];
 const areas=doors.map(id=>{
@@ -11,26 +12,76 @@ const areas=doors.map(id=>{
 export function blackoutLighting(enabled){
   const active={value:0},surface={value:0},quarters={value:new T.Vector4()},rooms={value:new T.Vector4()};
   const tint={value:new T.Color(0xf4d8ac)};
-  function material(meshMaterial){
+  const lamp={value:new T.Vector4()};
+  const range={value:new Float32Array(17)};
+  const limit=Math.acos(BLACKOUT_RULES.flashConeCos);
+  const target={};
+  let lastAt=-Infinity,lastId,lastAim=-99;
+  function lightSurface(source,world,at,direction){
+    if(!source){lamp.value.w=0;lastId=null;return;}
+    const origin=lamp.value;
+    if(source.id===lastId&&at-lastAt<145&&Math.hypot(source.x-origin.x,source.z-origin.y)<.075&&
+       Math.abs(direction-lastAim)<.025)return;
+    lamp.value.set(source.x,source.z,direction,1);
+    target.floor=source.floor;
+    for(let i=0;i<range.value.length;i++){
+      const angle=direction+(i/8-1)*limit,dx=Math.sin(angle),dz=Math.cos(angle);
+      let start=.075,end=Math.min(BLACKOUT_RULES.flashRange,8.5);
+      for(let step=0;step<8;step++){
+        const middle=(start+end)*.5;
+        target.x=source.x+dx*middle;target.z=source.z+dz*middle;
+        if(lineClear(world,source,target))start=middle;
+        else end=middle;
+      }
+      range.value[i]=Math.max(0,start-.125);
+    }
+    lastAt=at;lastId=source.id;lastAim=direction;
+  }
+  const signatures=new WeakMap();
+  function material(meshMaterial,config={}){
     if(!enabled)return;
     const fixture=meshMaterial.isMeshBasicMaterial;
+    const {bake,baked=0,floor=false,hero=false}=config;
+    signatures.set(meshMaterial,config);
     meshMaterial.onBeforeCompile=shader=>{
       Object.assign(shader.uniforms,{uBlackout:active,uSurface:surface,uQuarters:quarters,uDoors:rooms,uPowerTint:tint});
-      shader.vertexShader=`varying vec2 vSectorXZ;\n`+shader.vertexShader.replace('#include <project_vertex>',`
+      if(bake)Object.assign(shader.uniforms,{uShopBake:{value:bake},uSurfaceLamp:lamp,uLightReach:range});
+      shader.vertexShader=`varying vec2 vSectorXZ; varying float vSectorY;\n`+shader.vertexShader.replace('#include <project_vertex>',`
         vec4 sectorPos = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
           sectorPos = instanceMatrix * sectorPos;
         #endif
-        vSectorXZ = (modelMatrix * sectorPos).xz;
+        vec3 sectorWorld = (modelMatrix * sectorPos).xyz;
+        vSectorXZ = sectorWorld.xz;
+        vSectorY = sectorWorld.y;
         #include <project_vertex>
       `);
       shader.fragmentShader=`
         varying vec2 vSectorXZ;
+        varying float vSectorY;
         uniform float uBlackout;
         uniform float uSurface;
         uniform vec4 uQuarters;
         uniform vec4 uDoors;
         uniform vec3 uPowerTint;
+        ${bake?`uniform sampler2D uShopBake;
+        uniform vec4 uSurfaceLamp;
+        uniform float uLightReach[17];
+        float floorBounce() {
+          if (uSurfaceLamp.w < .5 || uSurface < .5) return 0.;
+          vec2 gap = vSectorXZ - uSurfaceLamp.xy;
+          float distanceToLamp = length(gap);
+          float delta = atan(gap.x,gap.y) - uSurfaceLamp.z;
+          delta = atan(sin(delta),cos(delta));
+          float width = ${limit.toFixed(6)};
+          if (abs(delta) >= width || distanceToLamp >= 8.5) return 0.;
+          float spoke = (delta / width + 1.) * 8.;
+          float stopAt = min(uLightReach[int(floor(spoke))],uLightReach[int(ceil(spoke))]);
+          float visible = 1. - smoothstep(max(.001,stopAt-.32),max(.002,stopAt),distanceToLamp);
+          float penumbra = 1. - smoothstep(width*.19,width,abs(delta));
+          float decay = smoothstep(.12,.48,distanceToLamp) * (1.-smoothstep(.70,7.2,distanceToLamp));
+          return visible * penumbra * decay * (1.-smoothstep(.18,2.1,vSectorY));
+        }`:''}
         bool insideSectorRoom(vec2 p, vec4 bounds) {
           return all(greaterThanEqual(p, bounds.xy)) && all(lessThanEqual(p, bounds.zw));
         }
@@ -41,16 +92,36 @@ export function blackoutLighting(enabled){
             : (p.x < 32.5 ? uQuarters.z : uQuarters.w);
           return quadrant * open * uSurface;
         }
-      `+shader.fragmentShader.replace('#include <opaque_fragment>',`
+      `+shader.fragmentShader;
+      if(bake){
+        shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`
+          #include <lights_fragment_end>
+          if (uBlackout > .5) {
+            reflectedLight.indirectSpecular *= sectorLight(vSectorXZ);
+          }
+        `);
+      }
+      if(floor)shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+        #include <map_fragment>
+        vec2 linePosition=abs(fract(vSectorXZ/1.2+.5)-.5);
+        float joints=smoothstep(.474,.497,max(linePosition.x,linePosition.y));
+        diffuseColor.rgb*=1.-.22*joints;
+      `);
+      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         if (uBlackout > 0.5) {
           float power = sectorLight(vSectorXZ);
-          ${fixture?'outgoingLight *= 0.04 + power * 0.75;':
+          ${hero?'outgoingLight += diffuseColor.rgb * vec3(.081,.097,.103);':''}
+          ${fixture?'outgoingLight *= 0.025 + power * 0.73;':bake?
+      `float volume = texture2D(uShopBake, clamp((vSectorXZ-vec2(5.,42.5))/vec2(17.,11.),0.,1.)).r;
+          outgoingLight += diffuseColor.rgb * mix(vec3(.70,.83,.88),uPowerTint,volume) *
+            power * (0.10 + volume * ${baked.toFixed(3)});
+          outgoingLight += diffuseColor.rgb * vec3(.61,.47,.28) * floorBounce();`:
       'outgoingLight += diffuseColor.rgb * uPowerTint * power * 0.49;'}
         }
         #include <opaque_fragment>
       `);
     };
-    meshMaterial.customProgramCacheKey=()=>fixture?'blackout-fixture':'blackout-material';
+    meshMaterial.customProgramCacheKey=()=>fixture?'blackout-fixture':`blackout-material:${Boolean(bake)}:${baked}:${floor}:${hero}`;
   }
   function update(state,floor){
     active.value=state?.blackout?1:0;
@@ -61,5 +132,5 @@ export function blackoutLighting(enabled){
     rooms.value.set(...doors.map(id=>+!!state.rooms?.[id]));
     tint.value.setHex(state.contracted?0xf09c81:0xf4d8ac);
   }
-  return {material,update};
+  return {material,update,lightSurface,clone(source,target){material(target,signatures.get(source));}};
 }
