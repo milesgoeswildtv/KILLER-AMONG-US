@@ -85,10 +85,12 @@ export const EXITS={A:point(35,30.8),B:point(37,51.7)};
 export const TERMINAL=point(30.2,48.0);
 export const PANEL=point(36.1,12.5);
 export const RECOVERY=point(11.5,33.9);
-export const SPAWNS=[
+export const AFTER_OVERRIDE=point(17.72,29);
+export const VALID_SPAWN_LOCATIONS=[
   [20,10],[43,10],[20,23],[43,24],[20,34],[43,35],[20,48],[43,48],
   [10,19],[52,19],[10,40],[52,40],[7.6,12.4],[55.5,13.5],[8,50.6],[56,52.5],[27,57],[36,57],
 ].map(p=>point(...p));
+export const SPAWNS=VALID_SPAWN_LOCATIONS;
 const labelFor={
   after:['Bar cabinet','Booth compartment','DJ console','Lost property','Beverage cooler','Service drawer','Security terminal','Store cabinet','Coat storage','Staff station'],
   kitchen:['Prep station','Pantry cabinet','Staff locker','Refrigerator','Utility drawer','Service terminal','Dry store','Cleaning cabinet','Equipment shelf','Waste inspection'],
@@ -131,6 +133,8 @@ export const STATIC_TARGETS=[
   ...Object.entries(EXITS).map(([id,p])=>({...p,id,kind:'extract',label:`Escape ${id}`})),
   {...TERMINAL,id:'identification',kind:'identify',label:'Confidential terminal'},
   {...PANEL,id:'electric',kind:'switch',label:'Emergency lighting'},
+  {...PANEL,id:'tunnel-switch',kind:'tunnelSwitch',label:'Tunnel switch'},
+  {...AFTER_OVERRIDE,id:'after-override',kind:'afterOverride',label:'Afterhours Øverride'},
   ...SEARCH,...LOOT,
   ...HATCHES.flatMap(h=>['L0','B1'].map(floor=>({...h,floor,kind:'hatch'}))),
   ...GATES.map(g=>({...g,kind:'gate',label:'Service gate'})),
@@ -141,6 +145,7 @@ export const circuit=(state,room)=>CIRCUITS[room]?.every(id=>powered(state,id))?
 export const fullPower=state=>Object.keys(GENERATORS).every(id=>powered(state,id));
 export const protectedGenerator=(state,id)=>Object.values(CIRCUITS).some(pair=>pair.includes(id)&&pair.every(other=>powered(state,other)));
 export function roomOpen(state,room){
+  if(state.rules?.blackout&&state.contracted&&CIRCUITS[room])return room==='after'&&state.afterOpen===true;
   if(state.contracted&&CIRCUITS[room])return room==='office'&&state.outcome==='survivor'&&circuit(state,room);
   return circuit(state,room);
 }
@@ -175,7 +180,9 @@ export function blocked(state,player,x,z){
       !onFloor(grid,x,z-radius)||!onFloor(grid,x,z+radius))return true;
   if(player.floor==='L0'){
     const room=roomAt(player.floor,x,z);
-    if(room&&room!==roomAt(player.floor,player.x,player.z)&&!roomOpen(state,room))return true;
+    const current=roomAt(player.floor,player.x,player.z);
+    if(current==='after'&&room!==current&&state.rules?.blackout&&state.contracted&&!state.afterOpen)return true;
+    if(room&&room!==current&&!roomOpen(state,room))return true;
     if(radius>RULES.radius)return SOLIDS.some(s=>contains(s,x,z,radius)&&!contains(s,player.x,player.z,radius-.035));
     const nearby=contactIndex.get(gridKey(cellOf(x),cellOf(z)))??emptyBucket;
     for(const {solid} of nearby)if(contains(solid,x,z,radius)&&!contains(solid,player.x,player.z,radius-.035))return true;
@@ -222,9 +229,32 @@ export function lineClear(state,a,b){
   return !SOLIDS.some(s=>s.h>=1.48&&segmentHits(a,b,s)&&!contains(s,a.x,a.z)&&!contains(s,b.x,b.z));
 }
 
+export function quadrantAt(x,z){return (z<30.5?'N':'S')+(x<32.5?'W':'E');}
+
+export function illuminated(s,entity){
+  if(entity.floor!=='L0')return false;
+  const room=roomAt('L0',entity.x,entity.z);
+  if(room&&CIRCUITS[room]&&!roomOpen(s,room))return false;
+  return powered(s,quadrantAt(entity.x,entity.z));
+}
+
+export function flashlightCovers(s,source,entity){
+  if(!source.flash||source.status?.BLINDED||source.floor!==entity.floor)return false;
+  const dx=entity.x-source.x,dz=entity.z-source.z,d=Math.hypot(dx,dz);
+  if(d>(s.rules.flashRange??13)||dx*Math.sin(source.aim??source.facing??0)+dz*Math.cos(source.aim??source.facing??0)<
+    (s.rules.flashConeCos??.925)*d)return false;
+  return lineClear(s,source,entity);
+}
+
 export function visibleTo(s,viewer,entity){
   if(viewer.floor!==entity.floor)return false;
-  const blinded=Boolean(viewer.status.BLINDED),d=distance(viewer,entity);
+  const blinded=Boolean(viewer.status?.BLINDED),d=distance(viewer,entity);
+  if(s.rules.blackout){
+    if(d>s.rules.flashRange*(blinded?.5:1))return false;
+    if(!lineClear(s,viewer,entity))return false;
+    return illuminated(s,entity)||(!blinded&&(flashlightCovers(s,viewer,entity)||flashlightCovers(s,entity,viewer)||
+      (s.players??[]).some(source=>source!==viewer&&source!==entity&&flashlightCovers(s,source,entity))));
+  }
   let range=s.lighting===3?s.rules.blackoutVisibility:viewer.floor==='B1'?s.rules.undergroundVisibility:s.rules.visibility;
   if(blinded)range*=.5;
   if(d>range){

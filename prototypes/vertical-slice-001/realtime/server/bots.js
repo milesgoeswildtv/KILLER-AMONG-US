@@ -1,7 +1,8 @@
 import {
-  EXITS, GENERATORS, SPAWNS, distance, fullPower, lineClear, powered, protectedGenerator, visibleTo,
+  AFTER_OVERRIDE, EXITS, GENERATORS, SPAWNS, distance, fullPower, lineClear, powered, protectedGenerator, visibleTo,
 } from '../shared/world.js';
 import { route } from './navigation.js';
+import { afterhoursPatient, attackFor } from './blackout.js';
 
 const brains=new WeakMap();
 const generators=Object.entries(GENERATORS).map(([id,at])=>({id,at,reach:1.55,act:'interact',kind:'repair'}));
@@ -25,10 +26,12 @@ function repairGoal(s,bot){
 }
 
 function survivorGoal(s,bot,seen){
-  const rescue=nearest(seen.filter(player=>player.health==='DOWN'&&
-    !s.players.some(p=>p!==bot&&p.action?.kind==='field'&&p.action.id===player.id))
+  const rescue=nearest(seen.filter(player=>(player.health==='DOWN'||s.rules.blackout&&player.health==='REVIVABLE')&&
+    !s.players.some(p=>p!==bot&&['field','secondary'].includes(p.action?.kind)&&p.action.id===player.id))
     .map(player=>({id:player.id,at:player,reach:1.35,act:'revive'})),bot);
   if(rescue)return rescue;
+  if(s.rules.blackout&&s.contracted&&!s.afterOpen&&s.players.some(afterhoursPatient))
+    return {id:'after-override',kind:'afterOverride',act:'interact',reach:1.1,at:AFTER_OVERRIDE};
   if(fullPower(s)){
     const eligible=exits.filter(goal=>goal.id==='A'||s.outcome==='survivor');
     const open=eligible.filter(goal=>s.exits[goal.id].open);
@@ -38,9 +41,9 @@ function survivorGoal(s,bot,seen){
 }
 
 function killerGoal(s,bot,brain,seen,act){
-  const injured=nearest(seen.filter(p=>p.health==='INJURED')
-    .map(p=>({id:p.id,at:p,reach:s.rules.attackRange*.8})),bot);
-  if(s.outcome&&injured&&s.now>=(bot.cooldowns.attack??0)){
+  const injured=nearest(seen.filter(p=>s.rules.blackout?p.role==='Survivor'&&p.hp>0:p.health==='INJURED')
+    .map(p=>({id:p.id,at:p,reach:(s.rules.blackout?attackFor(s,bot).range:s.rules.attackRange)*.8})),bot);
+  if((s.rules.blackout||s.outcome)&&injured&&s.now>=(bot.cooldowns.attack??0)){
     if(distance(bot,injured.at)>injured.reach)return injured;
     bot.aim=yawTo(bot,injured.at);
     act({act:'attack'});
@@ -90,6 +93,7 @@ export function advanceBots(s,submit,command,paceFor){
       try{command(s,bot,message);}
       catch(error){if(!error.status)throw error;}
     };
+    if(s.rules.blackout&&bot.skillCheck&&bot.skillCheck.expires-s.now<1.65)act({act:'skillCheck',id:bot.skillCheck.id});
     if(bot.action||bot.attack||bot.status.STUNNED||bot.status.CRIPPLED){
       brain.path=null;
       steer(s,bot,null,submit,paceFor);
@@ -97,6 +101,7 @@ export function advanceBots(s,submit,command,paceFor){
     }
     if(s.now>=brain.decideAt){
       brain.decideAt=s.now+.36;
+      if(s.rules.blackout&&!bot.flash)act({act:'flash'});
       const seen=s.players.filter(p=>p!==bot&&p.health!=='DEAD'&&p.health!=='ESCAPED'&&visibleTo(s,bot,p));
       const goal=bot.role==='Survivor'?survivorGoal(s,bot,seen):killerGoal(s,bot,brain,seen,act);
       if(goal?.id!==brain.goal?.id){

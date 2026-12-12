@@ -2,12 +2,13 @@ import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { FLOORS, ROOMS, PROPS, GATES, STATIC_TARGETS, HATCHES, roomAt, lineClear } from '../shared/world.js';
-import { RULES } from '../shared/config.js';
+import { BLACKOUT_RULES, RULES } from '../shared/config.js';
 import { asset } from '../../src/assets.js';
 import { adaptiveResolution, graphicsOptions } from './graphics.js';
 import { frameMeter, webglTimers } from './diagnostics.js';
 import { buildRegions, wallInstances } from './region.js';
 import { CAMERA_ELEVATION, CAMERA_MAGNIFICATION, CAMERA_COMPARISONS, cameraBounds } from './camera.js';
+import { blackoutLighting } from './blackout-light.js';
 
 const palettes={
   vault:[0x33403f,0x485758],control:[0x29383b,0x416566],high:[0x302528,0x6e303a],
@@ -59,6 +60,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   const adapterInfo=gl?.getExtension('WEBGL_debug_renderer_info');
   const adapter=adapterInfo?gl.getParameter(adapterInfo.UNMASKED_RENDERER_WEBGL):webgl.backend?.device?.adapterInfo?.architecture??null;
   const api=gl?'WebGL 2':'WebGPU';
+  const sectorLight=blackoutLighting(Boolean(gl));
   const gpuTimer=webglTimers(gl),meter=frameMeter(),adjustment=adaptiveResolution();
   const scene=new T.Scene(), camera=new T.OrthographicCamera();
   const floors={L0:new T.Group(),B1:new T.Group()};
@@ -95,13 +97,15 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     floor:material(floor,{map:marble,shininess:31,specular:0x1b1b1b}),
     finish:material(finish,{shininess:17}),
   }]));
+  for(const mat of [...Object.values(scheme).filter(m=>!m.isMeshBasicMaterial),scheme.lamp,
+    ...Object.values(roomPaint).flatMap(Object.values)])sectorLight.material(mat);
   const chunk=regionIndex.chunk;
   function mesh(group,geometry,mat,x,y,z,w,h,d,yaw=0){
     const item=new T.Mesh(geometry,mat);
     item.position.set(x,y,z);item.scale.set(w,h,d);item.rotation.y=yaw;group.add(item);return item;
   }
-  function piece(floor,mat,x,y,z,w,h,d,shape=unit,detail=false){
-    regionIndex.piece(chunk(floor,x,z),mat,shape,[x,y,z,w,h,d,0],{detail});
+  function piece(floor,mat,x,y,z,w,h,d,shape=unit,detail=false,casts=false){
+    regionIndex.piece(chunk(floor,x,z),mat,shape,[x,y,z,w,h,d,0],{detail,casts});
   }
   const staticDoors=[];
   const locationProps=[];
@@ -137,6 +141,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     }
   }
   const signage=signAtlas();
+  sectorLight.material(signage.material);
   for(const room of ROOMS){
     const b=room.rect;
     for(const [x,z] of room.entries){
@@ -150,14 +155,14 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       const plaque=mesh(door,signage.signs.get(room.id),signage.material,0,2.53,nearMin?-.135:.135,1,1,1);
       if(nearMin)plaque.rotation.y=Math.PI;
       const plate=mesh(door,unit,scheme.black,0,1.19,0,1.94,2.37,.19);
-      plate.visible=false;staticDoors.push({id:room.id,plate});
+      plate.visible=false;plate.castShadow=true;staticDoors.push({id:room.id,plate});
     }
     locationProps.push({x:(b.x1+b.x2)/2,z:(b.z1+b.z2)/2,floor:'L0',color:palettes[room.id][1]});
   }
   for(const p of PROPS){
     const {x,z,w,h,d,type}=p,paint=roomPaint[p.room].finish;
     if(h>1.5){
-      piece('L0',scheme.black,x,h/2,z,w,h,d);
+      piece('L0',scheme.black,x,h/2,z,w,h,d,unit,false,true);
       for(let j=0;j<4;j++){
         const y=.34+j*.41;
         piece('L0',paint,x,y,z+d*.49,w-.075,.35,.035);
@@ -186,7 +191,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       }
     }
   }
-  const objectNodes=new Map();
+  const objectNodes=[];
   for(const t of STATIC_TARGETS){
     if(t.kind==='gate')continue;
     const region=chunk(t.floor,t.x,t.z);
@@ -222,27 +227,32 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       case 'hatch':
         small(scheme.black,0,.016,0,.88,.045,.97);
         for(let q=-3;q<4;q++)small(scheme.metal,q*.11,.043,0,.042,.02,.83);
+        indicator=dynamic(scheme.red,.35,.051,-.33,.12,.018,.12);
         break;
       default:
         small(scheme.black,0,.58,0,.46,1.16,.35);
         indicator=dynamic(t.kind==='switch'?scheme.lamp:scheme.green,0,1.17,0,.39,.058,.28);
     }
     if(t.kind==='loot')indicator.userData.moves=true;
-    if(indicator)objectNodes.set(t.id,{node,indicator,t});
+    if(indicator)objectNodes.push({node,indicator,t});
   }
-  const gateNodes=new Map();
+  const gateNodes=new Map(),gateShadow=new T.MeshBasicMaterial({colorWrite:false,depthWrite:false});
   for(const gate of GATES){
     const parent=chunk('B1',gate.x,gate.z).group;
     const group=new T.Group();group.position.set(gate.x,0,gate.z);group.userData.moves=true;parent.add(group);
     if(gate.axis==='x')group.rotation.y=Math.PI/2;
     for(let i=-5;i<=5;i++)mesh(group,unit,scheme.metal,i*.20,1.04,0,.045,2.08,.07);
     for(const y of [.13,1.22,2.01])mesh(group,unit,scheme.black,0,y,0,2.39,.077,.14);
+    mesh(group,unit,gateShadow,0,1.04,0,2.39,2.08,.09);
+    group.traverse(item=>{if(item.isMesh)item.castShadow=true;});
     const lamp=mesh(parent,unit,scheme.trim,gate.x,2.14,gate.z,.21,.09,.23);
     gateNodes.set(gate.id,{group,lamp});
   }
   for(const [floor,regions] of Object.entries(regionIndex.floors)){
     for(const region of regions.values()){
       region.panel=wallInstances(region.group,unit,floor==='B1'?scheme.tunnelWall:scheme.wall,region.walls,'panel');
+      if(region.panel)region.panel.castShadow=true;
+      for(const wall of region.walls)wall.meshes[0].castShadow=true;
       region.trim=wallInstances(region.group,unit,scheme.trim,region.walls,'trim');
     }
   }
@@ -295,6 +305,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       model.traverse(m=>{
         if(m.isMesh){
           m.material=m.material.clone();
+          sectorLight.material(m.material);
           if(/fabric|leather/i.test(m.material.name))m.material.color.lerp(new T.Color(actorPalette[Array.from(rec.character).reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%actorPalette.length]),.57);
           m.castShadow=true;
         }
@@ -354,7 +365,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   const detected=Array.from({length:4},()=>mesh(mover,cylinder,scheme.red,0,0,0,.38,.038,.38));
   const warning=new T.Mesh(new T.PlaneGeometry(RULES.attackWidth*2,RULES.attackRange),new T.MeshBasicMaterial({color:0xb43c30,transparent:true,opacity:.32,depthWrite:false,side:T.DoubleSide}));
   warning.visible=false;scene.add(warning);
-  let shadowAt=-Infinity,shadowX,shadowZ,shadowAim;
+  let shadowAt=-Infinity,shadowX,shadowZ,shadowAim,shadowFloor,shadowId;
   flash.shadow.autoUpdate=false;
   let sightSnapshot,sight,beam;
   function worldFor(s){
@@ -362,7 +373,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       sightSnapshot=s;
       sight={gates:Object.fromEntries(s.gates.map(g=>[g.id,g])),
         generators:Object.fromEntries(Object.entries(s.generators).map(([id,v])=>[id,{progress:v.online?1:0}])),
-        rules:{repair:1},contracted:s.contracted,outcome:s.outcome};
+        rules:{repair:1,blackout:s.blackout},contracted:s.contracted,outcome:s.outcome,afterOpen:s.afterOpen};
     }
     return sight;
   }
@@ -376,8 +387,8 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     actor.lens.getWorldPosition(flash.position);
     flash.position.y=Math.max(.36,flash.position.y);
     const yaw=lit.aim??lit.facing,dx=Math.sin(yaw),dz=Math.cos(yaw);
-    if(!beam||beam.snapshot!==s||beam.id!==lit.id||Math.abs(beam.x-lit.x)>.12||
-      Math.abs(beam.z-lit.z)>.12||Math.abs(angle(yaw,beam.yaw))>.05){
+    if(!s.blackout&&(!beam||beam.snapshot!==s||beam.id!==lit.id||Math.abs(beam.x-lit.x)>.12||
+      Math.abs(beam.z-lit.z)>.12||Math.abs(angle(yaw,beam.yaw))>.05)){
       let d=1.2;
       const world=worldFor(s);
       beamEnd.floor=lit.floor;
@@ -388,14 +399,15 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       }
       beam={id:lit.id,snapshot:s,x:lit.x,z:lit.z,yaw,range:d+.45};
     }
-    flash.distance=beam.range;
-    flash.target.position.set(flash.position.x+dx*8,flash.position.y-2.6,flash.position.z+dz*8);
+    flash.distance=s.blackout?BLACKOUT_RULES.flashRange:beam.range;
+    flash.target.position.set(flash.position.x+dx*8,flash.position.y-(s.blackout?1.05:2.6),flash.position.z+dz*8);
     flash.target.updateMatrixWorld();
-    flash.castShadow=options.shadow!=='off';
+    flash.castShadow=!!s.blackout||options.shadow!=='off';
     const cadence=options.shadow==='high'?33:66;
     if(flash.castShadow&&at-shadowAt>=cadence&&
-      (at-shadowAt>350||Math.abs(lit.x-shadowX)>.02||Math.abs(lit.z-shadowZ)>.02||Math.abs(angle(yaw,shadowAim))>.02)){
-      flash.shadow.needsUpdate=true;shadowAt=at;shadowX=lit.x;shadowZ=lit.z;shadowAim=yaw;
+      (shadowId!==lit.id||shadowFloor!==lit.floor||at-shadowAt>350||Math.abs(lit.x-shadowX)>.02||
+        Math.abs(lit.z-shadowZ)>.02||Math.abs(angle(yaw,shadowAim))>.02)){
+      flash.shadow.needsUpdate=true;shadowAt=at;shadowX=lit.x;shadowZ=lit.z;shadowAim=yaw;shadowFloor=lit.floor;shadowId=lit.id;
     }
   }
   function otherFlashlights(s,me){
@@ -428,11 +440,15 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     appearanceSnapshot=s;
     for(const door of staticDoors)door.plate.visible=s?.rooms?.[door.id]===false;
     const loot=new Map(s?.loot?.map(item=>[item.id,item]));
-    for(const {t,indicator,node} of objectNodes.values()){
+    for(const {t,indicator,node} of objectNodes){
       if(t.kind==='repair')indicator.material=s?.generators?.[t.id]?.online?scheme.green:scheme.red;
       if(t.kind==='extract'){
         indicator.material=s?.exits?.[t.id]?.open?scheme.green:scheme.red;
         node.visible=t.id==='A'||s?.exits?.B?.eligible===true;
+      }
+      if(t.kind==='hatch'){
+        indicator.visible=!!s?.blackout;
+        indicator.material=t.egress?scheme.lamp:s?.tunnel?.state==='open'&&(!t.door||s.rooms?.[t.door])?scheme.green:scheme.red;
       }
       if(t.kind==='loot'){
         const box=loot.get(t.id);
@@ -487,6 +503,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
         wall.materials=wall.base.map((material,i)=>{
           const faded=fadePool.get(material)?.pop()??material.clone();
           faded.map=material.map;
+          sectorLight.material(faded);
           wall.meshes[i].material=faded;
           return faded;
         });
@@ -517,6 +534,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     }
     yaw+=angle(desired,yaw)*(1-Math.exp(-8*dt));
     const currentFloor=me?.floor??'L0';
+    sectorLight.update(s,currentFloor);
     const x=me?.x??35,z=me?.z??31;
     cameraGoal.set(x-Math.sin(yaw)*.76/magnification+(me?.vx??0)*.17/magnification,.95,
       z-Math.cos(yaw)*.76/magnification+(me?.vz??0)*.17/magnification);
@@ -536,7 +554,8 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       else a.group.position.lerp(candidate.set(rec.x,0,rec.z),lerp);
       a.active=true;a.group.rotation.y+=angle(rec.attack?.yaw??rec.facing,a.group.rotation.y)*(1-Math.exp(-15*dt));
       const speed=Math.hypot(rec.vx,rec.vz);
-      const name=rec.health==='DOWN'?'crawl':rec.attack?'strike':rec.action?actionClip[rec.action.kind]??'idle':rec.flash?speed>.11?'flashlight_walk':'flashlight_hold':
+      const name=rec.health==='DOWN'?'crawl':rec.attack?(library.has(rec.attack.animation)?rec.attack.animation:'strike'):
+        rec.action?actionClip[rec.action.kind]??'idle':rec.flash?speed>.11?'flashlight_walk':'flashlight_hold':
         rec.health==='INJURED'?(speed>.11?'injured_walk':'injured_idle'):speed>2.82?'run':speed>.11?'walk':'idle';
       if(a.clip!==name){
         const animation=a.mixer.clipAction(library.get(name)??library.get('idle'));
@@ -549,15 +568,15 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     }
     for(const [id,a] of avatar)if(!visible.has(id)){a.group.visible=false;a.active=false;}
     split('animation');
-    if(patchLight.visible||s?.beamPatches?.length){
-      const patch=s?.beamPatches?.[0];patchLight.visible=!!patch;
+    if(patchLight.visible||s?.beamPatches?.length&&!s.blackout){
+      const patch=!s?.blackout&&s?.beamPatches?.[0];patchLight.visible=!!patch;
       if(patch)patchLight.position.set(patch.x,.7,patch.z);
     }
     const mode=s?.lighting??0,hall=currentFloor==='B1';
-    ambience.intensity=(mode===3?.22:hall?.84:1.16)*brightness;
-    fill.intensity=(mode===3?.045:.52)*brightness;
+    ambience.intensity=(s?.blackout?.045:mode===3?.22:hall?.84:1.16)*brightness;
+    fill.intensity=(s?.blackout?.012:mode===3?.045:.52)*brightness;
     stageLight.color.setHex(mode===1?0x8ab39b:mode===2?0xe47865:hall?0xb3baa2:0xffbd7f);
-    stageLight.intensity=(mode===3?0:hall?18:26)*brightness;
+    stageLight.intensity=(s?.blackout||mode===3?0:hall?18:26)*brightness;
     const fixture=locationProps.find(p=>p.floor===currentFloor&&Math.hypot(p.x-x,p.z-z)<4.15);
     const interior=fixture&&mode===0;
     stageLight.position.set(interior?x*.6+fixture.x*.4:x-.75,hall?2.15:3,interior?z*.6+fixture.z*.4:z-1.3);
@@ -574,8 +593,11 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     const telegraph=me?[me,...s.actors].find(a=>a.attack):null;
     warning.visible=!!telegraph;
     if(telegraph){
-      const a=telegraph.attack;
-      warning.position.set(a.x+Math.sin(a.yaw)*RULES.attackRange/2,.030,a.z+Math.cos(a.yaw)*RULES.attackRange/2);
+      const a=telegraph.attack,origin=a.delivery==='melee'?telegraph:a;
+      const range=a.range??RULES.attackRange,width=a.width??RULES.attackWidth;
+      warning.material.color.setHex(a.fx==='projectile'?0xd8a168:0xb43c30);
+      warning.position.set(origin.x+Math.sin(a.yaw)*range/2,.030,origin.z+Math.cos(a.yaw)*range/2);
+      warning.scale.set(width/RULES.attackWidth,range/RULES.attackRange,1);
       warning.rotation.set(-Math.PI/2,0,-a.yaw);
     }
     const fire=me&&s.loot.find(v=>v.burn&&s.now-v.burn<12);
@@ -592,8 +614,9 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       }
       motes.instanceMatrix.needsUpdate=true;
     }
-    const working=me&&[me,...s.actors].find(a=>a.action?.kind==='repair'&&
-      (s.now-a.action.start)%1.5<.25);
+    const surge=me&&s.events?.findLast(e=>['overload','staticShock'].includes(e.type)&&e.place);
+    const working=surge?.place??(me&&[me,...s.actors].find(a=>a.action?.kind==='repair'&&
+      (s.now-a.action.start)%1.5<.25));
     const runFx=(effect,at,age,type)=>{
       const frame=Math.floor(age*effect.rate)%16;
       effect.texture.offset.set((frame%4)*.25,(3-Math.floor(frame/4))*.25);
@@ -615,7 +638,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     fxLight.visible=!!origin;
     if(origin){fxLight.position.set(origin.x,1.2,origin.z);fxLight.intensity=8+Math.sin(age*21)*2.3;}
     const effects=runFx(flameFx,origin,age,'flame')+runFx(smokeFx,origin,age,'smoke')+
-      runFx(sparkFx,working,working?s.now-working.action.start:0,'spark');
+      runFx(sparkFx,working,working?.action?s.now-working.action.start:s.now%1,'spark');
     for(const [i,node] of pickups.entries()){
       const item=me&&s.items?.[i];node.visible=!!item;
       if(item){node.position.set(item.x,.18,item.z);node.rotation.y=s.now*.85;}
@@ -652,7 +675,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   function settings(next){
     options=graphicsOptions(next);
     scale=adjustment.reset(performance.now(),options.scale);
-    const shadowSize=options.shadow==='high'?1024:512;
+    const shadowSize=options.shadow==='high'?1024:options.shadow==='off'?256:512;
     if(flash.shadow.mapSize.x!==shadowSize){
       flash.shadow.mapSize.set(shadowSize,shadowSize);
       flash.shadow.map?.dispose();flash.shadow.map=null;flash.shadow.needsUpdate=true;
@@ -764,6 +787,10 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     brightness(value){brightness=cap(Number(value)||1,.75,1.25);},
     framing(value){if(CAMERA_COMPARISONS.includes(value)){magnification=value;project();}return magnification;},
     captureFrames(fps){return webgl.domElement.captureStream(fps);},
+    screenPosition(at){
+      candidate.set(at.x,.78,at.z).project(camera);
+      return {x:(candidate.x+1)*innerWidth/2,y:(1-candidate.y)*innerHeight/2};
+    },
     aim(at,p){
       if(!at||!p)return null;
       pointer.set(at.x/innerWidth*2-1,1-at.y/innerHeight*2);

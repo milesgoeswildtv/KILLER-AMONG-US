@@ -29,3 +29,20 @@ export const ABILITIES={
   sam:{passive:{label:'Firestarter · kit pending'},active:{label:'Burn supply case',action:'ignite',windup:'signatureWindup',cooldown:'signatureCooldown'},killer:{label:'Killer kit pending'}},
 };
 export const FINISHED_STATES=['DEAD','ESCAPED'];
+
+export const BLACKOUT_RULES=Object.freeze({
+  ...RULES,blackout:true,
+  killerMinSpawnDistance:18,survivorMinSpawnDistance:3,maxSpawnAttempts:24,validSpawnLocations:null,
+  survivorBaseSpeed:1,killerBaseSpeed:.9,chaseStep:30,chaseGrace:5,
+  chaseMultipliers:[.9,.9333,.9667,1,1.0333,1.0667],
+  flashRange:13,flashConeCos:.925,
+  tunnelOpenTime:45,tunnelOverride:5,emergencyRelease:5,afterhoursOverride:12,
+  repairRate:1,repairCooperation:[0,1,2,3],
+  basicAttack:{id:'basic',delivery:'melee',range:2.15,width:.82,cooldown:8,windup:.45,animation:'strike',fx:'strike',sound:'strike'},
+  characterAttacks:{},
+  paranoiaRadius:7,paranoiaAudioInterval:8,paranoiaExitBuffer:1,
+  preyMinInterval:7,preyMaxInterval:14,
+  skillCheckMinInterval:12,skillCheckMaxInterval:22,skillCheckResponseTime:3,skillCheckRadius:1.35,
+  skillCheckIndicatorSize:46,staticShockDuration:2,overloadTallyThreshold:3,overloadDamage:1,
+  loot:{...RULES.loot,flashlight:0},
+});

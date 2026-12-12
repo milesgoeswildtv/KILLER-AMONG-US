@@ -22,6 +22,7 @@ const isDev=new URLSearchParams(location.search).get('dev')==='1';
 const cameraLab=isDev&&(import.meta.env.DEV||import.meta.env.VITE_LOCKDOWN_CAMERA_LAB==='1');
 let token=sessionStorage.getItem(tokenKey),state=null,roster=[],predict=null,view=null,sampleMetrics={};
 let account=null,lobbyAvailable=false;
+let submittedSkill=null;
 let queue=[],sending=false,failures=0,seq=0,clockOffset=0,noticeUntil=0;
 let predictionWorld,networkMs=null,graphicsLost=false,clientWorkMs=0;
 let lastHud=0,lastPhase=null,lastMatch=null,lastEvent=0,lastFoot=null,lastRoom=null,visiblePanel=null;
@@ -149,13 +150,15 @@ function audioSettings(){
 }
 function objectives(){
   const me=state?.me;if(!me?.inventory)return;
-  const area=showPanel('Objectives & intelligence');
-  area.append(node('p','Power all four generators and open Escape A. Identification can unlock Escape B.'));
+  const area=showPanel(state.blackout?'Objectives':'Objectives & intelligence');
+  area.append(node('p',state.blackout?'Restore all four generators to trigger LØCKDØWN and unlock Escape A.':
+    'Power all four generators and open Escape A. Identification can unlock Escape B.'));
+  if(state.blackout&&state.killer)area.append(node('p',`Killer · ${subject(state.killer.character).name}`));
   const circuits=Object.entries(state.circuits??{}).map(([id,yes])=>({control:'North',after:'West',kitchen:'East',office:'South'}[id]+(yes?' online':' offline')));
   area.append(node('p',circuits.join(' · ')));
   if(state.graceAt)area.append(node('p',`Identification deadline in ${fmt(state.graceAt-state.now)}`));
   for(const clue of me.intelligence)area.append(node('p',`${clue.room==='after'?'Access record':'Staff log'} · ${clue.candidates.map(id=>subject(id).name).join(', ')}`));
-  if(!me.intelligence.length)area.append(node('p','No intelligence in your records.'));
+  if(!state.blackout&&!me.intelligence.length)area.append(node('p','No intelligence in your records.'));
   for(const rec of state.tracked??[]){
     const character=state.roster.find(p=>p.id===rec.id)?.character;
     const dx=rec.x-me.x,dz=rec.z-me.z;
@@ -195,7 +198,7 @@ function equipment(){
 function killer(){
   const me=state?.me;if(me?.role!=='Killer')return;
   const area=showPanel('Killer toolkit');
-  if(state.outcome)area.append(button('Commit directional attack',()=>{send({act:'attack'});closePanel();},(me.cooldowns.attack??0)>state.now));
+  if(state.outcome||state.blackout)area.append(button('Commit basic attack',()=>{send({act:'attack'});closePanel();},(me.cooldowns.attack??0)>state.now));
   const box=state.contacts.find(c=>c.canCompromise);
   for(const [trap,data] of Object.entries(TRAPS)){
     area.append(button(data.label,()=>{send({act:'trap',trap,id:box?.id});closePanel();},
@@ -236,11 +239,17 @@ window.addEventListener('keydown',e=>{
   if(e.code==='Tab'&&state?.phase==='active'&&!visiblePanel&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)){
     e.preventDefault();objectives();
   }
-  if(e.code==='KeyV'&&state?.me?.role==='Killer'&&state?.outcome&&!visiblePanel&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)){
+  if(e.code==='KeyV'&&state?.me?.role==='Killer'&&(state?.blackout||state?.outcome)&&!visiblePanel&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)){
     e.preventDefault();send({act:'attack'});
   }
 });
 $('#interact').onclick=primary;
+$('#skill-check').onclick=()=>{
+  const skill=state?.me?.skillCheck;
+  if(!skill||submittedSkill===skill.id)return;
+  submittedSkill=skill.id;
+  queue.unshift({act:'skillCheck',id:skill.id});
+};
 $('#ready').onclick=()=>send({act:'ready',ready:!state.seats.find(p=>p.id===state.meId)?.ready});
 $('#start').onclick=()=>send({act:'start'});
 $('#fill-bots').onclick=()=>send({act:'fillBots'});
@@ -325,21 +334,21 @@ function applyState(next,notice){
   if(!next)return;
   const before=state;
   if(next.matchId!==lastMatch){
-    lastMatch=next.matchId;queue=[];seq=next.me?.ack??0;predict=null;lastEvent=0;lastPhase=null;lastFoot=null;closePanel();
+    lastMatch=next.matchId;queue=[];seq=next.me?.ack??0;predict=null;lastEvent=0;lastPhase=null;lastFoot=null;submittedSkill=null;closePanel();
   }
   if(next.outcome&&(!lastPhase||lastPhase!==next.outcome)&&next.phase==='active'){
     const banner=$('#transition');banner.hidden=false;
-    banner.textContent=next.outcome==='survivor'?'SURVIVOR LØCKDØWN':'KILLER LØCKDØWN';
+    banner.textContent=next.blackout?'LØCKDØWN · ESCAPE A IS AVAILABLE':next.outcome==='survivor'?'SURVIVOR LØCKDØWN':'KILLER LØCKDØWN';
     setTimeout(()=>{banner.hidden=true;},3300);
   }
   if(next.outcome)lastPhase=next.outcome;
-  if(next.phase==='loading')note(`Private assignment · ${next.role}`);
+  if(next.phase==='loading'&&!next.blackout)note(`Private assignment · ${next.role}`);
   if(next.phase==='active'&&before?.phase!=='active')view?.resetTiming();
   state=next;clockOffset=next.now-wallClock();
   predictionWorld=next.phase==='active'&&next.generators?{
-    rules:{radius:RULES.radius,repair:1},gates:Object.fromEntries(next.gates.map(g=>[g.id,g])),
+    rules:{radius:RULES.radius,repair:1,blackout:next.blackout},gates:Object.fromEntries(next.gates.map(g=>[g.id,g])),
     generators:Object.fromEntries(Object.entries(next.generators).map(([id,g])=>[id,{progress:g.online?1:0}])),
-    contracted:next.contracted,outcome:next.outcome,
+    contracted:next.contracted,outcome:next.outcome,afterOpen:next.afterOpen,
   }:null;
   if(next.me?.ack!=null)seq=Math.max(seq,next.me.ack);
   const me=next.me;
@@ -352,6 +361,7 @@ function applyState(next,notice){
       lastRoom=me.area;
       $('#room-banner').animate([{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'translateY(0)'}],{duration:380});
     }
+    if(next.blackout&&next.tunnel?.state==='locked'&&before?.tunnel?.state==='open')note('TUNNEL LØCKØUT');
   }else predict=null;
   if(notice)note(notice);
   audio.own(next,before);
@@ -401,8 +411,14 @@ function renderLobby(){
   $('#account').hidden=!!state||!account||lobbyAvailable;
   $('#seated').hidden=state?.phase!=='lobby';
   $('#results').hidden=state?.phase!=='finished';
+  const reveal=$('#role-reveal');
+  reveal.hidden=state?.phase!=='loading'||!state.blackout;
   if(state?.phase==='loading'){
-    $('#lobby-message').textContent=`Private assignment · ${state.role} · starting in ${fmt(state.startAt-(wallClock()+clockOffset))}`;
+    const begins=fmt(state.startAt-(wallClock()+clockOffset));
+    if(state.blackout){
+      reveal.textContent=state.role==='Killer'?'YOU ARE THE KILLER':`YOU ARE A SURVIVOR · KILLER IS ${subject(state.killer.character).name.toUpperCase()}`;
+      $('#lobby-message').textContent=`Starting in ${begins}`;
+    }else $('#lobby-message').textContent=`Private assignment · ${state.role} · starting in ${begins}`;
     return;
   }
   if(!state)return;
@@ -411,6 +427,7 @@ function renderLobby(){
   renderedLobby=key;
   if(state.phase==='finished'){
     const results=$('#results-list');results.replaceChildren();
+    if(state.winner)results.append(node('strong',`${state.winner.toUpperCase()} WIN · ${state.endReason}`));
     for(const p of state.results)results.append(node('p',`${p.name} · ${subject(p.character).name} · ${p.role} · ${p.health}`));
     $('#return').hidden=!state.host;
     $('#lobby-message').textContent=state.host?'':'Waiting for the host to reopen the lobby.';
@@ -434,39 +451,81 @@ function renderLobby(){
   }
 }
 let drawnInventory='',drawnGenerators='';
+const healthLabel=health=>health==='DOWN'?'DØWNED':health==='KNOCKED OUT'?'INCAPACITATED':health;
+function blackoutStatus(me,t){
+  const paranoia=$('#paranoia'),chase=$('#chase'),tunnel=$('#tunnel-status');
+  paranoia.hidden=!me.paranoia;
+  chase.hidden=!me.chase||!me.chase.visible&&me.chase.grace===null;
+  if(!chase.hidden){
+    const momentum=Math.round(me.speedMultiplier*100);
+    chase.textContent=me.chase.grace!==null?`CHASE · LOST IN ${Math.ceil(me.chase.grace)}s · ${momentum}%`:
+      me.chase.progress>=1?'CHASE · MAXIMUM SPEED':`CHASE · ${fmt(me.chase.elapsed)} · ${momentum}%`;
+  }
+  tunnel.hidden=!state.tunnel||state.tunnel.state==='available'&&me.floor!=='B1';
+  if(!tunnel.hidden)tunnel.textContent=state.tunnel.state==='open'?`TUNNELS OPEN · ${fmt(state.tunnel.until-t)}`:
+    state.tunnel.state==='locked'?'TUNNEL LØCKØUT':state.tunnel.state==='overridden'?'ØVERRIDDEN · USE CØNTRØL SWITCH':'TUNNELS CLOSED';
+}
+function renderSkill(){
+  const indicator=$('#skill-check'),skill=state?.me?.skillCheck;
+  const visible=skill&&view&&!visiblePanel&&state.phase==='active'&&submittedSkill!==skill.id&&skill.expires>wallClock()+clockOffset;
+  indicator.hidden=!visible;
+  if(!visible)return;
+  const at=view.screenPosition(skill);
+  indicator.style.left=Math.min(innerWidth*.85,Math.max(innerWidth*.15,at.x))+'px';
+  indicator.style.top=Math.min(innerHeight*.70,Math.max(innerHeight*.23,at.y))+'px';
+  indicator.style.setProperty('--check-size',skill.size+'px');
+}
 function renderGame(){
   const me=state?.me;if(!me||state.phase!=='active')return;
   $('#disconnect').hidden=failures<3;
   if(noticeUntil<time())hudStatus.textContent='';
   const t=wallClock()+clockOffset;
   const phase=$('#phase');
-  const label=state.outcome==='survivor'?'SURVIVOR ADVANTAGE':state.outcome==='killer'?'KILLER ADVANTAGE':'PRE-LØCKDØWN';
+  const objectivesButton=$('#match-header [data-act="objectives"]');
+  labelText(objectivesButton,state.blackout?'Goals':'Intel');
+  objectivesButton.setAttribute('aria-label',state.blackout?'Objectives':'Objectives and intelligence');
+  const label=state.blackout?(state.outcome?'LØCKDØWN':'BLACKØUT'):
+    state.outcome==='survivor'?'SURVIVOR ADVANTAGE':state.outcome==='killer'?'KILLER ADVANTAGE':'PRE-LØCKDØWN';
   const phaseClass=state.outcome?`adv-${state.outcome}`:'';
   if(phase.className!==phaseClass)phase.className=phaseClass;
   labelText(phaseTitle,`${label} · ${state.outcome?fmt(state.deadline-t):fmt(t-state.startedAt)}`);
-  labelText(phaseDetail,state.graceAt?`IDENTIFICATION ${fmt(state.graceAt-t)}`:state.contractionAt-t<35&&!state.contracted?'EVACUATION IMMINENT':'');
-  const restricted=['DEAD','ESCAPED','KNOCKED OUT','REVIVABLE','REVIVING'].includes(me.health);
+  labelText(phaseDetail,state.blackout?'':state.graceAt?`IDENTIFICATION ${fmt(state.graceAt-t)}`:state.contractionAt-t<35&&!state.contracted?'EVACUATION IMMINENT':'');
+  blackoutStatus(me,t);
+  const restricted=['DEAD','ESCAPED','KNOCKED OUT','INCAPACITATED','REVIVABLE','REVIVING'].includes(me.health);
   $('#waiting').hidden=!restricted;
   if(restricted){
-    $('#health-wait').textContent=me.health;
-    $('#waiting-copy').textContent=me.until?`${fmt(me.until-t)} · Afterhours`:'Waiting for the remaining players.';
+    $('#health-wait').textContent=healthLabel(me.health);
+    const recovery=me.afterhours;
+    $('#waiting-copy').textContent=recovery?(recovery.locked?'AFTERHØURS locked · external Øverride required':
+      recovery.paused?'AFTERHØURS unpowered · revival paused':me.health==='REVIVING'?'Survivor reviving you':
+      `${fmt(recovery.remaining)} · ${me.health==='REVIVABLE'?'eligible for revival':'until revival eligibility'}`):
+      me.until?`${fmt(me.until-t)} · Afterhours`:'Waiting for the remaining players.';
   }
   $('#hud').hidden=restricted;
   $('#touch-actions').hidden=restricted;
   $('#joystick').hidden=restricted;
   if(!me.inventory){$('#context').hidden=true;return;}
-  $('#floor').textContent=me.floor+' · '+(me.role==='Killer'?(state.outcome?'REVEALED KILLER':'PRIVATE · KILLER'):'SURVIVOR');
+  $('#floor').textContent=me.floor+' · '+(me.role==='Killer'?(state.blackout?'YOU ARE THE KILLER':
+    state.outcome?'REVEALED KILLER':'PRIVATE · KILLER'):'SURVIVOR');
   labelText($('#area'),me.area);
-  $('#room-goal').textContent=state.contracted?'Evacuate closed sectors':state.exits?.A.eligible?'Extraction available':'Restore power · investigate · survive';
+  $('#room-goal').textContent=state.blackout?(me.afterhoursLocked?'AFTERHØURS sealed · external Øverride required':
+    state.contracted?'Escape A online':me.flash?'Restore quadrant power':'Use your flashlight · F / LIGHT'):
+    state.contracted?'Evacuate closed sectors':state.exits?.A.eligible?'Extraction available':'Restore power · investigate · survive';
   const profile=$('#portrait');
   if(profile.dataset.id!==me.character){profile.src=asset(`roster/${me.character}.webp`);profile.dataset.id=me.character;}
   labelText($('#character'),subject(me.character).name);
-  $('#life').textContent=`${'♥'.repeat(Math.max(0,me.hp))}${'♡'.repeat(2-Math.max(0,me.hp))} ${me.health}`;
+  $('#life').textContent=`${'♥'.repeat(Math.max(0,me.hp))}${'♡'.repeat(2-Math.max(0,me.hp))} ${healthLabel(me.health)}`;
   $('#statuses').textContent=[me.lastChance?'LAST CHANCE':'',...Object.keys(me.status),me.health==='DOWN'?fmt(me.until-t):''].filter(Boolean).join(' · ');
   const stamina=$('#stamina');stamina.hidden=me.stamina>=me.staminaMax-.5;stamina.style.width=Math.max(0,me.stamina/me.staminaMax*100)+'%';
   $('#killer').hidden=me.role!=='Killer';$('#touch-killer').hidden=me.role!=='Killer';
-  $('#touch-attack').hidden=me.role!=='Killer'||!state.outcome;
-  $('#touch-attack').disabled=(me.cooldowns.attack??0)>state.now;
+  for(const id of ['#touch-attack','#basic-attack']){
+    $(id).hidden=me.role!=='Killer'||!state.blackout&&!state.outcome;
+    $(id).disabled=(me.cooldowns.attack??0)>state.now;
+  }
+  for(const control of document.querySelectorAll('[data-act="flash"]')){
+    control.classList.toggle('on',me.flash);
+    control.setAttribute('aria-pressed',String(me.flash));
+  }
   $('#ability').title=me.ability?.passive?.label??'Character kit pending';
   if(state.generators){
     const stages=Object.entries(state.generators).map(([id,g])=>[id,g.online,g.online?100:Math.round(g.progress*100)]);
@@ -486,6 +545,10 @@ function renderGame(){
     }));
   }
   const ctx=state.contacts?.find(c=>!c.alternate);
+  const tallies=$('#repair-tallies');
+  tallies.hidden=!state.blackout||me.action?.kind!=='repair'||restricted;
+  if(!tallies.hidden)tallies.textContent=`${me.action.tallies}/${me.action.tallyLimit} TALLIES`+
+    (me.action.shockUntil>state.now?' · STATIC SHØCK':'');
   $('#context').hidden=restricted||!ctx&&!me.action;
   if(!$('#context').hidden){
     $('#interact').textContent=me.action?(me.action.kind==='identify'?'Submitting…':me.action.kind.replace(/([A-Z])/g,' $1').replace(/^./,s=>s.toUpperCase())+'…'):(ctx?.label??'Interact');
@@ -504,7 +567,7 @@ function loop(ms){
     const valid=me.hp>0||me.health==='DOWN';
     let pace=i.sprint&&me.hp>0&&!me.exhausted&&me.stamina>0?RULES.sprint:RULES.walk;
     if(me.health==='DOWN')pace=RULES.walk*RULES.crawl;
-    else pace*=(me.hp===1?RULES.injured:1)*(state.outcome==='survivor'?1.1:state.outcome==='killer'&&me.role==='Killer'?1.2:1);
+    else pace*=(me.hp===1?RULES.injured:1)*(me.speedMultiplier??(state.outcome==='survivor'?1.1:state.outcome==='killer'&&me.role==='Killer'?1.2:1));
     if(!valid||statuses.STUNNED)pace=0;
     const n=Math.max(1,Math.hypot(i.x,i.z)),cos=Math.cos(i.yaw),sin=Math.sin(i.yaw);
     const dx=(i.x*cos-i.z*sin)*pace*dt/n,dz=(-i.x*sin-i.z*cos)*pace*dt/n;
@@ -526,6 +589,7 @@ function loop(ms){
   if(view&&!document.hidden&&elapsed!==null){
     const began=performance.now();
     sampleMetrics=view.render(state,predict,Math.min(.12,elapsed/1000));
+    renderSkill();
     renderMs=performance.now()-began;
   }
   if(ms-lastHud>135){

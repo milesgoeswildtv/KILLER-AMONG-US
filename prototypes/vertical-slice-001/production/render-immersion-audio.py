@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import wave
 
@@ -134,7 +135,22 @@ def cues():
     emit("strain_loop", band(t, 120, 840, 80) * (swells(t, 4, .26) * .85 + .12 * swells(t, 2, 2.6)), .36)
 
 
+def blackout_cues():
+    t = time(2.2)
+    emit("paranoia", sum(drip(t, at, hz, .35) for at, hz in [(0, 58), (.39, 49), (.82, 61)])
+         + band(t, 100, 410, 117) * np.sin(np.pi * t / 2.2) ** 2 * .18, .41)
+    for index, (duration, air, seed) in enumerate([(1.05, 650, 80), (1.36, 800, 81), (.84, 590, 82)], 1):
+        t = time(duration)
+        envelope = np.sin(np.pi * t / duration) ** 2 * (.58 + .40 * np.exp(-t * 6))
+        emit(f"prey_{index}", (band(t, 130, air, seed) + .15 * tone(t, 89 - 10 * t)) * envelope, .45)
+    t = time(2.35)
+    emit("overload", (band(t, 100, 3200, 106) * .55 + tone(t, 72 - 13 * t) * .44)
+         * (1 - np.exp(-t * 260)) * np.exp(-t * 3.4) + drip(t, .28, 188, .17) * .33, .59)
+
+
 if __name__ == "__main__":
-    score()
-    rooms()
-    cues()
+    if "--blackout" not in sys.argv:
+        score()
+        rooms()
+        cues()
+    blackout_cues()

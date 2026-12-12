@@ -7,12 +7,14 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { createRealtime, addSeat, seat, input, command, tick, ROSTER } from './match.js';
 import { view } from './view.js';
-import { RULES } from '../shared/config.js';
+import { BLACKOUT_RULES, RULES } from '../shared/config.js';
 
 export const FAST={...RULES,repair:4,extraction:6,intelligence:2.8,lootSearch:2.5,identify:1.2,
   fieldRevive:3,firstDown:16,secondDown:10,recoveryLock:7,recoveryWindow:33,secondaryRevive:6,
   natural:390,absolute:540,grace:100,allowance:{survivor:220,killer:150},
   trapArm:2,trapCooldown:5,sabotage:2,sabotageCooldown:10};
+export const FAST_BLACKOUT={...BLACKOUT_RULES,repair:14,extraction:8,lootSearch:2.5,fieldRevive:3,firstDown:16,
+  secondDown:10,recoveryLock:7,recoveryWindow:33,secondaryRevive:6,absolute:540,skillCheckMinInterval:5,skillCheckMaxInterval:9};
 const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const now=()=>performance.timeOrigin/1000+performance.now()/1000;
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../dist-realtime');
@@ -51,9 +53,10 @@ async function serve(res,req,base,pathname){
     createReadStream(path).pipe(res);
   }catch{res.writeHead(404).end('Page unavailable');}
 }
-export function makeServer({rules=RULES,fast=false,desktopRoot=root,legacyRoot=null,basePath='/realtime'}={}){
+export function makeServer({rules=BLACKOUT_RULES,fast=false,desktopRoot=root,legacyRoot=null,basePath='/realtime'}={}){
   const apiPath=basePath+'/api/';
-  rules=fast&&rules===RULES?FAST:rules;
+  if(fast&&rules===BLACKOUT_RULES)rules=FAST_BLACKOUT;
+  else if(fast&&rules===RULES)rules=FAST;
   const rooms=new Map(),sessions=new Map(),bursts=new Map();
   let stepTime=now();
   const timer=setInterval(()=>{

@@ -1,6 +1,8 @@
 import { ITEMS, ABILITIES, FINISHED_STATES, CIRCUITS } from '../shared/config.js';
-import { STATIC_TARGETS, GATES, distance, lineClear, roomAt, areaAt, circuit, fullPower, powered, protectedGenerator, roomOpen, visibleTo as visible } from '../shared/world.js';
-import { publicLobby, gateControl, hatchAvailable, exitReady } from './match.js';
+import { STATIC_TARGETS, GATES, GENERATORS, distance, lineClear, areaAt, circuit, powered, protectedGenerator,
+  roomOpen, illuminated, visibleTo as visible } from '../shared/world.js';
+import { publicLobby, gateControl, hatchAvailable, hatchMode, exitReady, canRecoverAfterhours } from './match.js';
+import { afterhoursPatient, attackFor, insideAfterhours, movementMultiplier } from './blackout.js';
 
 const standing=p=>p.hp>0&&!FINISHED_STATES.includes(p.health);
 const equipped=(p,t)=>p.inventory.some(item=>item?.type===t);
@@ -8,7 +10,9 @@ const floorPosition=p=>({x:p.x,z:p.z,floor:p.floor});
 function presentedAction(s,p,own){
   const a=p.action;
   if(!a)return null;
-  if(own)return {kind:a.kind,id:a.id,start:a.start,end:a.end,
+  if(own)return {kind:a.kind,id:a.id,start:a.start,end:a.end,mode:a.mode,
+    ...(s.rules.blackout&&a.kind==='repair'&&{tallies:s.generators[a.id].tallies??0,
+      tallyLimit:s.rules.overloadTallyThreshold,shockUntil:s.generators[a.id].shockUntil??null}),
     progress:a.kind==='repair'?s.generators[a.id].progress/s.rules.repair:a.kind==='extract'?s.exits[a.id].progress/s.rules.extraction:undefined};
   const kind={sabotage:'repair',disarm:'loot',detect:'loot',identify:'switch'}[a.kind]??a.kind;
   return {kind,start:a.start,end:a.end};
@@ -32,18 +36,32 @@ function appContext(s,p){
         break;
       }
       case 'clue': {
+        if(s.rules.blackout)break;
         const entry=s.intelligence[t.room];
         if(roomOpen(s,t.room)&&!entry.found&&!entry.exhausted.includes(t.index))push(t,{...ui,label:`Inspect ${t.label.toLowerCase()}`});break;
       }
-      case 'identify': if(roomOpen(s,'office')&&!p.submitted&&!s.outcome)push(t,{...ui,act:'submit',label:'Submit identification'});break;
-      case 'switch': if(roomOpen(s,'control'))push(t,{...ui,label:'Change emergency lighting'});break;
+      case 'identify': if(!s.rules.blackout&&roomOpen(s,'office')&&!p.submitted&&!s.outcome)push(t,{...ui,act:'submit',label:'Submit identification'});break;
+      case 'switch': if(!s.rules.blackout&&roomOpen(s,'control'))push(t,{...ui,label:'Change emergency lighting'});break;
+      case 'tunnelSwitch':
+        if(s.rules.blackout&&roomOpen(s,'control')&&['available','overridden'].includes(s.tunnel.state))
+          push(t,{...ui,label:'Open tunnels · '+s.rules.tunnelOpenTime+' s'});
+        break;
+      case 'afterOverride':
+        if(s.rules.blackout&&s.contracted&&!s.afterOpen&&p.role==='Survivor'&&!insideAfterhours(p))push(t,ui);
+        break;
       case 'extract':
         if(p.role==='Survivor'&&exitReady(s,t.id))push(t,{...ui,label:`${s.exits[t.id].open?'Enter':'Open'} Escape ${t.id}`});break;
-      case 'hatch': if(hatchAvailable(s,p,t))push(t,{...ui,label:p.floor==='B1'?'Ascend to HQ':'Enter Underbelly'});break;
+      case 'hatch': {
+        const mode=hatchMode(s,p,t);
+        if(hatchAvailable(s,p,t))push(t,{...ui,label:p.floor==='B1'?'Ascend to HQ':'Enter Underbelly'});
+        else if(mode==='override')push(t,{...ui,label:'Tunnel Øverride'});
+        else if(mode==='emergency')push(t,{...ui,label:'Manual emergency release'});
+        break;
+      }
       case 'gate': {
         const gate=s.gates[t.id];
         const control=gateControl(p,t);
-        if(!s.contracted&&['open','closed'].includes(gate.state)){
+        if((!s.contracted||s.rules.blackout)&&['open','closed'].includes(gate.state)){
           push(control,{...ui,label:gate.state==='open'?'Close service gate':'Open service gate',gate:gate.state},1.94);
           if(gate.state==='closed')push(control,{...ui,label:'Manual override',mode:'override',alternate:true},1.94);
           if(gate.state==='closed'&&equipped(p,'lockpick'))push(control,{...ui,label:'Use Lockpick',mode:'pickLock',alternate:true},1.94);
@@ -56,7 +74,9 @@ function appContext(s,p){
   for(const t of s.traps)if(t.detected.has(p.id))push(t,{id:t.id,act:'disarm',label:'Disarm detected trap'});
   for(const teammate of s.players){
     if(teammate===p)continue;
-    if(p.role==='Survivor'&&teammate.role==='Survivor'&&['DOWN','REVIVABLE'].includes(teammate.health)){
+    if(s.rules.blackout&&!visible(s,p,teammate))continue;
+    if(p.role==='Survivor'&&teammate.role==='Survivor'&&
+      (teammate.health==='DOWN'||teammate.health==='REVIVABLE'&&(!s.rules.blackout||canRecoverAfterhours(s)))){
       push(teammate,{id:teammate.id,act:'revive',label:teammate.health==='DOWN'?'Field revival':'Afterhours revival'},s.rules.equipmentReach);
     }
     const healthSlot=p.inventory.findIndex(item=>item?.type==='healthPack');
@@ -85,37 +105,51 @@ function anonymousPatches(s,p,seen){
 export function view(s,p,options={}){
   const lobby=publicLobby(s,p);
   if(s.phase==='lobby')return {...lobby,preview:options.fast===true};
-  if(s.phase==='loading')return {...lobby,role:p.role,preview:options.fast===true};
+  const killer=s.rules.blackout&&s.players.find(player=>player.id===s.revealed);
+  const reveal=killer?{blackout:true,revealed:s.revealed,killer:{id:killer.id,name:killer.name,character:killer.character}}:{};
+  if(s.phase==='loading')return {...lobby,...reveal,role:p.role,preview:options.fast===true};
   if(s.phase==='finished')return {
-    ...lobby, role:p.role, endedAt:s.endedAt, began:s.startedAt, outcome:s.outcome,
+    ...lobby,...reveal,role:p.role,endedAt:s.endedAt,began:s.startedAt,outcome:s.outcome,winner:s.winner,endReason:s.endReason,
     results:s.players.map(v=>({id:v.id,name:v.name,character:v.character,role:v.role,health:v.health,cause:v.cause})),
   };
   const finished=FINISHED_STATES.includes(p.health);
-  if(finished)return {code:s.code,phase:s.phase,now:s.now,meId:p.id,matchId:s.matchId,me:{health:p.health,role:p.role},deadline:s.deadline,outcome:s.outcome};
+  if(finished)return {code:s.code,phase:s.phase,now:s.now,meId:p.id,matchId:s.matchId,me:{health:p.health,role:p.role},
+    ...reveal,deadline:s.deadline,outcome:s.outcome};
   // Every live entity is explicitly projected for the requesting guest.
   const viewable=s.players.filter(entity=>entity!==p&&!FINISHED_STATES.includes(entity.health)&&visible(s,p,entity));
   const seen=new Set(viewable.map(v=>v.id));
-  const tracked=s.players.filter(other=>other.status?.TRACKED?.owner===p.id&&!FINISHED_STATES.includes(other.health)&&other.floor===p.floor)
+  const tracked=s.players.filter(other=>other.status?.TRACKED?.owner===p.id&&!FINISHED_STATES.includes(other.health)&&
+      other.floor===p.floor&&(!s.rules.blackout||seen.has(other.id)))
     .map(other=>({id:other.id,x:Math.round(other.x),z:Math.round(other.z)}));
   const projectActor=v=>{
-    const phase=s.outcome&&v.id===s.revealed;
+    const phase=(s.rules.blackout||s.outcome)&&v.id===s.revealed;
     return {id:v.id,character:v.character,...floorPosition(v),vx:v.vx,vz:v.vz,facing:v.facing,aim:v.aim,
       health:v.health,flash:v.flash&&!v.status.BLINDED,action:presentedAction(s,v,false),attack:v.attack, revealed:Boolean(phase)};
   };
   const events=s.events.flatMap(e=>{
-    if(e.t<s.now-2||p.floor!==e.where.floor||e.player===p.id)return [];
+    if(e.t<s.now-2||p.floor!==e.where.floor||e.player===p.id&&e.type!=='prey')return [];
     const dist=distance(p,e.where);
-    if(dist>13||e.type==='step'&&dist>8)return [];
-    const clear=visible(s,p,e.where);
-    const place=clear?{x:Math.round(e.where.x*2)/2,z:Math.round(e.where.z*2)/2}:null;
-    return [{id:e.id,type:e.type,clear,place,strength:Math.max(.08,1-dist/14),
+    if(dist>13||['step','prey'].includes(e.type)&&dist>8)return [];
+    const own=e.type==='prey'&&e.player===p.id;
+    const clear=own||e.recipients?.includes(p.id)||visible(s,p,e.where);
+    const place=clear&&!own?{x:Math.round(e.where.x*2)/2,z:Math.round(e.where.z*2)/2}:null;
+    return [{id:e.id,type:e.type,clear,place,strength:e.type==='prey'&&!clear ? .28 : Math.max(.08,1-dist/14),
+      sound:e.sound,variant:e.variant,
+      generator:clear&&e.generator?e.generator:undefined,
       surface:e.type==='step'&&clear?e.surface:undefined,pitch:e.type==='step'?e.pitch:undefined}];
   });
-  const deadline=Math.min(s.startedAt+s.rules.natural,s.fullAt===null?Infinity:s.fullAt+s.rules.grace);
+  const deadline=s.rules.blackout?null:Math.min(s.startedAt+s.rules.natural,s.fullAt===null?Infinity:s.fullAt+s.rules.grace);
+  const patient=s.rules.blackout&&afterhoursPatient(p);
+  const chase=p.role==='Killer'&&p.chase;
   return {
     code:s.code, phase:s.phase, matchId:s.matchId,now:s.now,startedAt:s.startedAt,
     deadline:s.deadline,contractionAt:deadline,graceAt:s.fullAt===null||s.outcome?null:deadline,
     contracted:s.contracted,outcome:s.outcome,revealed:s.revealed,lighting:s.lighting,
+    ...reveal,
+    ...(s.rules.blackout&&{
+      quadrants:Object.fromEntries(Object.keys(GENERATORS).map(id=>[id,powered(s,id)])),
+      tunnel:s.tunnel,afterOpen:s.afterOpen,
+    }),
     preview:options.fast===true,
     roster:s.players.map(v=>({id:v.id,character:v.character})),
     me:{
@@ -123,12 +157,21 @@ export function view(s,p,options={}){
       hp:p.hp,health:p.health,facing:p.facing,aim:p.aim,vx:p.vx,vz:p.vz,flash:p.flash&&!p.status.BLINDED,
       stamina:p.stamina,staminaMax:s.rules.stamina*(p.status.EXHAUSTED?.5:1),exhausted:p.exhausted,
       until:p.until,lastChance:p.lastChance,downCount:p.downs,
+      ...(s.rules.blackout&&{
+        illuminated:illuminated(s,p),speedMultiplier:movementMultiplier(s,p),flashlightEquipped:true,
+        basicAttack:p.role==='Killer'?attackFor(s,p):null,skillCheck:p.skillCheck&&{...p.skillCheck,size:s.rules.skillCheckIndicatorSize},
+        paranoia:p.role==='Survivor'&&p.paranoia,paranoiaInterval:s.rules.paranoiaAudioInterval,
+        afterhoursLocked:insideAfterhours(p)&&s.contracted&&!s.afterOpen,
+        afterhours:patient?{remaining:p.recoveryRemaining,paused:!canRecoverAfterhours(s),locked:s.contracted&&!s.afterOpen}:null,
+        chase:chase?{elapsed:chase.elapsed,visible:chase.visible,grace:chase.lostAt===null?null:Math.max(0,s.rules.chaseGrace-s.now+chase.lostAt),
+          cap:s.rules.chaseMultipliers.at(-1),progress:chase.elapsed/(s.rules.chaseStep*(s.rules.chaseMultipliers.length-1))}:null,
+      }),
       status:Object.fromEntries(Object.entries(p.status).map(([key,v])=>[key,v.until])),
       ack:p.inputSeq,action:presentedAction(s,p,true),attack:p.attack,
       inventory:p.inventory.map(item=>item&&{...item,label:ITEMS[item.type]}),selected:p.selected,cooldowns:{...p.cooldowns},
       intelligence:p.intelligence,submitted:p.submitted,messages:p.messages,ability:ABILITIES[p.character]??null,
     },
-    actors:viewable.map(projectActor),tracked,beamPatches:anonymousPatches(s,p,seen),
+    actors:viewable.map(projectActor),tracked,beamPatches:s.rules.blackout?[]:anonymousPatches(s,p,seen),
     generators:Object.fromEntries(Object.entries(s.generators).map(([id,v])=>[id,{
       progress:v.progress/s.rules.repair,online:powered(s,id),protected:protectedGenerator(s,id),sabotaged:v.sabotaged,
     }])),

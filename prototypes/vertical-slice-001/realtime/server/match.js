@@ -4,6 +4,8 @@ import { setupIntelligence } from '../../../../server/lockdown/concurrent/intell
 import { randomInt, shuffle } from '../../../../server/random.js';
 import { RULES, ITEMS, TRAPS, ABILITIES, FINISHED_STATES, CIRCUITS } from '../shared/config.js';
 import { advanceBots } from './bots.js';
+import { afterhoursPatient, advanceChase, attackFor, blackoutSpawns, insideAfterhours, movementMultiplier,
+  newSkill, nextSkillAt, paranoia } from './blackout.js';
 import {
   GENERATORS, GATES, HATCHES, SPAWNS, STATIC_TARGETS, LOOT, EXITS, RECOVERY, TERMINAL, PANEL,
   distance, lineClear, roomAt, areaAt, blocked, circuit, fullPower, powered, protectedGenerator, roomOpen, stepSurface,
@@ -49,15 +51,17 @@ export function publicLobby(state,player){
 }
 function beginMatch(s,random){
   const candidates=SPAWNS.filter(p=>!blocked({rules:s.rules,gates:{},generators:{},contracted:false},p,p.x,p.z));
-  const spawns=shuffle(candidates,random).slice(0,s.rules.seats);
-  requireRule(spawns.length===s.rules.seats,'The map does not have six valid spawns.');
+  const legacySpawns=s.rules.blackout?null:shuffle(candidates,random).slice(0,s.rules.seats);
   const killer=random(s.rules.seats);
+  const spawns=s.rules.blackout?blackoutSpawns(s.rules,killer,random):legacySpawns;
+  requireRule(spawns?.length===s.rules.seats,'The map does not have enough separated valid spawns.');
   s.phase='loading';
   s.matchId=randomUUID();
   s.startAt=s.now+3;
   s.startedAt=s.startAt;
   s.deadline=s.startAt+s.rules.absolute;
   s.outcome=null;s.revealed=null;s.contracted=false;s.fullAt=null;s.lighting=0;
+  s.winner=null;s.endReason=null;
   s.generators=Object.fromEntries(Object.keys(GENERATORS).map(id=>[id,{progress:0,sabotaged:false}]));
   s.exits={A:{progress:0,open:false},B:{progress:0,open:false}};
   s.gates=Object.fromEntries(GATES.map(g=>[g.id,{state:'open',until:null,by:null}]));
@@ -71,14 +75,22 @@ function beginMatch(s,random){
     status:{},flash:false,ready:true,inventory:Array(s.rules.inventory).fill(null),selected:0,
     action:null,attack:null,cooldowns:{},input:readyState(),inputAt:0,inputSeq:0,
     intelligence:[],submitted:false,messages:[],lastChance:false,until:null,seenAt:s.now,
+    skillCheck:null,nextSkill:null,paranoia:false,preyAt:null,recoveryRemaining:null,
   }));
-  setupIntelligence(s,{identificationLocations:10},random);
+  if(s.rules.blackout){
+    s.revealed=s.players[killer].id;
+    s.lighting=3;
+    s.tunnel={state:'available',until:null};
+    s.afterOpen=false;
+    s.players[killer].chase={elapsed:0,lostAt:null,visible:false};
+  }else setupIntelligence(s,{identificationLocations:10},random);
 }
 export function lobbyCommand(s,p,c,random=randomInt){
   if(c.act==='return'){
     requireRule(p.subject===s.host&&s.phase==='finished','Only the host can reopen a finished lobby.');
     s.phase='lobby';s.epoch++;s.createdAt=s.now;
-    for(const player of s.players)player.ready=player.bot;
+    s.revealed=null;
+    for(const player of s.players){player.ready=player.bot;delete player.role;}
     return;
   }
   requireRule(s.phase==='lobby','The match has already started.');
@@ -125,7 +137,7 @@ export function paceFor(s,p,sprint){
   const r=s.rules;
   if(!canMove(p))return 0;
   if(p.health==='DOWN')return r.walk*r.crawl;
-  const phase=s.outcome==='survivor'?r.survivorSpeed:s.outcome==='killer'&&p.role==='Killer'?r.killerSpeed:1;
+  const phase=movementMultiplier(s,p);
   return (sprint?r.sprint:r.walk)*phase*(p.hp===1?r.injured:1);
 }
 export function coordinates(s,p,c,dt,sprint){
@@ -148,6 +160,14 @@ function setPhase(s,value){
     if(['KNOCKED OUT','REVIVABLE','REVIVING'].includes(p.health))eliminate(s,p,'Afterhours closed');
     if(['identify','secondary'].includes(p.action?.kind))p.action=null;
   }
+}
+function startBlackoutLockdown(s){
+  if(s.fullAt!==null||!fullPower(s))return;
+  s.fullAt=s.now;s.lockdownAt=s.now;s.outcome='blackout';s.contracted=true;s.lighting=2;
+  s.afterOpen=false;
+  // A running tunnel window closes on its original clock. Control Room
+  // shutdown prevents scheduling another window, even after an override.
+  for(const p of s.players)if(p.action?.kind==='secondary')cancel(s,p);
 }
 function worldEvent(s,type,p,extra={}){
   s.events.push({id:++s.eventId,t:s.now,type,where:location(p),...extra});
@@ -194,8 +214,13 @@ function recover(s,p,secondary){
   message(s,p,secondary?'Last Chance · recovered in Afterhours':'Field revival complete');
   worldEvent(s,'revive',p);
 }
-function cancel(s,p){
+function cancel(s,p,voluntary=false){
   const action=p.action;
+  if(p.skillCheck){
+    if(voluntary)failSkill(s,p);
+    p.skillCheck=null;
+  }
+  p.nextSkill=null;
   if(action?.kind==='secondary'){
     const recipient=actor(s,action.id);
     if(recipient?.health==='REVIVING')recipient.health='REVIVABLE';
@@ -208,11 +233,22 @@ function cancel(s,p){
 const actor=(s,id)=>s.players.find(p=>p.id===id);
 const free=p=>p.inventory.findIndex(x=>!x);
 function start(s,p,kind,id,duration,extra={}){
-  cancel(s,p);
+  cancel(s,p,true);
+  if(!canAct(p))return;
   p.action={kind,id,start:s.now,end:duration===null?null:s.now+duration,...extra};
+  if(s.rules.blackout&&kind==='repair'&&p.role==='Survivor')p.nextSkill=nextSkillAt(s);
 }
 export const exitReady=(s,id)=>fullPower(s)&&(id==='A'||s.outcome==='survivor');
+export function hatchMode(s,p,h){
+  if(!s.rules.blackout||!near(s,p,h))return null;
+  if(h.egress)return p.floor==='B1'?'emergency':null;
+  if(s.tunnel.state==='open'&&s.now<s.tunnel.until&&
+    (!h.door||roomOpen(s,h.door)))return 'travel';
+  if(s.tunnel.state==='locked'&&p.role==='Survivor')return 'override';
+  return null;
+}
 export function hatchAvailable(s,p,h){
+  if(s.rules.blackout)return hatchMode(s,p,h)==='travel';
   if(!near(s,p,h))return false;
   if(p.floor==='B1')return !h.egress||s.contracted;
   return !h.egress&&!s.contracted&&circuit(s,'control')&&(!h.door||roomOpen(s,h.door));
@@ -225,7 +261,7 @@ export function gateControl(p,t){
 function gateAction(s,p,t,mode){
   const gate=s.gates[t.id];
   requireRule(gate&&near(s,p,t,1.94),'Move to the gate control.');
-  requireRule(!s.contracted,'Evacuation has released this gate.');
+  requireRule(!s.contracted||s.rules.blackout,'Evacuation has released this gate.');
   requireRule(['open','closed'].includes(gate.state),'Gate is already moving.');
   if(mode==='override'||mode==='pickLock'){
     requireRule(gate.state==='closed','This gate is already open.');
@@ -274,12 +310,17 @@ function placeTrap(s,p,c){
   s.traps.push({...trap,id:randomUUID(),type:c.trap,owner:p.id,arm:s.now+s.rules.trapArm,expires:s.now+s.rules.trapLife,detected:new Set([p.id])});
   p.cooldowns.trap=s.now+s.rules.trapCooldown;
 }
-function launchAttack(s,p){
-  requireRule(p.role==='Killer'&&s.outcome,'Direct attacks become available at Lockdown.');
+function launchAttack(s,p,id){
+  requireRule(p.role==='Killer'&&(s.rules.blackout||s.outcome),'Direct attacks become available at Lockdown.');
   requireRule(s.now>=(p.cooldowns.attack??0)&&!p.attack,'Direct attack is cooling down.');
-  p.cooldowns.attack=s.now+s.rules.attackCooldown;
-  cancel(s,p);
-  p.attack={...location(p),yaw:p.aim,at:s.now,hitAt:s.now+s.rules.attackTelegraph};
+  const attack=s.rules.blackout?attackFor(s,p):{cooldown:s.rules.attackCooldown,windup:s.rules.attackTelegraph};
+  requireRule((id===undefined||id===attack.id)&&(!s.rules.blackout||['melee','projectile'].includes(attack.delivery)),
+    'Attack is unavailable.');
+  p.cooldowns.attack=s.now+attack.cooldown;
+  cancel(s,p,true);
+  p.attack={...location(p),yaw:p.aim,at:s.now,hitAt:s.now+attack.windup,
+    ...(s.rules.blackout&&{id:attack.id,delivery:attack.delivery,range:attack.range,width:attack.width,
+      animation:attack.animation,fx:attack.fx})};
   worldEvent(s,'telegraph',p);
 }
 function setNote(s,p,value){
@@ -293,7 +334,15 @@ export function command(s,p,c){
   requireRule(c&&typeof c.act==='string','Invalid command.',400);
   if(s.phase==='lobby'||s.phase==='finished')return lobbyCommand(s,p,c);
   requireRule(s.phase==='active'&&alive(p),'This player is not active.');
-  if(c.act==='cancel'){cancel(s,p);return;}
+  if(c.act==='cancel'){cancel(s,p,true);return;}
+  if(c.act==='skillCheck'){
+    requireRule(s.rules.blackout&&canAct(p)&&p.role==='Survivor'&&p.action?.kind==='repair'&&
+      p.skillCheck?.id===c.id&&typeof c.id==='string'&&p.skillCheck.expires>s.now,
+    'DØNT SLIP has expired or already resolved.');
+    p.skillCheck=null;
+    p.nextSkill=nextSkillAt(s);
+    return;
+  }
   if(c.act==='slot'){
     requireRule(Number.isInteger(c.slot)&&c.slot>=0&&c.slot<p.inventory.length,'Invalid slot.');
     p.selected=c.slot;return;
@@ -308,7 +357,7 @@ export function command(s,p,c){
   }
   requireRule(canAct(p),'Your current state prevents that interaction.');
   if(c.act==='flash'){
-    requireRule(owns(p,'flashlight'),'Find a Flashlight first.');
+    requireRule(s.rules.blackout||owns(p,'flashlight'),'Find a Flashlight first.');
     p.flash=!p.flash;worldEvent(s,'flash',p);return;
   }
   if(c.act==='use')return doUse(s,p,c);
@@ -323,10 +372,10 @@ export function command(s,p,c){
       other.inventory[free(other)]=item;message(s,other,`Received ${ITEMS[item.type]}`);
     }else s.items.push({...item,...location(p)});
     p.inventory[slot]=null;
-    if(!owns(p,'flashlight'))p.flash=false;
+    if(!s.rules.blackout&&!owns(p,'flashlight'))p.flash=false;
     return;
   }
-  if(c.act==='attack')return launchAttack(s,p);
+  if(c.act==='attack')return launchAttack(s,p,c.id);
   if(c.act==='trap')return placeTrap(s,p,c);
   if(c.act==='detect'){
     start(s,p,'detect',null,s.rules.trapDetection);return;
@@ -347,7 +396,8 @@ export function command(s,p,c){
     requireRule(subject?.role==='Survivor'&&p.role==='Survivor'&&near(s,p,subject,s.rules.equipmentReach),'No eligible teammate in reach.');
     requireRule(!s.players.some(other=>other!==p&&other.action?.id===subject.id&&['field','secondary'].includes(other.action.kind)),'A teammate is already assisting.');
     if(subject.health==='DOWN')start(s,p,'field',subject.id,s.rules.fieldRevive);
-    else if(!s.outcome&&subject.health==='REVIVABLE'&&s.now<subject.until&&circuit(s,'after')){
+    else if(subject.health==='REVIVABLE'&&canRecoverAfterhours(s)&&
+      (s.rules.blackout?subject.recoveryRemaining>0:s.now<subject.until)){
       start(s,p,'secondary',subject.id,s.rules.secondaryRevive);subject.health='REVIVING';
     }else requireRule(false,'Secondary rescue is unavailable.');
     return;
@@ -363,14 +413,14 @@ export function command(s,p,c){
     start(s,p,'ignite',box.id,s.rules.signatureWindup);return;
   }
   if(c.act==='submit'){
-    requireRule(!s.outcome&&!p.submitted&&roomOpen(s,'office')&&near(s,p,TERMINAL)&&s.players.some(other=>other.character===c.suspect),'No valid identification submission is available.');
+    requireRule(!s.rules.blackout&&!s.outcome&&!p.submitted&&roomOpen(s,'office')&&near(s,p,TERMINAL)&&s.players.some(other=>other.character===c.suspect),'No valid identification submission is available.');
     start(s,p,'identify','identification',s.rules.identify,{suspect:c.suspect});return;
   }
   requireRule(c.act==='interact','Unknown gameplay action.');
   const raw=target(c.kind,c.id,p.floor);
   const t=raw?.kind==='gate'?gateControl(p,raw):raw;
   requireRule(near(s,p,t,t?.kind==='repair'?2.0:t?.kind==='gate'?1.94:s.rules.reach),'Interaction is out of reach.');
-  if(p.action?.id===t.id&&p.action.kind===t.kind){cancel(s,p);return;}
+  if(p.action?.id===t.id&&p.action.kind===t.kind){cancel(s,p,true);return;}
   switch(t.kind){
     case 'repair':
       requireRule(!powered(s,t.id),'This generator is online.');
@@ -385,17 +435,32 @@ export function command(s,p,c){
       requireRule(!s.loot[t.id].searched&&!s.loot[t.id].burn,'This supply case is exhausted.');
       start(s,p,'loot',t.id,s.rules.lootSearch);break;
     case 'clue': {
+      requireRule(!s.rules.blackout,'Identification is inactive in BLACKØUT.');
       const record=s.intelligence[t.room];
       requireRule(roomOpen(s,t.room)&&!record.found&&!record.exhausted.includes(t.index),'This intelligence point is unavailable.');
       start(s,p,'clue',t.id,s.rules.intelligence);break;
     }
     case 'hatch':
+      if(s.rules.blackout){
+        const mode=hatchMode(s,p,t);
+        requireRule(mode,'This tunnel entrance is locked.');
+        const duration={travel:s.rules.transition,override:s.rules.tunnelOverride,emergency:s.rules.emergencyRelease};
+        start(s,p,'hatch',t.id,duration[mode],{mode});break;
+      }
       requireRule(hatchAvailable(s,p,t),'This hatch is unavailable.');
       start(s,p,'hatch',t.id,s.rules.transition);break;
     case 'gate': gateAction(s,p,t,c.mode);break;
     case 'switch':
-      requireRule(roomOpen(s,'control'),'The control circuit is offline.');
+      requireRule(!s.rules.blackout&&roomOpen(s,'control'),'The lighting switch is unavailable.');
       start(s,p,'switch',t.id,.65);break;
+    case 'tunnelSwitch':
+      requireRule(s.rules.blackout&&roomOpen(s,'control')&&['available','overridden'].includes(s.tunnel.state),
+        'The tunnel switch is unavailable.');
+      start(s,p,'tunnelSwitch',t.id,.65);break;
+    case 'afterOverride':
+      requireRule(s.rules.blackout&&s.contracted&&!s.afterOpen&&p.role==='Survivor'&&!insideAfterhours(p),
+        'An active Survivor must override from outside Afterhours.');
+      start(s,p,'afterOverride',t.id,s.rules.afterhoursOverride);break;
     default: requireRule(false,'Use the confidential terminal to select a suspect.');
   }
 }
@@ -459,19 +524,35 @@ function complete(s,p,a,t){
       break;
     }
     case 'hatch':
-      if(hatchAvailable(s,p,t)){p.floor=p.floor==='L0'?'B1':'L0';p.x=t.x;p.z=t.z;p.input=readyState();worldEvent(s,'hatch',p);}
+      if(a.mode==='override'&&hatchMode(s,p,t)==='override'){
+        s.tunnel={state:'overridden',until:null};worldEvent(s,'tunnelOverride',t);
+      }else if(hatchAvailable(s,p,t)||(a.mode==='emergency'&&hatchMode(s,p,t)==='emergency')){
+        p.floor=p.floor==='L0'?'B1':'L0';p.x=t.x;p.z=t.z;p.input=readyState();
+        worldEvent(s,'hatch',p);
+      }
+      break;
+    case 'tunnelSwitch':
+      if(roomOpen(s,'control')&&['available','overridden'].includes(s.tunnel.state)){
+        s.tunnel={state:'open',until:s.now+s.rules.tunnelOpenTime};worldEvent(s,'switch',t);
+      }
+      break;
+    case 'afterOverride':
+      if(s.contracted&&!s.afterOpen&&p.role==='Survivor'&&!insideAfterhours(p)){
+        s.afterOpen=true;worldEvent(s,'afterOverride',t);
+      }
       break;
     case 'switch':
       if(roomOpen(s,'control')){s.lighting=s.lighting===3?(s.outcome==='survivor'?1:s.outcome==='killer'?2:0):3;worldEvent(s,'switch',t);}
       break;
     case 'sabotage':
       if(!s.outcome&&powered(s,a.id)&&!protectedGenerator(s,a.id)){
-        s.generators[a.id]={progress:0,sabotaged:true};p.cooldowns.sabotage=s.now+s.rules.sabotageCooldown;worldEvent(s,'power',t);
+        Object.assign(s.generators[a.id],{progress:0,sabotaged:true});
+        p.cooldowns.sabotage=s.now+s.rules.sabotageCooldown;worldEvent(s,'power',t);
       }
       break;
     case 'override':case 'pickLock': {
       const gate=s.gates[a.id];
-      if(gate.by!==p.id||s.contracted)break;
+      if(gate.by!==p.id||s.contracted&&!s.rules.blackout)break;
       if(a.kind==='pickLock'){
         if(p.inventory[a.slot]?.id!==a.itemId){gate.state='closed';gate.by=null;gate.until=null;break;}
         p.inventory[a.slot]=null;
@@ -485,7 +566,7 @@ function complete(s,p,a,t){
       }break;
     case 'field': if(t.health==='DOWN')recover(s,t,false);break;
     case 'secondary':
-      if(!s.outcome&&circuit(s,'after')&&['REVIVABLE','REVIVING'].includes(t.health))recover(s,t,true);
+      if(canRecoverAfterhours(s)&&['REVIVABLE','REVIVING'].includes(t.health))recover(s,t,true);
       break;
     case 'detect':{
       let found=false;
@@ -516,7 +597,7 @@ function movePlayer(s,p,dt){
   }else if(s.now-p.spentAt>=s.rules.refillDelay)p.stamina=Math.min(max,p.stamina+s.rules.refill*dt);
   const x=p.x,z=p.z;
   if(moving){
-    if(p.action)cancel(s,p);
+    if(p.action)cancel(s,p,true);
     coordinates(s,p,movement,dt,sprint);
   }
   p.vx=(p.x-x)/dt;p.vz=(p.z-z)/dt;
@@ -533,15 +614,54 @@ function processAttack(s,p){
   if(!a||a.hitAt>s.now)return;
   p.attack=null;
   if(!standing(p)||known(p,'STUNNED')||p.floor!==a.floor)return;
+  const definition=s.rules.blackout?attackFor(s,p):null;
+  if(definition&&(definition.id!==a.id||!canAct(p)))return;
+  const origin=definition?.delivery==='melee'?p:a;
+  const range=definition?.range??s.rules.attackRange,width=definition?.width??s.rules.attackWidth;
   const dx=Math.sin(a.yaw),dz=Math.cos(a.yaw),r=s.rules;
   const hits=s.players.filter(v=>{
-    if(v.role!=='Survivor'||v.health!=='INJURED'||v.floor!==a.floor)return false;
-    const x=v.x-a.x,z=v.z-a.z,along=x*dx+z*dz;
-    return along>0&&along<r.attackRange&&Math.abs(x*dz-z*dx)<r.attackWidth&&lineClear(s,a,v);
+    if(v.role!=='Survivor'||v.floor!==a.floor||!(r.blackout?standing(v):v.health==='INJURED'))return false;
+    const x=v.x-origin.x,z=v.z-origin.z,along=x*dx+z*dz;
+    return along>=0&&along<=range&&Math.abs(x*dz-z*dx)<=width&&
+      (definition?.delivery!=='melee'||distance(origin,v)<=range)&&lineClear(s,origin,v);
   });
-  hits.sort((a,b)=>distance(p,a)-distance(p,b));
-  if(hits[0])damage(s,hits[0],'Directional attack');
-  worldEvent(s,hits.length?'strike':'miss',a);
+  hits.sort((a,b)=>distance(origin,a)-distance(origin,b));
+  if(hits[0]&&damage(s,hits[0],'Basic attack')&&definition?.status&&standing(hits[0]))status(s,hits[0],definition.status,p);
+  worldEvent(s,hits.length?'strike':'miss',origin,{sound:definition?.sound});
+}
+function failSkill(s,p){
+  const check=p.skillCheck;
+  if(!check)return;
+  p.skillCheck=null;p.nextSkill=nextSkillAt(s);
+  const id=check.generator,record=s.generators[id],at=GENERATORS[id];
+  if(powered(s,id))return;
+  record.tallies=(record.tallies??0)+1;
+  record.shockUntil=s.now+s.rules.staticShockDuration;
+  const active=s.players.filter(other=>other.role==='Survivor'&&standing(other)&&other.action?.kind==='repair'&&other.action.id===id);
+  if(record.tallies<s.rules.overloadTallyThreshold){
+    for(const other of active)message(s,other,'STATIC SHØCK');
+    worldEvent(s,'staticShock',at,{generator:id,recipients:active.map(other=>other.id)});
+    return;
+  }
+  record.tallies=0;record.progress=0;
+  for(const other of s.players){
+    if(other.action?.kind==='repair'&&other.action.id===id)cancel(s,other);
+  }
+  for(const other of active){
+    message(s,other,'ØVERLØAD');
+    for(let hit=0;hit<s.rules.overloadDamage&&standing(other);hit++)damage(s,other,'Generator Øverload',false);
+  }
+  worldEvent(s,'overload',at,{generator:id,recipients:active.map(other=>other.id)});
+}
+function tickSkill(s,p){
+  if(p.role!=='Survivor'||p.action?.kind!=='repair')return;
+  if(p.skillCheck){
+    if(s.now+1e-6>=p.skillCheck.expires)failSkill(s,p);
+    return;
+  }
+  if(p.nextSkill!==null&&s.now>=p.nextSkill&&s.now>=(s.generators[p.action.id].shockUntil??0)){
+    p.skillCheck=newSkill(s,p.action.id,Math.random);
+  }
 }
 function contribution(s,id,kind){
   const group=kind==='repair'?s.generators:s.exits;
@@ -551,17 +671,40 @@ function contribution(s,id,kind){
   if(kind==='extract'&&!exitReady(s,id))return;
   const eligible=p=>standing(p)&&(kind==='repair'||p.role==='Survivor')&&inArea(s,p,at);
   if(!s.players.some(eligible)){record.progress=0;return;}
+  if(kind==='repair'&&s.now<(record.shockUntil??0))return;
   const limit=kind==='repair'?r.repairContributors:r.extractionContributors;
   const count=s.players.filter(p=>eligible(p)&&canAct(p)&&p.action?.kind===kind&&p.action.id===id).slice(0,limit).length;
-  record.progress=Math.min(max,record.progress+count*s.dt);
+  const rate=kind==='repair'&&r.blackout?(r.repairCooperation[count]??count)*r.repairRate:count;
+  record.progress=Math.min(max,record.progress+rate*s.dt+Number(rate>0)*1e-9);
   if(record.progress>=max){
     if(kind==='extract')record.open=true;
     else record.sabotaged=false;
     worldEvent(s,kind==='repair'?'power':'exit',at);
-    for(const p of s.players)if(p.action?.kind===kind&&p.action.id===id)p.action=null;
+    for(const p of s.players)if(p.action?.kind===kind&&p.action.id===id)cancel(s,p);
   }
 }
+export function canRecoverAfterhours(s){
+  return circuit(s,'after')&&(s.rules.blackout?(!s.contracted||s.afterOpen):!s.outcome);
+}
+
+function progressBlackoutHealth(s,p){
+  if(p.health==='DOWN'&&s.now>=p.until){
+    if(p.downs>1)eliminate(s,p,'Field recovery expired');
+    else{
+      Object.assign(p,RECOVERY,{health:'INCAPACITATED',until:null,recoveryRemaining:s.rules.recoveryLock,vx:0,vz:0});
+      message(s,p,'Transferred to AFTERHØURS');
+    }
+    return;
+  }
+  if(!afterhoursPatient(p)||!canRecoverAfterhours(s))return;
+  p.recoveryRemaining=Math.max(0,p.recoveryRemaining-s.dt);
+  if(p.recoveryRemaining>1e-6||p.health==='REVIVING')return;
+  if(p.health==='INCAPACITATED'){
+    p.health='REVIVABLE';p.recoveryRemaining=s.rules.recoveryWindow;
+  }else eliminate(s,p,'Afterhours recovery expired');
+}
 function progressHealth(s,p){
+  if(s.rules.blackout)return progressBlackoutHealth(s,p);
   if(p.health==='DOWN'&&s.now>=p.until){
     if(p.downs>1||s.outcome)eliminate(s,p,'Field recovery expired');
     else{
@@ -579,9 +722,12 @@ export function tick(s,now,dt=s.rules.step){
   s.now=now;s.dt=dt;
   if(s.phase==='loading'&&now>=s.startAt)s.phase='active';
   if(s.phase!=='active')return;
-  if(s.fullAt===null&&fullPower(s))s.fullAt=now;
-  if(!s.outcome&&now>=Math.min(s.startedAt+s.rules.natural,s.fullAt===null?Infinity:s.fullAt+s.rules.grace))setPhase(s,'killer');
-  if(!s.contracted&&now>=Math.min(s.startedAt+s.rules.natural,s.fullAt===null?Infinity:s.fullAt+s.rules.grace)){
+  if(s.rules.blackout){
+    if(s.tunnel.state==='open'&&now>=s.tunnel.until)s.tunnel={state:'locked',until:null};
+    startBlackoutLockdown(s);
+  }else if(s.fullAt===null&&fullPower(s))s.fullAt=now;
+  if(!s.rules.blackout&&!s.outcome&&now>=Math.min(s.startedAt+s.rules.natural,s.fullAt===null?Infinity:s.fullAt+s.rules.grace))setPhase(s,'killer');
+  if(!s.rules.blackout&&!s.contracted&&now>=Math.min(s.startedAt+s.rules.natural,s.fullAt===null?Infinity:s.fullAt+s.rules.grace)){
     s.contracted=true;
     for(const g of Object.values(s.gates))Object.assign(g,{state:'open',until:null,by:null});
   }
@@ -611,25 +757,49 @@ export function tick(s,now,dt=s.rules.step){
     if(a){
       const t=actionTarget(s,a,p);
       const valid=canAct(p)&&(a.kind==='detect'||near(s,p,t,['repair','sabotage'].includes(a.kind)?2.0:['heal','field','secondary'].includes(a.kind)?s.rules.equipmentReach:['override','pickLock'].includes(a.kind)?1.94:s.rules.reach));
-      if(!valid||a.kind==='secondary'&&(!circuit(s,'after')||s.outcome)||a.kind==='extract'&&!exitReady(s,a.id))cancel(s,p);
+      if(!valid||a.kind==='secondary'&&!canRecoverAfterhours(s)||a.kind==='extract'&&!exitReady(s,a.id)||
+        a.kind==='hatch'&&s.rules.blackout&&hatchMode(s,p,t)!==a.mode)cancel(s,p);
       else if(a.end!==null&&now>=a.end)complete(s,p,a,t);
     }
+    if(s.rules.blackout)tickSkill(s,p);
     processAttack(s,p);
     progressHealth(s,p);
   }
+  if(s.rules.blackout){
+    const killer=s.players.find(p=>p.role==='Killer');
+    const survivors=s.players.filter(p=>p.role==='Survivor');
+    if(!s.outcome&&!fullPower(s)&&survivors.length===s.rules.seats-1&&survivors.every(afterhoursPatient)){
+      return finish(s,'Killer','All Survivors incapacitated in AFTERHØURS');
+    }
+    advanceChase(s,killer,survivors);
+    for(const p of survivors){
+      p.paranoia=paranoia(s,killer,p);
+      if(p.health!=='INJURED')p.preyAt=null;
+      else if(p.preyAt===null||now>=p.preyAt){
+        if(p.preyAt!==null)worldEvent(s,'prey',p,{player:p.id,variant:1+randomInt(3)});
+        p.preyAt=now+s.rules.preyMinInterval+Math.random()*(s.rules.preyMaxInterval-s.rules.preyMinInterval);
+      }
+    }
+  }
   for(const id of Object.keys(s.generators))contribution(s,id,'repair');
   for(const id of Object.keys(s.exits))contribution(s,id,'extract');
-  if(s.fullAt===null&&fullPower(s))s.fullAt=now;
+  if(s.rules.blackout)startBlackoutLockdown(s);
+  else if(s.fullAt===null&&fullPower(s))s.fullAt=now;
   for(const p of s.players)if(standing(p)&&p.role==='Survivor'){
     for(const id of Object.keys(EXITS))if(s.exits[id].open)satisfyEscape(s,p,{...EXITS[id],id});
     const trap=s.traps.find(t=>!t.container&&t.arm<=now&&t.expires>now&&t.floor===p.floor&&distance(t,p)<=s.rules.trapRadius&&lineClear(s,p,t));
     if(trap&&standing(p))spendTrap(s,trap,p);
   }
   s.traps=s.traps.filter(t=>t.expires>now);
-  if(!s.outcome&&s.players.filter(p=>p.role==='Survivor'&&p.health==='DEAD').length>=s.rules.deathTrigger)setPhase(s,'killer');
+  if(!s.rules.blackout&&!s.outcome&&s.players.filter(p=>p.role==='Survivor'&&p.health==='DEAD').length>=s.rules.deathTrigger)setPhase(s,'killer');
   if(s.players.filter(p=>p.role==='Survivor').every(p=>!alive(p)))finish(s);
 }
-function finish(s){
+function finish(s,winner,reason){
   s.phase='finished';s.endedAt=s.now;
-  for(const p of s.players){p.action=null;p.attack=null;p.input=readyState();}
+  if(s.rules.blackout){
+    s.winner=winner??(s.players.some(p=>p.role==='Survivor'&&p.health==='ESCAPED')?'Survivors':'Killer');
+    s.endReason=reason??(s.now>=s.deadline?'Match time limit':'Match resolved');
+    s.tunnel.until=null;
+  }
+  for(const p of s.players){cancel(s,p);p.attack=null;p.input=readyState();p.paranoia=false;p.preyAt=null;}
 }

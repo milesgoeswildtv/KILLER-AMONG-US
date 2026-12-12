@@ -75,7 +75,8 @@ test('the hosted High FPS path preserves the existing game and supports six auth
   assert.ok(loading.seats.every(seat => !('role' in seat) && !('subject' in seat)));
   await wait(3200);
   const initial = await Promise.all(seats.map(async (_, index) => (await check(await sync(index, {}), 200)).state));
-  assert.ok(initial.every(state => state.phase === 'active' && state.revealed === null));
+  const killerId = initial.find(state => state.me.role === 'Killer').me.id;
+  assert.ok(initial.every(state => state.phase === 'active' && state.revealed === killerId && state.killer.id === killerId));
   assert.equal(initial.filter(state => state.me.role === 'Killer').length, 1);
   assert.equal(new Set(initial.map(state => state.me.x + ',' + state.me.z)).size, 6);
   assert.ok(initial.every(state => state.roster.every(seat => !('role' in seat)) && !('submissions' in state)));
@@ -114,6 +115,6 @@ test('a signed-in host can start a match with five playable bots', async () => {
   await wait(3200);
   const { state: active } = await sync(loading.matchId);
   assert.equal(active.phase, 'active');
-  assert.equal(active.revealed, null);
+  assert.equal(active.revealed, active.killer.id);
   assert.ok(active.roster.every(player => !('role' in player)));
 });

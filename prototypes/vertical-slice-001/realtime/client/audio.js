@@ -8,10 +8,13 @@ const effects={
   trap:['electrical_discharge','effects'], exit:['door_open','effects'], telegraph:['electrical_discharge','effects'],
   strike:['container_open','effects'], miss:['door_close','effects'], down:['immersion/breath','character'],
   revive:['heal','character'], heal:['heal','character'], escape:['door_open','effects'],
+  staticShock:['electrical_discharge','machinery'],overload:['immersion/overload','machinery'],
+  tunnelOverride:['immersion/relay','machinery'],afterOverride:['immersion/gate_motor','machinery'],
 };
 const actionCues={loot:'container_search',clue:'container_search',detect:'container_search',repair:'immersion/repair_tap',
   ignite:'immersion/lighter',heal:'heal',field:'immersion/cloth',secondary:'immersion/cloth',identify:'electrical_discharge'};
 const roomsWithFans=new Set(['kitchen','control','workshop','after','back']);
+const strikeSounds={strike:'container_open',electrical:'electrical_discharge'};
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 const generateId=(type,id)=>type+':'+id;
 
@@ -27,6 +30,7 @@ export function audioOptions(value={}){
 export function makeAudio(initial){
   let options=audioOptions(initial),ctx,master,limiter,wet,echo,dampener,monitor,duckGain,scoreAt,duckUntil=0;
   let listener=null,yaw=0,geometry=null,state,previous,nextTexture=0,lastFootSurface='',foot=0,generation=0,pending=0,lastMixMs=0;
+  let nextParanoia=0;
   let pcmBytes=0,peakBytes=0,mixTotal=0,mixes=0,voicesPeak=0,loads=0,loadMs=0;
   const buses={},buffers=new Map(),loops=new Map(),voices=[],watched=new Map();
   const supported=document.createElement('audio');
@@ -201,11 +205,16 @@ export function makeAudio(initial){
   function event(e){
     if(e.type==='power')return; // The nearby machine handles its own authoritative edge.
     if(e.type==='step'){footstep(e.surface,'walk',e);return;}
+    if(e.type==='prey'){
+      const at=e.place?position(e.place,10):e.clear?null:{gain:1,pan:0,cutoff:690};
+      void play('immersion/prey_'+([1,2,3].includes(e.variant)?e.variant:1),'character',e.strength*.42,at);
+      return;
+    }
     if(e.type==='flash'&&e.clear){void play('immersion/flash_click','character',.36,position(e.place));return;}
-    const effect=effects[e.type];
+    const effect=e.type==='strike'&&Object.hasOwn(strikeSounds,e.sound)?[strikeSounds[e.sound],'effects']:effects[e.type];
     if(!effect)return;
     const at=e.place?position(e.place):{gain:1,pan:0,cutoff:720};
-    const important=['gate','trap','down','revive'].includes(e.type);
+    const important=['gate','trap','down','revive','staticShock','overload'].includes(e.type);
     if(important&&e.clear&&e.strength>.48)duck();
     void play(...effect,e.strength*(e.clear?.68:.15),at,1,important);
   }
@@ -217,6 +226,8 @@ export function makeAudio(initial){
       watched.clear();previous=null;
     }
     if(next?.phase==='finished'&&before?.phase==='active')void play('immersion/power_decay','interface',.48,null,.72,true,false);
+    if(next?.blackout&&next.tunnel?.state==='locked'&&before?.tunnel?.state==='open')
+      void play('door_close','interface',.30,null,.72,true,false);
     if(next?.outcome&&next.outcome!==before?.outcome){
       duck();
       const survivor=next.outcome==='survivor';
@@ -259,6 +270,11 @@ export function makeAudio(initial){
     state=next;listener=next?.me?.inventory?next.me:null;yaw=heading;geometry=world;
     if(ctx?.state!=='running'||document.hidden)return;
     const began=performance.now(),now=ctx.currentTime;
+    if(!state?.me?.paranoia)nextParanoia=0;
+    else if(now>=nextParanoia){
+      nextParanoia=now+(state.me.paranoiaInterval??8);
+      void play('immersion/paranoia','interface',.37,null,1,true,false);
+    }
     if(duckUntil&&now>=duckUntil){duckUntil=0;smooth(duckGain.gain,1,.55);}
     const mix=scoreLevels(state,panel);
     STEMS.forEach((id,i)=>loop(generateId('score',id),'immersion/stem_'+id,'music',mix[i],null,true));
@@ -267,7 +283,7 @@ export function makeAudio(initial){
       const {room,level,wet:send,delay,energized}=profile;
       smooth(wet.gain,send*(options.profile==='night'?.28:.52),.38);
       smooth(echo.delayTime,delay,.44);
-      loop('room:'+room,'immersion/room_'+room,'ambience',level*(state.lighting===3?.53:1));
+      loop('room:'+room,'immersion/room_'+room,'ambience',level*((state.blackout?!listener.illuminated:state.lighting===3)?.53:1));
       if(previous?.room&&previous.room!==room)loop('room:'+previous.room,'','ambience',0);
       const motor=room==='workshop'?'workshop_machinery':room==='underbelly'?'ventilation':'electrical_hum';
       loop('room-machinery:'+room,motor,'machinery',energized?(roomsWithFans.has(room)?.21:.10):0);
@@ -278,7 +294,7 @@ export function makeAudio(initial){
         if(previous?.room===room)void play('distant_metal_clank','ambience',.20,{gain:1,pan:-.18,cutoff:920},.83);
       }
       for(const [id,source] of GENERATOR_SOURCES){
-        if(state.generators?.[id])machine(id,source,state.generators[id],state.lighting===3,state.now);
+        if(state.generators?.[id])machine(id,source,state.generators[id],!state.blackout&&state.lighting===3,state.now);
       }
       const burning=state.loot?.find(c=>c.burn&&state.now-c.burn<12&&c.id);
       const box=burning&&LOOT.find(item=>item.id===burning.id);

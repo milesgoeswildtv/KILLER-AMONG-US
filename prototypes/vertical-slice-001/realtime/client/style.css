@@ -20,3 +20,12 @@ html.in-match body{position:fixed;inset:0;width:auto;height:auto}
 #metrics output{display:block;white-space:pre-line}
 #perf-graph{height:38px;width:220px;max-width:100%;margin:.3rem 0}
 #perf-export{pointer-events:auto;padding:.2rem .38rem}
+#role-reveal{display:block;color:#ffb1a0;letter-spacing:.08em;font-size:clamp(1.15rem,4vw,2.2rem)}
+#danger-status{position:absolute;top:calc(96px + env(safe-area-inset-top));right:max(1rem,env(safe-area-inset-right));display:flex;flex-direction:column;align-items:end;gap:.3rem}
+#danger-status output{font-size:.67rem;background:#111617e0;color:#efc18e;padding:.28rem .45rem;border:1px solid #634b38}
+#paranoia{display:grid;place-items:center;border:1px solid #e3b48b;border-radius:50%;width:38px;height:38px;background:#2f211df0;color:#ffd4ab}
+#paranoia svg{width:23px;height:23px}
+#repair-tallies{color:#ffd59d;font-size:.63rem;padding:.16rem}
+#skill-check{position:absolute;z-index:4;transform:translate(-50%,-50%);height:var(--check-size,46px);min-width:var(--check-size,46px);touch-action:manipulation;
+  border:2px solid #f3ca77;background:#292017;color:#fff0c9;font-size:.7rem;font-weight:800;box-shadow:0 0 0 4px #1b1511d9;white-space:nowrap}
+[data-act="flash"].on{border-color:#c1e5bd;background:#273f35;color:#e3ffe1}

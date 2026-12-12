@@ -25,12 +25,12 @@ export function buildRegions(worlds){
     }
     return entries.get(id);
   }
-  function piece(region,material,geometry,transform,{detail=false,shadow=true}={}){
+  function piece(region,material,geometry,transform,{detail=false,shadow=true,casts=false}={}){
     let shapes=region.batches.get(material);
     if(!shapes){shapes=new Map();region.batches.set(material,shapes);}
-    const key=`${geometry.id}:${+detail}:${+shadow}`;
+    const key=`${geometry.id}:${+detail}:${+shadow}:${+casts}`;
     let batch=shapes.get(key);
-    if(!batch){batch={geometry,transforms:[],detail,shadow};shapes.set(key,batch);}
+    if(!batch){batch={geometry,transforms:[],detail,shadow,casts};shapes.set(key,batch);}
     batch.transforms.push(transform);
     return batch.transforms.length-1;
   }
@@ -57,17 +57,18 @@ export function buildRegions(worlds){
         mesh.receiveShadow=true;region.group.add(mesh);
       }
       for(const [material,shapes] of region.batches)for(const batch of shapes.values()){
-        const {geometry,transforms,shadow,detail}=batch;
+        const {geometry,transforms,shadow,detail,casts}=batch;
         if(transforms.length===1){
           const node=new T.Mesh(geometry,material);
           place(transforms[0]).decompose(node.position,node.quaternion,node.scale);
-          node.receiveShadow=shadow;region.group.add(node);
+          node.receiveShadow=shadow;node.castShadow=casts;region.group.add(node);
           if(detail)region.detail.push(node);
           continue;
         }
         const instances=new T.InstancedMesh(geometry,material,transforms.length);
         transforms.forEach((transform,i)=>instances.setMatrixAt(i,place(transform)));
         instances.receiveShadow=shadow;
+      instances.castShadow=casts;
         instances.computeBoundingBox();
         region.group.add(instances);
         if(detail)region.detail.push(instances);

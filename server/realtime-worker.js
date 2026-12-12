@@ -3,6 +3,7 @@ import { GameError } from './lobby.js';
 import { randomToken } from './network-oauth.js';
 import { addSeat, command, createRealtime, input, seat, tick } from '../prototypes/vertical-slice-001/realtime/server/match.js';
 import { view } from '../prototypes/vertical-slice-001/realtime/server/view.js';
+import { BLACKOUT_RULES } from '../prototypes/vertical-slice-001/realtime/shared/config.js';
 
 const clock = () => Date.now() / 1000;
 const maxAge = 3600;
@@ -16,7 +17,8 @@ function expiry(state) {
 
 function checkpoint(state) {
   return JSON.stringify([state.phase, state.events?.findLast(event => event.type !== 'step')?.id, state.fullAt, state.contracted,
-    state.players.map(p => [p.id, p.health, p.action?.kind]),
+    state.tunnel?.state, state.afterOpen,
+    state.players.map(p => [p.id, p.health, p.action?.kind, p.skillCheck?.id]),
     Object.values(state.gates ?? {}).map(g => g.state)]);
 }
 
@@ -52,7 +54,7 @@ export class RealtimeRoom extends DurableObject {
     const now = clock();
     if (this.record && expiry(this.record.state) > now) return null;
     this.syncWindows.clear();
-    const state = createRealtime(code, identity, now);
+    const state = createRealtime(code, identity, now, BLACKOUT_RULES);
     const player = seat(state, identity.subject);
     player.seenAt = now;
     const token = code + '.' + randomToken();
@@ -110,6 +112,7 @@ export class RealtimeRoom extends DurableObject {
       await this.#remove();
       return rejected('Lobby code unavailable.', 404);
     }
+    if (state.phase === 'lobby' && !state.rules.blackout) state.rules = BLACKOUT_RULES;
 
     if (action === 'join') {
       try {

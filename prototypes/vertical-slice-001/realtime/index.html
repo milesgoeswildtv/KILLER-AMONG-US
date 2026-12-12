@@ -21,16 +21,27 @@
     <section id="results" hidden><h2>Match results</h2><div id="results-list"></div><button id="return">Return to lobby</button> <button data-leave>Leave match</button></section>
     <div class="lobby-tools"><button type="button" data-act="settings">Settings</button><button type="button" id="prepare-files" hidden>Prepare game files</button></div>
     <p id="lobby-message" role="status"></p>
+    <strong id="role-reveal" role="status" hidden></strong>
   </section>
   <section id="game" hidden>
     <header id="match-header"><div class="identity"><b>FULL TILT HQ</b><small id="floor"></small></div><div id="phase"></div><div class="buttons"><button data-act="objectives" aria-label="Objectives and intelligence">Intel</button><button data-act="settings" aria-label="Settings">⚙</button></div></header>
     <aside id="room-banner"><h2 id="area"></h2><p id="room-goal"></p></aside>
     <div id="generators"></div>
+    <div id="danger-status">
+      <span id="paranoia" role="status" aria-label="PARANØIA · Killer nearby" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M7 9a5 5 0 1 1 9 3c-1 1-2 2-2 4a3 3 0 0 1-6 1m2-8a2 2 0 0 1 4 0c0 1-.6 1.4-1.2 2"/>
+        </svg>
+      </span>
+      <output id="chase" hidden></output>
+      <output id="tunnel-status" hidden></output>
+    </div>
     <div id="disconnect" role="status" hidden>Reconnecting to match…</div>
     <div id="transition" role="status" hidden></div>
     <section id="waiting" class="modal" hidden><h2 id="health-wait"></h2><p id="waiting-copy"></p></section>
     <div id="notification" role="status"></div>
-    <div id="context" hidden><button id="interact">Interact</button><small id="context-key">E</small><div id="progress"></div></div>
+    <div id="context" hidden><button id="interact">Interact</button><small id="context-key">E</small><output id="repair-tallies" hidden></output><div id="progress"></div></div>
+    <button type="button" id="skill-check" aria-label="DØNT SLIP · complete generator skill check" hidden>DØNT SLIP</button>
     <div id="joystick" aria-label="Movement joystick"><div id="stick"></div></div>
     <div id="touch-actions">
       <button data-act="left" aria-label="Rotate left">↶</button><button data-act="right" aria-label="Rotate right">↷</button><button id="touch-sprint" aria-label="Sprint">RUN</button>
@@ -41,7 +52,7 @@
     <footer id="hud">
       <div class="identity"><img id="portrait" alt=""><div><b id="character"></b><span id="life"></span><small id="statuses"></small><div id="stamina"></div></div></div>
       <div id="inventory"></div>
-      <div id="commands"><button data-act="detect">Inspect</button><button data-act="utility">Gear</button><button data-act="ability" id="ability">Kit</button><button data-act="killer" id="killer" hidden>Role</button></div>
+      <div id="commands"><button data-act="detect">Inspect</button><button data-act="utility">Gear</button><button data-act="flash">Flashlight</button><button data-act="ability" id="ability">Kit</button><button data-act="killer" id="killer" hidden>Role</button><button data-act="attack" id="basic-attack" hidden>Strike</button></div>
     </footer>
   </section>
   <section id="panel" class="modal" hidden><header><h2 id="panel-title"></h2><button id="close-panel" aria-label="Close panel">×</button></header><div id="panel-content"></div></section>

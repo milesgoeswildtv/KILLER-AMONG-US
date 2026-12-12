@@ -27,6 +27,7 @@ export function scoreLevels(state,panel){
   if(me?.health==='DOWN'){levels[0]=.39;levels[3]=.34;levels[4]=.27;}
   if(state.outcome==='survivor'){levels[5]=.23;levels[1]*=.62;levels[3]+=.11;}
   if(state.outcome==='killer'){levels[5]=.49;levels[1]+=.17;levels[3]+=.18;}
+  if(state.outcome==='blackout'){levels[5]=.43;levels[1]+=.11;levels[3]+=.18;}
   const remaining=state.deadline-state.now;
   if(me?.action?.kind==='extract'||Object.values(state.exits??{}).some(exit=>exit.open))levels[6]=.34;
   if(remaining<120)levels[6]=Math.max(levels[6],.60*Math.max(0,1-remaining/120));
@@ -39,8 +40,8 @@ export function acousticProfile(me,state){
   const room=me.floor==='B1'?'underbelly':roomAt(me.floor,me.x,me.z)??'gallery';
   const [level,wet,delay]=beds[room];
   const generator=Object.keys(generatorRoom).find(id=>generatorRoom[id]===room);
-  const energized=state.lighting!==3&&(state.circuits?.[room]||
-    state.generators?.[generator]?.online||['gallery','casino'].includes(room));
+  const energized=state.blackout?Boolean(me.illuminated):(state.lighting!==3&&(state.circuits?.[room]||
+    state.generators?.[generator]?.online||['gallery','casino'].includes(room)));
   return {room,level,wet,delay,energized};
 }
 
