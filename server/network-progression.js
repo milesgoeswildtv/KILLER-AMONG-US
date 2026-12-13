@@ -53,7 +53,8 @@ export async function deliverProgressionEvent(endpoint, key, entry, send = fetch
   if (Date.now() - Date.parse(entry.occurred_at) >= 10 * 60_000) return 'expired';
   try {
     const response = await send(endpoint, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      // Workers supports manual redirects. Keeping redirects manual protects the adapter key.
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5000),
       headers: {
         'content-type': 'application/json',
         'x-crashout-destination': source,
