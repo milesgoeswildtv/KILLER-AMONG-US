@@ -45,13 +45,15 @@ test('delivers server credentials and retries transient errors', async () => {
   assert.equal(await deliverProgressionEvent(url, 'key', event, async (target, request) => {
     assert.equal(target, url);
     assert.equal(request.headers['x-crashout-adapter-key'], 'key');
-    assert.equal(request.redirect, 'error');
+    assert.equal(request.redirect, 'manual');
     assert.deepEqual(JSON.parse(request.body), event);
     return new Response(null, { status: 200 });
   }), 'delivered');
   assert.equal(await deliverProgressionEvent(url, 'key', event, async () => new Response(null, { status: 429 })), 'retry');
   assert.equal(await deliverProgressionEvent(url, 'key', event, async () => new Response(null, { status: 503 })), 'retry');
   assert.equal(await deliverProgressionEvent(url, 'key', event, async () => new Response(null, { status: 403 })), 'rejected:403');
+  assert.equal(await deliverProgressionEvent(url, 'key', event, async () =>
+    Response.redirect('https://another-origin.example/', 302)), 'rejected:302');
 });
 
 test('LOCKDOWN only sends completion for active verified participants', () => {
