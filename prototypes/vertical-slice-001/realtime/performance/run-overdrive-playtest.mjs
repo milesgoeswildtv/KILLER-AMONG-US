@@ -91,7 +91,7 @@ try{
     if(mobile){
       await page.locator('[data-act="settings"]:visible').first().tap({timeout:45000});
       await page.getByLabel('Gameplay graphics').selectOption('custom');
-      await page.getByLabel('Render scale',{exact:true}).selectOption('0.6');
+      await page.locator('label').filter({hasText:/^Render scale/}).locator('select').selectOption('0.6');
       await page.locator('#close-panel').tap({timeout:45000});
       await page.waitForFunction(()=>realtime.stats.quality==='custom'&&Math.abs(realtime.stats.dpr-.6)<.01,null,later);
     }

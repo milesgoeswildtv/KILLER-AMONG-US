@@ -41,7 +41,7 @@ LOCKDOWN_RIGS=roster LOCKDOWN_LOD=lod2 LOCKDOWN_VIEWPORT=touch \
 node realtime/performance/run-overdrive-playtest.mjs dist-realtime /tmp/overdrive-playtest
 ```
 
-The fixed renderer scenarios use actual rigs and deterministic authorized-looking snapshots. They cover an empty floor, Casino actor counts, Workshop, darkness, fire, the Underbelly, Lockdown, concurrent fields and a room sweep. Long samples can be configured with `LOCKDOWN_SAMPLE_MS`. The separate playtest opens two rendered seats in a six-client local match. It uses normal match and input routes. Set `OVERDRIVE_WEBKIT=1` with a local Playwright WebKit install to render the emulated iPhone viewport in WebKit.
+The fixed renderer scenarios use actual rigs and deterministic snapshots containing the actors and effects under test. They cover an empty floor, Casino actor counts, Workshop, darkness, fire, the Underbelly, Lockdown, concurrent fields and a room sweep. Long samples can be configured with `LOCKDOWN_SAMPLE_MS`. The separate playtest opens two rendered seats in a six-client local match. It uses normal match and input routes. Set `OVERDRIVE_WEBKIT=1` with a local Playwright WebKit install to render the emulated iPhone viewport in WebKit.
 
 ## Measured on Cloud
 
@@ -64,7 +64,7 @@ The rig audit measures 32 joints and two to three materials per variant, with no
 
 A 62-second touch-emulated HQ sweep recorded 191 samples at 3.04 FPS, with a 267 ms median, 817 ms p95, 1,650 ms p99 and a 0.59 FPS 1% low. Geometry and shader objects grew while visiting new rooms. The sampled JavaScript heap ended at 27.0 MB after reaching 36.7 MB. Three subsequent in-renderer lifecycle cycles each returned from 2.64 MB to 1.35 MB of estimated resident geometry and the same WebGL texture and geometry object counts. This verifies cleanup for those cycles. A longer device soak is still needed.
 
-The final checks passed 105 repository tests and 95 realtime tests. The packaged build's 265 asset hashes matched. Six clients entered one local match. Chromium exercised the Killer rig, keyboard movement, the flashlight and a basic attack. WebKit with an emulated iPhone viewport loaded the Survivor rig, operated the flashlight and moved with a joystick pointer drag. The native touch input path and thermal performance still require checks on a physical phone.
+The final checks passed 105 repository tests and 95 realtime tests. The packaged build's 265 asset hashes matched. Six clients entered one local match. Chromium exercised the Killer rig, keyboard movement, the flashlight and a basic attack. WebKit with an emulated iPhone viewport loaded the Survivor rig, operated the flashlight and moved with a joystick pointer drag. A live scale change from 0.72 to 0.60 produced a rendered Workshop capture with the flashlight active and the HUD still at device resolution. Native touch drags and thermal performance still require checks on a physical phone.
 
 ## Acceptance limits
 
