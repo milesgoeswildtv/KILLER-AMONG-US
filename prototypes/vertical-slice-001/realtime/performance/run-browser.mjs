@@ -23,11 +23,12 @@ const session=await page.context().newCDPSession(page);
 let data;
 try{
   const query=new URLSearchParams({api,quality:process.env.LOCKDOWN_QUALITY??'standard',scale:process.env.LOCKDOWN_SCALE??'1',
-    lod:process.env.LOCKDOWN_LOD??'lod2',flashBudget:process.env.LOCKDOWN_FLASH_BUDGET??'1'});
+    lod:process.env.LOCKDOWN_LOD??'lod2',flashBudget:process.env.LOCKDOWN_FLASH_BUDGET??'1',
+    rigs:process.env.LOCKDOWN_RIGS??'legacy',portable:process.env.LOCKDOWN_VIEWPORT==='touch'?'1':'0'});
   if(process.env.LOCKDOWN_SHADOW)query.set('shadow',process.env.LOCKDOWN_SHADOW);
   await page.goto(`http://127.0.0.1:${shell.httpServer.address().port}/realtime/performance/benchmark.html?${query}`);
   await page.waitForFunction(()=>window.bench,{},{timeout:15000});
-  data=await page.evaluate(async()=>({api:bench.api,adapter:bench.adapter,webgpu:await bench.probe(),initializationMs:bench.initializationMs,ua:navigator.userAgent}));
+  data=await page.evaluate(async()=>({api:bench.api,adapter:bench.adapter,webgpu:await bench.probe(),initializationMs:bench.initializationMs,ua:navigator.userAgent,options:location.search}));
   console.log(data);
   if(process.env.LOCKDOWN_PROFILE){await session.send('Profiler.enable');await session.send('Profiler.start');}
   for(const scenario of chosen){

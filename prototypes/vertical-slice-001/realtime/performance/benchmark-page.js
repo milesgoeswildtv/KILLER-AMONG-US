@@ -7,7 +7,9 @@ const quality=settings.get('quality')||'standard';
 const started=performance.now();
 const adapterPath='./webgpu-adapter.js';
 const createEngine=api==='webgpu'?(await import(/* @vite-ignore */ adapterPath)).createEngine:undefined;
-const view=await renderer(document.querySelector('#world'),{createEngine,benchmark:true,characterLod:settings.get('lod')||'lod2',flashBudget:Number(settings.get('flashBudget')||1)});
+const rosterModels=settings.get('rigs')==='roster';
+const view=await renderer(document.querySelector('#world'),{createEngine,benchmark:true,rosterModels,
+  initial:{preset:settings.get('portable')==='1'?'low':quality},characterLod:settings.get('lod')||'lod2',flashBudget:Number(settings.get('flashBudget')||1)});
 const initializationMs=performance.now()-started;
 view.preset(quality);
 view.settings?.({preset:quality,fixed:true,scale:Number(settings.get('scale')||1),dpr:1,fps:0,...(settings.has('shadow')?{shadow:settings.get('shadow')}:{}),particles:quality==='low'?'low':quality==='high'?'high':'standard'});
@@ -34,7 +36,7 @@ const wait=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 window.bench={
   adapter,api,initializationMs,probe:webgpuProbe,resourceBudget:()=>view.resourceBudget?.(),
   async run(scenario,measureMs=2750,warmMs=3200){
-    const count=Number(scenario.match(/^casino-(\d+)$/)?.[1]||6);
+    const count=scenario==='empty'?0:Number(scenario.match(/^casino-(\d+)$/)?.[1]||6);
     const sample=fixture(scenario,count);
     const frames=[],cpu=[],gpu=[],pending=[],calls=[],triangles=[],regions=[],sections={},memory=[];
     const start=await wait();
@@ -73,7 +75,8 @@ window.bench={
     }
     pending.forEach(query=>gl.deleteQuery(query));
     const intervals=summarize(frames);
-    return {scenario,count,intervals,fps:1000/intervals.mean,onePercentLow:1000/intervals.worstOnePercent,
+    const riggedActors=metrics.actorRigs??Array.from({length:count},(_,i)=>view.characterRig('actor-'+i)).filter(Boolean).length;
+    return {scenario,count,riggedActors,intervals,fps:1000/intervals.mean,onePercentLow:1000/intervals.worstOnePercent,
       renderCpuMs:summarize(cpu),gpuMs:summarize(gpu),regions:summarize(regions),
       calls:summarize(calls),triangles:summarize(triangles),memory,
       sections:Object.fromEntries(Object.entries(sections).map(([k,v])=>[k,summarize(v)])),

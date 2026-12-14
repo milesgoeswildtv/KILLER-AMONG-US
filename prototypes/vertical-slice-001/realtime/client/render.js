@@ -53,7 +53,7 @@ function signAtlas(){
   return {signs,material:new T.MeshBasicMaterial({map:texture,side:T.DoubleSide})};
 }
 
-export async function renderer(element,{benchmark=false,initial={},onContextChange,createEngine,characterLod,flashBudget=1}={}){
+export async function renderer(element,{benchmark=false,rosterModels=!benchmark,initial={},onContextChange,createEngine,characterLod,flashBudget=1}={}){
   const portable=initial.preset==='low'||(!benchmark&&matchMedia('(pointer:coarse)').matches);
   const webgl=createEngine?await createEngine():new T.WebGLRenderer({antialias:!portable,powerPreference:portable?'default':'high-performance'});
   webgl.setClearColor(0x121719);
@@ -315,7 +315,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   const haze=flashlightHaze(scene,lineClear),workshopMotes=workshopDust(scene);
   const avatar=new Map(),mover=new T.Group();scene.add(mover);
   const characterAssets={high:'rig-preview.glb',lod1:'rig-preview-lod1.glb',lod2:'rig-preview-lod2.glb'};
-  const modelFile=benchmark&&Object.hasOwn(characterAssets,characterLod)?characterAssets[characterLod]:characterAssets.lod2;
+  const modelFile=benchmark&&!rosterModels&&Object.hasOwn(characterAssets,characterLod)?characterAssets[characterLod]:characterAssets.lod2;
   const characterLoader=new GLTFLoader(),loadedRigs=new Map();
   const character=await characterLoader.loadAsync(asset(modelFile));
   const extraBeams=benchmark?Array.from({length:Math.max(0,Math.min(2,flashBudget-1))},()=>{
@@ -369,7 +369,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       const tint=rosterById.get(rec.character)?.tint??actorPalette[String(rec.id).length%actorPalette.length];
       installRig(a,character,library,'flashlight_mount',local,new T.Color(tint));
       avatar.set(rec.id,a);
-      const rig=!benchmark&&rosterById.get(rec.character)?.variants[roleKey(rec.role??(rec.revealed?'Killer':'Survivor'))]?.rig;
+      const rig=rosterModels&&rosterById.get(rec.character)?.variants[roleKey(rec.role??(rec.revealed?'Killer':'Survivor'))]?.rig;
       const path=rig?.lods[characterLod??(portable?'lod2':'high')]??rig?.lods.high;
       if(path){
         if(!loadedRigs.has(path))loadedRigs.set(path,characterLoader.loadAsync(asset(path)).catch(()=>null));
