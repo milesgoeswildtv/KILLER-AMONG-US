@@ -39,6 +39,12 @@ test('suppresses live results, abandoned matches, short matches and local traini
   assert.equal(progressionEndpoint({ NETWORK_PROGRESSION_ENABLED: 'true', NETWORK_PROGRESSION_ADAPTER_KEY: 'key',
     NETWORK_PROGRESSION_URL: 'http://example.test' }), null);
 });
+test('production sends progression events only from the configured match mode', () => {
+  const env = { NETWORK_PROGRESSION_ENABLED: 'true', NETWORK_PROGRESSION_ADAPTER_KEY: 'key',
+    NETWORK_PROGRESSION_URL: 'https://example.test/events', NETWORK_PROGRESSION_MODE: 'lockdown-v3' };
+  assert.equal(progressionEndpoint(env, 'lockdown-v3').href, env.NETWORK_PROGRESSION_URL);
+  assert.equal(progressionEndpoint(env, 'blackout'), null);
+});
 test('delivers server credentials and retries transient errors', async () => {
   const [event] = progressionEvents(state());
   const url = new URL('https://example.test/events');

@@ -40,8 +40,9 @@ export function lockdownProgressionEvents(state, seen) {
     event(state.matchId, player.subject, 'match_completed', state.finishedAt, 'lockdown-v3'));
 }
 
-export function progressionEndpoint(env) {
+export function progressionEndpoint(env, mode) {
   if (env.NETWORK_PROGRESSION_ENABLED !== 'true' || !env.NETWORK_PROGRESSION_ADAPTER_KEY) return null;
+  if (env.NETWORK_PROGRESSION_MODE && env.NETWORK_PROGRESSION_MODE !== mode) return null;
   try {
     const url = new URL(env.NETWORK_PROGRESSION_URL);
     if (url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash) return url;

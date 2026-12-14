@@ -57,7 +57,7 @@ export class RealtimeRoom extends DurableObject {
       return;
     }
     const record = { ...this.record, progressionMatch: state.matchId };
-    const events = progressionEndpoint(this.env) ? progressionEvents(state) : [];
+    const events = progressionEndpoint(this.env, 'blackout') ? progressionEvents(state) : [];
     // Persist the terminal checkpoint and its outbox in one storage transaction.
     await this.storage.transaction(async transaction => {
       await transaction.put('room', record);
@@ -82,7 +82,7 @@ export class RealtimeRoom extends DurableObject {
   }
 
   async alarm() {
-    const endpoint = progressionEndpoint(this.env);
+    const endpoint = progressionEndpoint(this.env, 'blackout');
     const entries = await this.storage.list({ prefix: outboxPrefix, limit: 32 });
     const remove = [];
     if (endpoint) {
