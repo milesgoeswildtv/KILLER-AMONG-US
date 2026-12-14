@@ -1,0 +1,28 @@
+"""Sculpt and wardrobe notes derived from each approved front reference."""
+CAST = {
+    # The proportions adapt the shared rest skeleton, including all equipment sockets.
+    "occultist": dict(scale=(.95,.96,1.02), skin="c99578", hair="852e33", cut="swept", jaw=.91, glasses="shades",
+        survivor=("272326","29252a","603739","shirt","drape"), killer=("2e2227","211d25","8d303e","leather","ritual")),
+    "queenpin": dict(scale=(.92,.94,1.02), skin="b48063", hair="302024", cut="wave", jaw=.85, glasses="clear",
+        survivor=("30282a","292529","c0a487","blazer","wide"), killer=("2d202a","211c26","af233e","corset","cape")),
+    "hellbunny": dict(scale=(.88,.91,.96), skin="dbab8e", hair="201c21", cut="long", jaw=.83,
+        survivor=("332b32","383137","b6758a","crop","wide"), killer=("b67485","ae667a","ebadba","onesie","plush")),
+    "raven": dict(scale=(.89,.94,.99), skin="ad7154", hair="2b2023", cut="wave", jaw=.80,
+        survivor=("2c212b","252027","ad478c","harness","skirt"), killer=("251f25","2e2230","be3c98","bolero","combat")),
+    "wildcard": dict(scale=(1.02,1,1.04), skin="bb835d", hair="292123", cut="slick", jaw=1.07, glasses="shades", beard="trim",
+        survivor=("293245","373739","b59876","varsity","wide"), killer=("352531","2a2930","81604c","varsity","wide")),
+    "opportunist": dict(scale=(1.01,.99,1.00), skin="b7805b", hair="251f20", cut="slick", jaw=1.05, beard="chin",
+        survivor=("2b3240","302d34","807571","bomber","slack"), killer=("48322f","292529","9a624a","shirt","slack")),
+    "remnant": dict(scale=(1.08,1.01,1.03), skin="c28a65", hair="332927", cut="cap", jaw=1.04, beard="trim",
+        survivor=("302c2b","2f2c31","877250","field","cargo"), killer=("272322","28242d","a17e4d","field","cargo")),
+    "toxicologist": dict(scale=(.92,1,1.00), skin="a06645", hair="221d20", cut="curl", jaw=.85,
+        survivor=("394044","353037","8d9c53","lab","cargo"), killer=("27292b","2d282d","aabe57","lab","cargo")),
+    "delinquent": dict(scale=(1.10,1.05,1.05), skin="bb815d", hair="4d352b", cut="cap", jaw=1.09, beard="full",
+        survivor=("383332","413538","85604d","field","ripped"), killer=("39302e","3d3031","923a40","vest","ripped")),
+    "ghost": dict(scale=(1.02,1,1.06), skin="a57457", hair="231f25", cut="mask", jaw=.93,
+        survivor=("2f3037","2c2c34","5b5c64","hoodie","cargo"), killer=("27282f","26262e","6d6c75","trench","cargo")),
+    "firestarter": dict(scale=(1.05,1.02,1.01), skin="bd815e", hair="2c2122", cut="fade", jaw=1.05, beard="chin",
+        survivor=("841e2a","28242a","bd4249","racing","slack"), killer=("321e29","272128","b03246","moto","ripped")),
+    "disruptor": dict(scale=(.97,.97,1.10), skin="c39170", hair="4a322f", cut="shag", jaw=.88, beard="trim",
+        survivor=("30363b","303139","426a69","utility","cargo"), killer=("282d33","252b32","519494","trench","cargo")),
+}

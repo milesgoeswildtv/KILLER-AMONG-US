@@ -9,15 +9,18 @@ import { afterhoursPatient, attackFor, insideAfterhours, movementMultiplier } fr
 const standing=p=>p.hp>0&&!FINISHED_STATES.includes(p.health);
 const equipped=(p,t)=>p.inventory.some(item=>item?.type===t);
 const floorPosition=p=>({x:p.x,z:p.z,floor:p.floor});
+const castMotion={crateIgnite:'sam_burn_container',fiveFingers:'search',shutUp:'search',locationServices:'aim_throw',
+  doubleDose:'mix_throw',inhibitor:'mix_throw',molotoxic:'mix_throw',vandalize:'repair',quadrantBlackout:'switch'};
 function presentedAction(s,p,own){
   const a=p.action;
   if(!a)return null;
-  if(own)return {kind:a.kind,id:a.id,start:a.start,end:a.end,mode:a.mode,
+  const motion=a.kind==='kit'?castMotion[a.id]??'switch':a.kind==='kitCounter'?'repair':undefined;
+  if(own)return {kind:a.kind,id:a.id,start:a.start,end:a.end,mode:a.mode,...(motion&&{motion}),
     ...(s.rules.blackout&&a.kind==='repair'&&{tallies:s.generators[a.id].tallies??0,
       tallyLimit:s.rules.overloadTallyThreshold,shockUntil:s.generators[a.id].shockUntil??null}),
     progress:a.kind==='repair'?s.generators[a.id].progress/s.rules.repair:a.kind==='extract'?s.exits[a.id].progress/s.rules.extraction:undefined};
   const kind={sabotage:'repair',disarm:'loot',detect:'loot',identify:'switch'}[a.kind]??a.kind;
-  return {kind,start:a.start,end:a.end};
+  return {kind,start:a.start,end:a.end,...(motion&&{motion})};
 }
 function appContext(s,p){
   const choices=[];
@@ -142,7 +145,8 @@ export function view(s,p,options={}){
   const projectActor=v=>{
     const phase=(s.rules.blackout||s.outcome)&&v.id===s.revealed;
     return {id:v.id,character:v.character,...floorPosition(v),vx:v.vx,vz:v.vz,facing:v.facing,aim:v.aim,
-      health:v.kit?.fake?'DOWN':v.health,carried:!!v.kit?.carriedBy,flash:v.flash&&!v.status.BLINDED,action:presentedAction(s,v,false),attack:v.attack, revealed:Boolean(phase)};
+      health:v.kit?.fake?'DOWN':v.health,carried:!!v.kit?.carriedBy,carrying:!!v.kit?.carry,
+      crouch:!!v.kit?.crouch,leaping:!!v.kit?.leap,flash:v.flash&&!v.status.BLINDED,action:presentedAction(s,v,false),attack:v.attack, revealed:Boolean(phase)};
   };
   const events=s.events.flatMap(e=>{
     if(e.t<s.now-2||p.floor!==e.where.floor||e.player===p.id&&e.type!=='prey')return [];
@@ -173,7 +177,7 @@ export function view(s,p,options={}){
     roster:s.players.map(v=>({id:v.id,character:v.character})),
     me:{
       id:p.id,character:p.character,role:p.role,...floorPosition(p),area:areaAt(p.floor,p.x,p.z),
-      ...(kit&&{kit:kit.kit,kitMarkers:kit.markers,kitStock:kit.charges,compound:kit.compound,crouch:kit.crouch,carrying:kit.carrying,carried:kit.carried,fakeDown:kit.fake,muffled:kit.muffled,kitSpeed:kit.speed,quiet:!!quiet(s,p)}),
+      ...(kit&&{kit:kit.kit,kitMarkers:kit.markers,kitStock:kit.charges,compound:kit.compound,crouch:kit.crouch,leaping:!!p.kit?.leap,carrying:kit.carrying,carried:kit.carried,fakeDown:kit.fake,muffled:kit.muffled,kitSpeed:kit.speed,quiet:!!quiet(s,p)}),
       hp:p.hp,health:p.health,facing:p.facing,aim:p.aim,vx:p.vx,vz:p.vz,flash:p.flash&&!p.status.BLINDED,
       stamina:p.stamina,staminaMax:s.rules.stamina*(p.status.EXHAUSTED?.5:1),exhausted:p.exhausted,
       until:p.until,lastChance:p.lastChance,downCount:p.downs,

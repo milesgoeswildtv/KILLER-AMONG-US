@@ -657,7 +657,9 @@ function renderGame(){
   const statuses=Object.entries(me.status).map(([key,until])=>key==='OVERDOSE'?`ØVERDØSE ${fmt(until-t)}`:key);
   $('#statuses').textContent=[me.lastChance?'LAST CHANCE':'',...statuses,me.health==='DOWN'?fmt(me.until-t):''].filter(Boolean).join(' · ');
   $('#app').classList.toggle('static-box',Boolean(me.kitMarkers?.some(item=>item.label==='STATIC BØX'&&item.until>t)));
-  $('#rig-status').hidden=!me.kit;
+  const rigStatus=$('#rig-status');
+  rigStatus.hidden=!me.kit;
+  labelText(rigStatus,view?.characterRig(me.id)?'Roster rig · review':'Development rig');
   const stamina=$('#stamina');stamina.hidden=me.stamina>=me.staminaMax-.5;stamina.style.width=Math.max(0,me.stamina/me.staminaMax*100)+'%';
   $('#killer').hidden=me.role!=='Killer';$('#touch-killer').hidden=me.role!=='Killer';
   for(const id of ['#touch-attack','#basic-attack']){

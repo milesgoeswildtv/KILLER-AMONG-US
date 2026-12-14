@@ -115,9 +115,10 @@ const entries = [
   ]],
 ];
 
-// A variant's rig remains unassigned until it passes the production likeness and animation review.
 const variant = (id,role) => Object.freeze({
-  art:`archetypes/${id}-${role}.webp`,portrait:`archetypes/${id}-${role}-thumb.webp`,rig:null,
+  art:`archetypes/${id}-${role}.webp`,portrait:`archetypes/${id}-${role}-thumb.webp`,
+  rig:Object.freeze({review:true,flashlightMount:'flashlight_mount',
+    lods:Object.freeze({high:`roster-rigs/${id}-${role}.glb`,lod2:`roster-rigs/${id}-${role}-mobile.glb`})}),
 });
 export const roster = Object.freeze(entries.map(([id,name,tint,survivor,killer]) => Object.freeze({
   id,name,tint,
