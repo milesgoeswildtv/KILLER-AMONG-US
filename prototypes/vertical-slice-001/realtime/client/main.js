@@ -86,7 +86,7 @@ function modes(area=showPanel('Settings'),section='all'){
   }
   const apply=next=>{graphics=graphicsOptions(next);view?.settings(graphics);clock.reset();};
   if(section==='all'||section==='display'){
-    select('Gameplay graphics',[['auto','Auto'],['low','Low'],['medium','Medium'],['high','High'],['ultra','Ultra'],['custom','Custom']],prefs.quality,v=>{
+    select('Gameplay graphics',[['auto','Auto'],['low','Low'],['performance','Performance'],['medium','Medium'],['high','High'],['ultra','Ultra'],['custom','Custom']],prefs.quality,v=>{
       if(v==='custom'&&!prefs.custom){
         const {preset,...choices}=graphics;prefs.custom=choices;
       }
@@ -107,6 +107,10 @@ function modes(area=showPanel('Settings'),section='all'){
         graphics.fps,v=>{prefs.custom={...prefs.custom,fps:Number(v)};apply({...prefs.custom,preset:'custom'});});
       choice('Render scale','scale',[.5,.6,.7,.8,.9,1,1.15,1.25],true);
       choice('Device pixel ratio cap','dpr',[.75,1,1.25,1.5,2,2.5,3],true);
+      select('Adaptive resolution',[['true','On'],['false','Off']],String(graphics.adaptive),v=>{
+        prefs.custom={...prefs.custom,adaptive:v==='true'};
+        apply({...prefs.custom,preset:'custom'});
+      });
       choice('Shadows','shadow',['off','standard','high']);
       choice('Reflections','reflections',['matte','standard','high']);
       choice('Particle density','particles',['low','standard','high']);
@@ -466,6 +470,7 @@ function initView(){
 function applyState(next,notice){
   if(!next)return;
   const before=state;
+  if(before?.phase==='active'&&next.phase!=='active')view?.releaseMatch();
   if(next.matchId!==lastMatch){
     lastMatch=next.matchId;queue=[];seq=next.me?.ack??0;predict=null;lastEvent=0;lastPhase=null;lastFoot=null;submittedSkill=null;closePanel();clearKitAim();
   }
@@ -538,6 +543,7 @@ async function sync(){
   }catch(error){
     failures++;
     if(error.status===401||error.status===404){
+      view?.releaseMatch();
       token=null;sessionStorage.removeItem(tokenKey);state=null;predict=null;queue=[];front.sync(null);scheduleDisplay(false);
       note('Match session ended. Join a new lobby.');
       if(account)void loadRoster();
@@ -550,6 +556,7 @@ async function sync(){
 }
 if(token)sync();
 
+const lobbyCards=new Map();
 function renderLobby(){
   if(!state||state.phase==='active'){renderedLobby='';return;}
   if(state.phase==='loading'){
@@ -577,13 +584,19 @@ function renderLobby(){
   $('#remove-bots').hidden=!state.host||!state.seats.some(p=>p.bot);
   const seats=$('#seats');seats.replaceChildren();
   for(const p of state.seats)seats.append(node('span',p.name+(p.bot?' · bot':p.ready?' · ready':'')+(p.connected?'':' · offline'),p.ready?'seat-ready':''));
-  const cards=$('#roster');cards.replaceChildren();
-  for(const c of roster){
-    const card=button('',()=>send({act:'choose',character:c.id}),state.seats.some(p=>!p.bot&&p.id!==state.meId&&p.character===c.id));
-    const image=node('img');image.src=characterPortrait(c.id);image.alt='';image.loading='lazy';
-    card.append(image,node('span',c.name));card.title=c.name;
-    if(own?.character===c.id)card.classList.add('active');
-    cards.append(card);
+  const cards=$('#roster');
+  const claimed=new Set(state.seats.filter(p=>!p.bot&&p.id!==state.meId).map(p=>p.character));
+  for(const person of roster){
+    let card=lobbyCards.get(person.id);
+    if(!card){
+      card=button('',()=>send({act:'choose',character:person.id}));
+      const image=node('img');image.src=characterPortrait(person.id);image.alt='';image.loading='lazy';image.decoding='async';
+      card.append(image,node('span',person.name));card.title=person.name;
+      lobbyCards.set(person.id,card);
+      cards.append(card);
+    }
+    card.disabled=claimed.has(person.id);
+    card.classList.toggle('active',own?.character===person.id);
   }
 }
 let drawnInventory='',drawnGenerators='';
@@ -752,7 +765,7 @@ function loop(ms){
   if(view&&graphicsState!=='lost'&&graphicsState!=='failed'&&state?.phase==='active'&&!document.hidden&&elapsed!==null){
     const began=performance.now();
     try{
-      sampleMetrics=view.render(state,predict,Math.min(.12,elapsed/1000));
+      sampleMetrics=view.render(state,predict,Math.min(.12,elapsed/1000),Math.min(.5,elapsed/1000));
       if(graphicsState==='loading'&&sampleMetrics.calls>0){graphicsState='ready';showGraphicsStatus();}
       renderSkill();
     }catch(error){graphicsFailed(error);}

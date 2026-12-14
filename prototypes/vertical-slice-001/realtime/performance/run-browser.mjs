@@ -19,15 +19,21 @@ const captures=[];
 const errors=[];
 const page=await browser.newPage({viewport:size,deviceScaleFactor:1,isMobile:process.env.LOCKDOWN_VIEWPORT==='touch',hasTouch:process.env.LOCKDOWN_VIEWPORT==='touch'});
 page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
+page.on('console',e=>{
+  if(e.type()==='error'&&/WebGLProgram|VALIDATE_STATUS|GL_INVALID/.test(e.text())){
+    errors.push(e.text());console.error(e.text());
+  }
+});
 const session=await page.context().newCDPSession(page);
 let data;
 try{
   const query=new URLSearchParams({api,quality:process.env.LOCKDOWN_QUALITY??'standard',scale:process.env.LOCKDOWN_SCALE??'1',
-    lod:process.env.LOCKDOWN_LOD??'lod2',flashBudget:process.env.LOCKDOWN_FLASH_BUDGET??'1'});
+    lod:process.env.LOCKDOWN_LOD??'lod2',flashBudget:process.env.LOCKDOWN_FLASH_BUDGET??'1',
+    rigs:process.env.LOCKDOWN_RIGS??'legacy',portable:process.env.LOCKDOWN_VIEWPORT==='touch'?'1':'0'});
   if(process.env.LOCKDOWN_SHADOW)query.set('shadow',process.env.LOCKDOWN_SHADOW);
   await page.goto(`http://127.0.0.1:${shell.httpServer.address().port}/realtime/performance/benchmark.html?${query}`);
   await page.waitForFunction(()=>window.bench,{},{timeout:15000});
-  data=await page.evaluate(async()=>({api:bench.api,adapter:bench.adapter,webgpu:await bench.probe(),initializationMs:bench.initializationMs,ua:navigator.userAgent}));
+  data=await page.evaluate(async()=>({api:bench.api,adapter:bench.adapter,webgpu:await bench.probe(),initializationMs:bench.initializationMs,ua:navigator.userAgent,options:location.search}));
   console.log(data);
   if(process.env.LOCKDOWN_PROFILE){await session.send('Profiler.enable');await session.send('Profiler.start');}
   for(const scenario of chosen){
@@ -37,6 +43,8 @@ try{
     if(process.env.LOCKDOWN_SCREEN_DIR)await page.screenshot({path:`${process.env.LOCKDOWN_SCREEN_DIR}/${scenario}.png`});
   }
   data.resourceBudget=await page.evaluate(()=>bench.resourceBudget());
+  if(process.env.LOCKDOWN_RECYCLE==='1')data.cycles=await page.evaluate(()=>bench.recycle());
+  if(errors.length)throw Error('The renderer logged errors during the benchmark');
   if(process.env.LOCKDOWN_PROFILE){
     const {profile}=await session.send('Profiler.stop');
     await writeFile(outfile.replace(/\.json$/,'')+'.cpuprofile',JSON.stringify(profile));

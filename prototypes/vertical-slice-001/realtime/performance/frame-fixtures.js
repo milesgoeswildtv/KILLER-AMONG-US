@@ -1,16 +1,16 @@
 import { GATES, LOOT, ROOMS } from '../shared/world.js';
 
-const crew=['sam','kass','3eys','andu','leda','squeaky'];
+const crew=['hellbunny','raven','firestarter','toxicologist','disruptor','occultist'];
 const cases=Object.fromEntries(ROOMS.map(room=>[room.id,LOOT.find(t=>t.room===room.id)]));
-export const scenes=['casino-1','casino-2','casino-6','workshop','blackout','fire','underbelly','lockdown','headquarters'];
+export const scenes=['empty','casino-1','casino-2','casino-6','workshop','blackout','fire','underbelly','lockdown','abilities','headquarters'];
 const centers={
   casino:[35,31.5],workshop:[10,46.6],blackout:[12,46.6],fire:[cases.workshop.x+.62,cases.workshop.z],
-  underbelly:[20,28.6],lockdown:[35,31.5],
+  underbelly:[20,28.6],lockdown:[35,31.5],abilities:[35,31.5],
 };
 export function fixture(scenario,count=6){
   const now=5000;
   const floor=scenario==='underbelly'?'B1':'L0';
-  const author=(i,x,z)=>({id:'actor-'+i,character:crew[i],x,z,floor,health:'HEALTHY',facing:1.45,vx:1.7,vz:.1,aim:1.45,
+  const author=(i,x,z)=>({id:'actor-'+i,character:crew[i],role:i===5?'Killer':'Survivor',x,z,floor,health:'HEALTHY',facing:1.45,vx:1.7,vz:.1,aim:1.45,
     flash:['blackout','underbelly','lockdown'].includes(scenario)&&i<3});
   const snapshot={matchId:'render-fixture',phase:'active',now,me:author(0,35,31),actors:[],lighting:0,rooms:{},
     gates:GATES.map(g=>({id:g.id,state:'open',until:null})),
@@ -18,14 +18,33 @@ export function fixture(scenario,count=6){
     exits:{A:{open:false,eligible:true},B:{open:false,eligible:false}},
     loot:[],items:[],traps:[],beamPatches:[],contracted:false,outcome:null};
   for(let i=1;i<count;i++)snapshot.actors.push(author(i,35,31));
-  if(scenario==='blackout')snapshot.lighting=3;
-  if(scenario==='lockdown'){snapshot.lighting=1;snapshot.outcome='survivor';}
+  if(['empty','blackout','lockdown','abilities','underbelly'].includes(scenario)){
+    snapshot.blackout=true;
+    snapshot.quadrants={NW:false,NE:false,SW:false,SE:false};
+    snapshot.lighting=3;
+  }
+  if(scenario==='lockdown'){
+    snapshot.lighting=1;snapshot.outcome='survivor';snapshot.contracted=true;
+    snapshot.quadrants={NW:true,NE:true,SW:true,SE:true};
+  }
+  if(scenario==='abilities'){
+    snapshot.quadrants.NE=true;
+    snapshot.kitObjects=[
+      {kind:'sigil',x:35,z:31.2,radius:.31},{kind:'smoke',x:36,z:32,radius:1.6},
+      {kind:'toxin',x:33.9,z:30.7,radius:1},{kind:'glowstick',kindFx:'light',x:35.7,z:30.7,radius:2.5,color:0x62cdb2},
+      {kind:'sensor',x:34.3,z:32.1,radius:.2},{kind:'projectile',x:34.5,z:31.3,radius:.2},
+    ];
+  }
   if(scenario==='fire')snapshot.loot.push({id:cases.workshop.id,burn:now-1,searched:true});
   const no=ROOMS.length;
   return tick=>{
     snapshot.now=now+tick;
+    if(scenario==='empty'){
+      snapshot.me=null;
+      return snapshot;
+    }
     const room=ROOMS[Math.floor(tick*1.5)%no];
-    const [x,z]=scenario==='headquarters'?[(room.rect.x1+room.rect.x2)*.5,(room.rect.z1+room.rect.z2)*.5]:centers[scenario.split('-')[0]];
+    const [x,z]=scenario==='headquarters'?[(room.rect.x1+room.rect.x2)*.5,(room.rect.z1+room.rect.z2)*.5]:centers[scenario.split('-')[0]]??centers.casino;
     snapshot.me.x=x+Math.sin(tick*1.6)*.52;
     snapshot.me.z=z+Math.cos(tick*1.1)*.27;
     for(const [i,rec] of snapshot.actors.entries()){
