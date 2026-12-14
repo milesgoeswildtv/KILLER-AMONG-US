@@ -22,7 +22,8 @@ function sign(nonce, overrides = {}) {
     .setIssuedAt().setExpirationTime(overrides.expiration ?? '5m').sign(privateKey);
 }
 
-function provider() {
+function provider(settings = env) {
+  const issuer = settings.CRASHOUT_OIDC_ISSUER ?? ISSUER;
   const flows = new Map();
   const sessions = [];
   const storage = {
@@ -39,7 +40,8 @@ function provider() {
     },
   };
   const fetcher = async (url, options) => {
-    assert.equal(url, ISSUER + '/oauth/token');
+    assert.equal(url, issuer + '/oauth/token');
+    assert.equal(options.redirect, 'manual');
     assert.equal(options.headers.authorization, 'Basic ' + btoa('test-client:test-secret'));
     assert.equal(options.body.get('grant_type'), 'authorization_code');
     const code = options.body.get('code');
@@ -50,11 +52,12 @@ function provider() {
     return Response.json({ access_token: 'access', expires_in: 3600, refresh_token: 'refresh', id_token: result.token });
   };
   const codes = new Map();
-  const request = (path, headers) => handleNetworkOAuth(new Request(origin + prefix + path, { headers }), env, storage, { fetcher, keys });
+  const request = (path, headers) => handleNetworkOAuth(new Request(origin + prefix + path, { headers }), settings, storage, { fetcher, keys });
   async function start(query = '') {
     const response = await request('/start' + query);
     assert.equal(response.status, 302);
     const redirect = new URL(response.headers.get('location'));
+    assert.equal(redirect.origin + redirect.pathname, issuer + '/oauth/authorize');
     const cookie = response.headers.getSetCookie()[0].split(';')[0];
     const flow = flows.get(cookie.split('=')[1]);
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(flow.verifier));
@@ -83,6 +86,32 @@ test('authorization code, state, nonce and PKCE establish a verified stable subj
   assert.equal(f.sessions.length, 2);
   assert.deepEqual(f.sessions[0].identity, { subject, name: 'Verified player' });
   assert.deepEqual(f.sessions[0].identity, f.sessions[1].identity);
+});
+
+test('staging starts, exchanges and validates identity with its own issuer', async () => {
+  const issuer = 'https://staging.example/auth/v1';
+  const staging = { ...env, CRASHOUT_OIDC_ISSUER: issuer };
+  const f = provider(staging);
+  for (const tokenIssuer of [issuer, ISSUER]) {
+    const { flow, cookie } = await f.start();
+    f.codes.set('code', { verifier: flow.verifier, token: await sign(flow.nonce, { issuer: tokenIssuer }) });
+    const query = new URLSearchParams({ state: flow.state, code: 'code' });
+    assert.equal((await f.request('/callback?' + query, { cookie })).headers.get('location'),
+      tokenIssuer === issuer ? '/' : '/?network=failed');
+  }
+  assert.equal(f.sessions.length, 1);
+  const session = await refreshNetworkSession(staging, f.sessions[0], Date.now(), { keys, fetcher: async (url) => {
+    assert.equal(url, issuer + '/oauth/token');
+    return Response.json({ expires_in: 3600, access_token: 'access', id_token: await sign(undefined, { issuer }) });
+  } });
+  assert.equal(session.identity.subject, subject);
+});
+
+test('an invalid issuer configuration disables sign-in without using the default issuer', async () => {
+  for (const issuer of ['', 'http://staging.example/auth/v1', 'https://secret@staging.example/auth/v1']) {
+    const f = provider({ ...env, CRASHOUT_OIDC_ISSUER: issuer });
+    assert.equal((await f.request('/start')).status, 503);
+  }
 });
 
 test('High FPS sign-in keeps a validated invite and uses a fixed return route', async () => {

@@ -37,3 +37,28 @@ enabled = true
 
 [observability.traces]
 enabled = true
+
+[env.staging]
+name = "killer-among-us-staging"
+workers_dev = true
+preview_urls = false
+
+[env.staging.vars]
+HOSTED_PLAYTEST = "true"
+HOSTED_LOCKDOWN_V3 = "true"
+CRASHOUT_OIDC_ISSUER = "https://ehoiimqjovoecqjgpksl.supabase.co/auth/v1"
+CRASHOUT_OIDC_REDIRECT_URI = "https://killer-among-us-staging.afterdarklabs.workers.dev/api/auth/network/callback"
+NETWORK_PROGRESSION_ENABLED = "true"
+NETWORK_PROGRESSION_URL = "https://ehoiimqjovoecqjgpksl.supabase.co/functions/v1/network-game-events"
+
+[env.staging.assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/realtime", "/realtime/api/*", "/fx-lab", "/fx-lab/", "/fx-lab.html"]
+
+[env.staging.durable_objects]
+bindings = [
+  { name = "MATCHES", class_name = "GameRoom" },
+  { name = "IDENTITY", class_name = "GameIdentity" },
+  { name = "REALTIME_MATCHES", class_name = "RealtimeRoom" }
+]
