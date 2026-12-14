@@ -1,8 +1,9 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { FLOORS, ROOMS, PROPS, GATES, STATIC_TARGETS, HATCHES, roomAt, lineClear } from '../shared/world.js';
+import { FLOORS, ROOMS, PROPS, GATES, STATIC_TARGETS, HATCHES, roomAt, lineClear, distance } from '../shared/world.js';
 import { BLACKOUT_RULES, RULES } from '../shared/config.js';
+import { roleKey, rosterById } from '../shared/roster.js';
 import { asset } from '../../src/assets.js';
 import { adaptiveResolution, graphicsOptions } from './graphics.js';
 import { frameMeter, webglTimers } from './diagnostics.js';
@@ -310,9 +311,10 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   flash.shadow.normalBias=.019;flash.shadow.bias=-.00016;flash.shadow.camera.near=.13;
   const haze=flashlightHaze(scene,lineClear),workshopMotes=workshopDust(scene);
   const avatar=new Map(),mover=new T.Group();scene.add(mover);
-  const characterAssets={high:'samoxic.glb',lod1:'samoxic-lod1.glb',lod2:'samoxic-lod2.glb'};
+  const characterAssets={high:'rig-preview.glb',lod1:'rig-preview-lod1.glb',lod2:'rig-preview-lod2.glb'};
   const modelFile=benchmark&&Object.hasOwn(characterAssets,characterLod)?characterAssets[characterLod]:characterAssets.lod2;
-  const character=await new GLTFLoader().loadAsync(asset(modelFile));
+  const characterLoader=new GLTFLoader(),loadedRigs=new Map();
+  const character=await characterLoader.loadAsync(asset(modelFile));
   const extraBeams=benchmark?Array.from({length:Math.max(0,Math.min(2,flashBudget-1))},()=>{
     const light=new T.SpotLight(0xfff2d4,52,9,.39,.6,1.25);
     light.visible=false;scene.add(light,light.target);return light;
@@ -333,26 +335,48 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   }).filter(Boolean);
   library.set('strike',new T.AnimationClip('strike',strikeTimes.at(-1),strikeTracks));
   const actorPalette=[0xa87e70,0x82a492,0x92a593,0xbd9982,0x929aae,0xa391a2,0xaaa073,0xa17b71,0x739b91,0xab8b76,0x93a0b0,0x8c9d7d];
+  function installRig(a,gltf,clips,mount,local,tint){
+    if(a.model){
+      a.mixer.stopAllAction();a.mixer.uncacheRoot(a.model);
+      a.model.traverse(node=>{if(node.userData.actorMaterial)node.material.dispose();});
+      a.group.remove(a.model);
+    }
+    const model=clone(gltf.scene);
+    a.group.add(model);
+    model.traverse(m=>{
+      if(!m.isMesh)return;
+      m.material=m.material.clone();m.userData.actorMaterial=true;
+      sectorLight.material(m.material,{hero:local});
+      if(tint&&/fabric|leather/i.test(m.material.name))m.material.color.lerp(tint,.57);
+      m.castShadow=true;
+    });
+    const lens=model.getObjectByName(mount)??model;
+    const device=mesh(lens,unit,scheme.black,0,.055,0,.044,.16,.049);
+    device.visible=false;
+    Object.assign(a,{model,device,lens,mixer:new T.AnimationMixer(model),clips,clip:null,action:null});
+  }
   function actorNode(rec,local){
     let a=avatar.get(rec.id);
     if(!a){
-      const group=new T.Group(),model=clone(character.scene);
-      group.add(model);mover.add(group);
-      model.traverse(m=>{
-        if(m.isMesh){
-          m.material=m.material.clone();
-          sectorLight.material(m.material,{hero:local});
-          if(/fabric|leather/i.test(m.material.name))m.material.color.lerp(new T.Color(actorPalette[Array.from(rec.character).reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%actorPalette.length]),.57);
-          m.castShadow=true;
-        }
-      });
-      const lens=model.getObjectByName('flashlight_mount')??model;
-      const device=mesh(lens,unit,scheme.black,0,.055,0,.044,.16,.049);
-      device.visible=false;
+      const group=new T.Group();
+      mover.add(group);
       const shadow=new T.Mesh(new T.CircleGeometry(.43,16),new T.MeshBasicMaterial({color:0x000000,opacity:.27,transparent:true,depthWrite:false}));
       shadow.rotation.x=-Math.PI/2;shadow.position.y=.019;group.add(shadow);
-      a={group,model,device,lens,shadow,mixer:new T.AnimationMixer(model),clip:null,action:null,lastFloor:rec.floor,active:false};
+      a={group,shadow,lastFloor:rec.floor,active:false};
+      const tint=rosterById.get(rec.character)?.tint??actorPalette[String(rec.id).length%actorPalette.length];
+      installRig(a,character,library,'flashlight_mount',local,new T.Color(tint));
       avatar.set(rec.id,a);
+      const rig=rosterById.get(rec.character)?.variants[roleKey(rec.role??(rec.revealed?'Killer':'Survivor'))]?.rig;
+      const path=rig?.lods[characterLod]??rig?.lods.lod2??rig?.lods.high;
+      if(path){
+        if(!loadedRigs.has(path))loadedRigs.set(path,characterLoader.loadAsync(asset(path)).catch(()=>null));
+        void loadedRigs.get(path).then(model=>{
+          if(!model||avatar.get(rec.id)!==a)return;
+          const clips=new Map(model.animations.map(clip=>[clip.name,clip]));
+          if(!clips.has('idle'))return;
+          installRig(a,model,clips,rig.flashlightMount??'flashlight_mount',local);
+        });
+      }
     }
     return a;
   }
@@ -400,6 +424,21 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   const sparkFx=picture('sparks',0xffc476,2,T.AdditiveBlending,24);
   const pickups=Array.from({length:12},()=>mesh(mover,unit,scheme.green,0,0,0,.24,.12,.20));
   const detected=Array.from({length:4},()=>mesh(mover,cylinder,scheme.red,0,0,0,.38,.038,.38));
+  const kitColors={sigil:0xa45b57,apparition:0xbeb7bc,smoke:0x899494,toxin:0x798c52,inhibitor:0x90ab71,
+    camera:0x9b554c,sensor:0x6f9b86,injuredSource:0x6d3335,projectile:0xd3bd9c,barricade:0x7a5f4d};
+  const kitGeometry=new T.CircleGeometry(1,16);
+  kitGeometry.rotateX(-Math.PI/2);
+  const kitNodes=Array.from({length:20},()=>{
+    const spot=new T.Mesh(kitGeometry,new T.MeshBasicMaterial({transparent:true,depthWrite:false}));
+    spot.visible=false;mover.add(spot);return spot;
+  });
+  const kitLights=Array.from({length:2},()=>{
+    const light=new T.PointLight(0xffffff,0,3);light.visible=false;mover.add(light);return light;
+  });
+  const kitBox=new T.BoxGeometry(1,1,1);
+  const kitBarriers=Array.from({length:6},()=>{
+    const panel=new T.Mesh(kitBox,scheme.wood);panel.visible=false;mover.add(panel);return panel;
+  });
   const warning=new T.Mesh(new T.PlaneGeometry(RULES.attackWidth*2,RULES.attackRange),new T.MeshBasicMaterial({color:0xb43c30,transparent:true,opacity:.32,depthWrite:false,side:T.DoubleSide}));
   warning.visible=false;scene.add(warning);
   let shadowAt=-Infinity,shadowX,shadowZ,shadowAim,shadowFloor,shadowId;
@@ -410,7 +449,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       sightSnapshot=s;
       sight={gates:Object.fromEntries(s.gates.map(g=>[g.id,g])),
         generators:Object.fromEntries(Object.entries(s.generators).map(([id,v])=>[id,{progress:v.online?1:0}])),
-        rules:{repair:1,blackout:s.blackout},contracted:s.contracted,outcome:s.outcome,afterOpen:s.afterOpen};
+        rules:{repair:1,blackout:s.blackout},now:s.now,contracted:s.contracted,outcome:s.outcome,afterOpen:s.afterOpen,kitWorld:s.worldLocks};
     }
     return sight;
   }
@@ -577,7 +616,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     if(matchId!==s?.matchId){
       for(const a of avatar.values()){
         a.mixer.stopAllAction();a.mixer.uncacheRoot(a.model);
-        a.model.traverse(object=>{if(object.isMesh)object.material.dispose();});
+        a.model.traverse(object=>{if(object.userData.actorMaterial)object.material.dispose();});
         a.shadow.geometry.dispose();a.shadow.material.dispose();mover.remove(a.group);
       }
       avatar.clear();matchId=s?.matchId;
@@ -605,11 +644,11 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       const speed=Math.hypot(rec.vx,rec.vz);
       const focus=rec.flash&&speed<.28?rec.aim??rec.facing:rec.facing;
       a.active=true;a.group.rotation.y+=angle(rec.attack?.yaw??focus,a.group.rotation.y)*(1-Math.exp(-15*dt));
-      const name=rec.health==='DOWN'?'crawl':rec.attack?(library.has(rec.attack.animation)?rec.attack.animation:'strike'):
+      const name=rec.health==='DOWN'||rec.fakeDown?'crawl':rec.attack?(a.clips.has(rec.attack.animation)?rec.attack.animation:'strike'):
         rec.action?actionClip[rec.action.kind]??'idle':rec.flash?speed>.11?'flashlight_walk':'flashlight_hold':
         rec.health==='INJURED'?(speed>.11?'injured_walk':'injured_idle'):speed>2.82?'run':speed>.11?'walk':'idle';
       if(a.clip!==name){
-        const animation=a.mixer.clipAction(library.get(name)??library.get('idle'));
+        const animation=a.mixer.clipAction(a.clips.get(name)??a.clips.get('idle'));
         if(a.action&&a.action!==animation)a.action.fadeOut(.16);
         if(name==='strike')animation.setLoop(T.LoopOnce,1);
         animation.reset().fadeIn(.16).play();a.action=animation;a.clip=name;
@@ -701,6 +740,34 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       const trap=me&&s.traps?.[i];node.visible=!!trap;
       if(trap)node.position.set(trap.x,.02,trap.z);
     }
+    let kitVisual=0,kitLight=0,kitBarrier=0;
+    if(me)for(const entry of s.kitObjects??[]){
+      if(entry.kind==='barricade'){
+        const panel=kitBarriers[kitBarrier++];
+        if(panel){
+          const room=ROOMS.find(r=>r.id===entry.room)?.rect;
+          const alongZ=room&&(Math.abs(entry.x-room.x1)<.01||Math.abs(entry.x-room.x2)<.01);
+          panel.visible=true;panel.position.set(entry.x,.72,entry.z);panel.scale.set(alongZ?.18:2.06,1.44,alongZ?2.06:.18);
+        }
+        continue;
+      }
+      const marker=kitNodes[kitVisual++];
+      const color=entry.color??kitColors[entry.apparition?'apparition':entry.kind]??0xb8a385;
+      if(marker){
+        const smoky=entry.kind==='smoke'||entry.kind==='toxin'||entry.kind==='inhibitor';
+        const radius=smoky?entry.radius:entry.kind==='sigil'?.31:.16;
+        marker.visible=true;marker.position.set(entry.x,entry.kind==='projectile'?.85:.035,entry.z);
+        marker.scale.set(radius,1,radius);marker.material.color.setHex(color);
+        marker.material.opacity=smoky?.20:entry.apparition?.78:.54;
+      }
+      if(entry.kindFx==='light'&&distance(me,entry)<6){
+        const light=kitLights[kitLight++];
+        if(light){light.visible=true;light.position.set(entry.x,.52,entry.z);light.color.setHex(color);light.distance=entry.radius;light.intensity=7;}
+      }
+    }
+    for(let i=kitVisual;i<kitNodes.length;i++)kitNodes[i].visible=false;
+    for(let i=kitLight;i<kitLights.length;i++)kitLights[i].visible=false;
+    for(let i=kitBarrier;i<kitBarriers.length;i++)kitBarriers[i].visible=false;
     split('effects');
     if(detailed&&!benchmark)gpuTimer.begin();
     const gradePasses=grade.paint(scene,camera);
@@ -845,6 +912,11 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     screenPosition(at){
       candidate.set(at.x,.78,at.z).project(camera);
       return {x:(candidate.x+1)*innerWidth/2,y:(1-candidate.y)*innerHeight/2};
+    },
+    groundPosition(event){
+      pointer.set(event.clientX/innerWidth*2-1,1-event.clientY/innerHeight*2);
+      aimRay.setFromCamera(pointer,camera);
+      return aimRay.ray.intersectPlane(ground,candidate)?{x:candidate.x,z:candidate.z}:null;
     },
     aim(at,p){
       if(!at||!p)return null;

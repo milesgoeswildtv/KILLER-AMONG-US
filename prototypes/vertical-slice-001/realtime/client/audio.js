@@ -10,6 +10,7 @@ const effects={
   revive:['heal','character'], heal:['heal','character'], escape:['door_open','effects'],
   staticShock:['electrical_discharge','machinery'],overload:['immersion/overload','machinery'],
   tunnelOverride:['immersion/relay','machinery'],afterOverride:['immersion/gate_motor','machinery'],
+  kitNoise:['immersion/breath','character'],kitBreak:['container_open','effects'],kitSensor:['immersion/relay','effects'],
 };
 const actionCues={loot:'container_search',clue:'container_search',detect:'container_search',repair:'immersion/repair_tap',
   ignite:'immersion/lighter',heal:'heal',field:'immersion/cloth',secondary:'immersion/cloth',identify:'electrical_discharge'};

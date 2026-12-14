@@ -1,6 +1,7 @@
 import plan from '../../production/hq-blueprint.json' with {type:'json'};
 import { CIRCUITS, RULES } from './config.js';
 
+export const HQ_FOOTPRINT=plan.footprint;
 export const pt=(x,z)=>({x,z});
 export const rect=(x1,z1,x2,z2)=>({x1,z1,x2,z2});
 export const point=(x,z,floor='L0')=>({x,z,floor});
@@ -9,7 +10,8 @@ export const contains=(r,x,z,pad=0)=>x>=r.x1-pad&&x<=r.x2+pad&&z>=r.z1-pad&&z<=r
 const getRect=coordinates=>rect(...coordinates);
 export const ROOMS=plan.areas.map(area=>({...area,rect:getRect(area.bounds)}));
 export const roomAt=(floor,x,z)=>floor==='L0'?ROOMS.find(room=>contains(room.rect,x,z))?.id??null:null;
-export const areaAt=(floor,x,z)=>floor==='B1'?'The Underbelly':ROOMS.find(room=>contains(room.rect,x,z))?.name??'HQ Galleries';
+const ANNEXES=(plan.annexes??[]).map(annex=>({...annex,rect:getRect(annex.bounds)}));
+export const areaAt=(floor,x,z)=>floor==='B1'?'The Underbelly':[...ROOMS,...ANNEXES].find(room=>contains(room.rect,x,z))?.name??'HQ Galleries';
 export const stepSurface=(floor,x,z)=>floor==='B1'?'concrete':
   ['workshop','kitchen','back'].includes(roomAt(floor,x,z))?'metal':'marble';
 
@@ -41,6 +43,7 @@ export const GATES=[
 const linesB1=[
   [[20,11],[31,11],[43,11]],[[20,30],[31,30],[43,30]],[[20,48],[31,48],[43,48]],
   [[20,11],[20,30],[20,48]],[[31,11],[31,30],[31,48]],[[43,11],[43,30],[43,48]],
+  ...(plan.underbellyAdditions??[]),
 ];
 function cellMesh(rectangles){
   const xs=[...new Set(rectangles.flatMap(r=>[r.x1,r.x2]))].sort((a,b)=>a-b);
@@ -74,6 +77,7 @@ function cellMesh(rectangles){
 
 const rectanglesL0=[
   ...ROOMS.map(room=>room.rect),
+  ...ANNEXES.map(annex=>annex.rect),
   ...plan.circulation.flatMap(route=>strips(route.line,route.width)),
   ...plan.connections.flatMap(line=>strips(line,1.9)),
   ...strips([[31,19],[31,11]],2.5),
@@ -145,7 +149,11 @@ export const circuit=(state,room)=>CIRCUITS[room]?.every(id=>powered(state,id))?
 export const fullPower=state=>Object.keys(GENERATORS).every(id=>powered(state,id));
 export const protectedGenerator=(state,id)=>Object.values(CIRCUITS).some(pair=>pair.includes(id)&&pair.every(other=>powered(state,other)));
 export function roomOpen(state,room){
-  if(state.rules?.blackout&&state.contracted&&CIRCUITS[room])return room==='after'&&state.afterOpen===true;
+  if(state.kitWorld?.locks?.[room])return false;
+  if(state.rules?.blackout&&state.contracted&&CIRCUITS[room]){
+    return room==='after'?state.afterOpen===true:state.kitWorld?.released?.[room]===true;
+  }
+  if(state.kitWorld?.permits?.[room]>state.now)return true;
   if(state.contracted&&CIRCUITS[room])return room==='office'&&state.outcome==='survivor'&&circuit(state,room);
   return circuit(state,room);
 }
@@ -182,6 +190,13 @@ export function blocked(state,player,x,z){
     const room=roomAt(player.floor,x,z);
     const current=roomAt(player.floor,player.x,player.z);
     if(current==='after'&&room!==current&&state.rules?.blackout&&state.contracted&&!state.afterOpen)return true;
+    if(room!==current&&state.kitWorld){
+      if(state.kitWorld.locks?.[current]||state.kitWorld.cut?.[quadrantAt(player.x,player.z)]&&
+        quadrantAt(player.x,player.z)!==quadrantAt(x,z))return true;
+      if(state.contracted&&CIRCUITS[current]&&current!=='after'&&!state.kitWorld.released?.[current])return true;
+    }
+    if(state.kitWorld?.cut?.[quadrantAt(player.x,player.z)]&&quadrantAt(player.x,player.z)!==quadrantAt(x,z))return true;
+    if(crossesBarricade(state,player,{x,z,floor:player.floor},radius))return true;
     if(room&&room!==current&&!roomOpen(state,room))return true;
     if(radius>RULES.radius)return SOLIDS.some(s=>contains(s,x,z,radius)&&!contains(s,player.x,player.z,radius-.035));
     const nearby=contactIndex.get(gridKey(cellOf(x),cellOf(z)))??emptyBucket;
@@ -212,19 +227,33 @@ function segmentHits(a,b,s){
 export const wallRect=w=>w.axis==='x'?rect(w.from,w.at-.06,w.to,w.at+.06):rect(w.at-.06,w.from,w.at+.06,w.to);
 const WALLS=Object.fromEntries(Object.entries(FLOORS).map(([floor,data])=>[floor,spatialIndex(data.walls.map(wallRect))]));
 function hitsWall(grid,a,b){
-  const x1=cellOf(Math.max(0,Math.min(a.x,b.x))),x2=cellOf(Math.min(65,Math.max(a.x,b.x)));
-  const z1=cellOf(Math.max(0,Math.min(a.z,b.z))),z2=cellOf(Math.min(61,Math.max(a.z,b.z)));
+  const x1=cellOf(Math.max(0,Math.min(a.x,b.x))),x2=cellOf(Math.min(HQ_FOOTPRINT[0],Math.max(a.x,b.x)));
+  const z1=cellOf(Math.max(0,Math.min(a.z,b.z))),z2=cellOf(Math.min(HQ_FOOTPRINT[1],Math.max(a.z,b.z)));
   for(let x=x1;x<=x2;x++)for(let z=z1;z<=z2;z++){
     const nearby=grid.get(gridKey(x,z))??emptyBucket;
     for(const wall of nearby)if(segmentHits(a,b,wall))return true;
   }
   return false;
 }
+function crossesBarricade(state,a,b,margin=0){
+  return Object.values(state.kitWorld?.barricades??{}).some(door=>{
+    const boundary=ROOMS.find(room=>room.id===door.room)?.rect;
+    if(!boundary)return false;
+    const alongZ=Math.abs(door.x-boundary.x1)<.01||Math.abs(door.x-boundary.x2)<.01;
+    const r=alongZ?rect(door.x-.10,door.z-1.03,door.x+.10,door.z+1.03):
+      rect(door.x-1.03,door.z-.10,door.x+1.03,door.z+.10);
+    const extended=rect(r.x1-margin,r.z1-margin,r.x2+margin,r.z2+margin);
+    return !contains(extended,a.x,a.z)&&segmentHits(a,b,extended);
+  });
+}
 export function lineClear(state,a,b){
   if(a.floor!==b.floor)return false;
   const walls=WALLS[a.floor];
   if(!walls||hitsWall(walls,a,b))return false;
   if(a.floor==='B1')return !GATES.some(g=>gateBlocks(state.gates[g.id]?.state)&&segmentHits(a,b,g.bounds));
+  if(crossesBarricade(state,a,b))return false;
+  if(quadrantAt(a.x,a.z)!==quadrantAt(b.x,b.z)&&
+     (state.kitWorld?.cut?.[quadrantAt(a.x,a.z)]||state.kitWorld?.cut?.[quadrantAt(b.x,b.z)]))return false;
   if(roomAt('L0',a.x,a.z)!==roomAt('L0',b.x,b.z)&&ROOMS.some(r=>!roomOpen(state,r.id)&&segmentHits(a,b,r.rect)))return false;
   return !SOLIDS.some(s=>s.h>=1.48&&segmentHits(a,b,s)&&!contains(s,a.x,a.z)&&!contains(s,b.x,b.z));
 }
@@ -246,13 +275,21 @@ export function flashlightCovers(s,source,entity){
   return lineClear(s,source,entity);
 }
 
+export function fieldLit(s,entity){
+  return !!s.kitWorld?.fields?.some(f=>f.light&&f.expires>s.now&&f.floor===entity.floor&&distance(f,entity)<=f.radius&&lineClear(s,f,entity));
+}
+export function inDarkness(s,entity){
+  return !illuminated(s,entity)&&!fieldLit(s,entity)&&!(entity.flash&&!entity.status?.BLINDED)&&
+    !(s.players??[]).some(source=>source!==entity&&flashlightCovers(s,source,entity));
+}
 export function visibleTo(s,viewer,entity){
   if(viewer.floor!==entity.floor)return false;
   const blinded=Boolean(viewer.status?.BLINDED),d=distance(viewer,entity);
   if(s.rules.blackout){
     if(d>s.rules.flashRange*(blinded?.5:1))return false;
     if(!lineClear(s,viewer,entity))return false;
-    return illuminated(s,entity)||(!blinded&&(flashlightCovers(s,viewer,entity)||flashlightCovers(s,entity,viewer)||
+    if(entity.status?.SHROUDED&&viewer.role!==entity.role)return false;
+    return illuminated(s,entity)||fieldLit(s,entity)||(!blinded&&(flashlightCovers(s,viewer,entity)||flashlightCovers(s,entity,viewer)||
       (s.players??[]).some(source=>source!==viewer&&source!==entity&&flashlightCovers(s,source,entity))));
   }
   let range=s.lighting===3?s.rules.blackoutVisibility:viewer.floor==='B1'?s.rules.undergroundVisibility:s.rules.visibility;

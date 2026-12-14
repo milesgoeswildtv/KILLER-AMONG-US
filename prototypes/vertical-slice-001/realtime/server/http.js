@@ -7,7 +7,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { createRealtime, addSeat, seat, input, command, tick, ROSTER } from './match.js';
 import { view } from './view.js';
-import { BLACKOUT_RULES, RULES } from '../shared/config.js';
+import { BLACKOUT_RULES, V6_RULES, RULES } from '../shared/config.js';
 
 export const FAST={...RULES,repair:4,extraction:6,intelligence:2.8,lootSearch:2.5,identify:1.2,
   fieldRevive:3,firstDown:16,secondDown:10,recoveryLock:7,recoveryWindow:33,secondaryRevive:6,
@@ -53,9 +53,9 @@ async function serve(res,req,base,pathname){
     createReadStream(path).pipe(res);
   }catch{res.writeHead(404).end('Page unavailable');}
 }
-export function makeServer({rules=BLACKOUT_RULES,fast=false,desktopRoot=root,legacyRoot=null,basePath='/realtime'}={}){
+export function makeServer({rules=V6_RULES,fast=false,desktopRoot=root,legacyRoot=null,basePath='/realtime'}={}){
   const apiPath=basePath+'/api/';
-  if(fast&&rules===BLACKOUT_RULES)rules=FAST_BLACKOUT;
+  if(fast&&(rules===BLACKOUT_RULES||rules===V6_RULES))rules={...rules,...FAST_BLACKOUT};
   else if(fast&&rules===RULES)rules=FAST;
   const rooms=new Map(),sessions=new Map(),bursts=new Map();
   let stepTime=now();

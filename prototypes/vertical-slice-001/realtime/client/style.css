@@ -14,6 +14,16 @@
 html.in-match,html.in-match body{overscroll-behavior:none}
 html.in-match body{position:fixed;inset:0;width:auto;height:auto}
 #world,#joystick,#touch-actions{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#rig-status{position:absolute;right:0;bottom:100%;margin-bottom:.45rem;font-size:.6rem;color:#b6afa1;pointer-events:none}
+#match-role{white-space:pre-line}
+.touch #rig-status{bottom:0;opacity:.7}
+.static-box .vignette{background:repeating-linear-gradient(0deg,#89918823 0 1px,transparent 1px 5px),radial-gradient(ellipse at 50% 44%,transparent 35%,#080b0ca8 100%)}
+.kit-card{padding:.64rem .1rem;border-bottom:1px solid var(--line)}
+.kit-card summary{cursor:pointer;color:#e9d7b9;line-height:1.4}
+.kit-card p{margin:.56rem 0;color:#c2bdb1;font-size:.86rem;line-height:1.5}
+.kit-controls{display:flex;flex-wrap:wrap;gap:.34rem}
+.kit-controls button{min-height:38px;padding:.36rem .54rem}
+#kit-aim{position:absolute;top:min(31%,7.5rem);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:.5rem;max-width:78vw;width:max-content;background:var(--glass);padding:.36rem .5rem;border:1px solid var(--line);font-size:.82rem}
 #graphics-message{position:absolute;z-index:10;left:50%;top:64px;transform:translateX(-50%);max-width:90vw;padding:.75rem;background:var(--glass);border:1px solid var(--line)}
 #metrics{pointer-events:none;max-width:calc(100vw - 2rem)}
 #metrics output{display:block;white-space:pre-line}
@@ -28,3 +38,10 @@ html.in-match body{position:fixed;inset:0;width:auto;height:auto}
 #skill-check{position:absolute;z-index:4;transform:translate(-50%,-50%);height:var(--check-size,46px);min-width:var(--check-size,46px);touch-action:manipulation;
   border:2px solid #f3ca77;background:#292017;color:#fff0c9;font-size:.7rem;font-weight:800;box-shadow:0 0 0 4px #1b1511d9;white-space:nowrap}
 [data-act="flash"].on{border-color:#c1e5bd;background:#273f35;color:#e3ffe1}
+
+#match-role {
+  position:absolute; top:23%; left:50%; transform:translateX(-50%); z-index:5;
+  padding:.85rem 1rem; max-width:88%; text-align:center; width:max-content;
+  letter-spacing:.15em; background:#171314e8; border-top:1px solid #a87465; color:#f3d9c4;
+  pointer-events:none;
+}

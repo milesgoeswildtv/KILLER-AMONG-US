@@ -297,3 +297,19 @@
 .after-dark[data-boot] { background: #000; }
 .after-dark[data-boot] > * { visibility: hidden; }
 .ad-no-script { position: absolute; inset: 42% 1rem auto; z-index: 3; color: #eee6d7; text-align: center; }
+
+#archive-frames .archive-frame[data-contain] .archive-media {
+  object-fit: contain;
+  object-position: 66% 50%;
+  padding-block: 3vh;
+  mask-image: none;
+}
+#ad-cast .cast-entry img {object-fit:contain;background:radial-gradient(ellipse at 55% 50%,#473139,#141111 72%)}
+.cast-art img { width:min(100%,520px); max-height: min(720px,72dvh); object-fit:contain; margin-inline:auto }
+.ad-kit {margin:0 0 1rem;padding:.75rem 0;border-top:1px solid #b3886936}
+.ad-kit h3 {margin:.35rem 0 .55rem;color:#e7c8ab}
+.ad-kit small {color:#c5a18e;letter-spacing:.06em;font-size:.74rem}
+@media (max-width:700px) {
+  #archive-frames .archive-frame[data-contain] .archive-media {object-position:90% 32%}
+  .cast-art {grid-row:1}
+}

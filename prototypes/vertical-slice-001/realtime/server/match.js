@@ -1,27 +1,29 @@
-import { suspects } from '../../../../public/characters.js';
+import { roster } from '../shared/roster.js';
+import { GameError } from '../../../../server/lobby.js';
 import { createMatch, joinMatch, findPlayer, publicSeat, requireRule } from '../../../../server/lobby.js';
 import { setupIntelligence } from '../../../../server/lockdown/concurrent/intelligence.js';
 import { randomInt, shuffle } from '../../../../server/random.js';
 import { RULES, ITEMS, TRAPS, ABILITIES, FINISHED_STATES, CIRCUITS } from '../shared/config.js';
 import { advanceBots } from './bots.js';
+import { advanceKits, applyKitDeaths, basicProjectile, consumeKitItem, doorNotice, generatorSabotaged, initializeKits,
+  kitAttackHit, kitCounter, kitPace, kitStep, kitWork, kitYell, openedKitCrate, protectHit, recordInteraction,
+  tuning, uncarry, useKit, v6 } from './kits.js';
+import { setEffect, expireEffects } from './kit-effects.js';
 import { afterhoursPatient, advanceChase, attackFor, blackoutSpawns, insideAfterhours, movementMultiplier,
   newSkill, nextSkillAt, paranoia } from './blackout.js';
 import {
   GENERATORS, GATES, HATCHES, SPAWNS, STATIC_TARGETS, LOOT, EXITS, RECOVERY, TERMINAL, PANEL,
-  distance, lineClear, roomAt, areaAt, blocked, circuit, fullPower, powered, protectedGenerator, roomOpen, stepSurface,
+  distance, lineClear, roomAt, areaAt, blocked, circuit, fullPower, powered, protectedGenerator, roomOpen, stepSurface, inDarkness,
 } from '../shared/world.js';
 
-export const ROSTER=suspects.map(({id,name,title,profile,goldCard},index)=>({
-  id,name:id==='sam'?'Samoxic':name,title,portrait:profile??goldCard,
-  tint:[0x9c554f,0xa99a70,0x5f9a92,0x89966d,0xa66f81,0x786d83,0x66819f,0xac784e,0x6f7783,0x598a76,0x977e68,0x728cb0][index],
-}));
+export const ROSTER=roster;
 const randomUUID=()=>crypto.randomUUID();
 const characterIds=new Set(ROSTER.map(x=>x.id));
 const alive=p=>p&&!FINISHED_STATES.includes(p.health);
 const standing=p=>alive(p)&&p.hp>0;
 const known=(p,key)=>Boolean(p.status?.[key]);
-const canAct=p=>standing(p)&&!known(p,'STUNNED')&&!known(p,'CRIPPLED');
-const canMove=p=>(standing(p)||p.health==='DOWN')&&!known(p,'STUNNED');
+const canAct=p=>standing(p)&&!known(p,'STUNNED')&&!known(p,'CRIPPLED')&&!known(p,'SHOOK')&&!p.kit?.carriedBy&&!p.kit?.fake;
+const canMove=p=>(standing(p)||p.health==='DOWN')&&!known(p,'STUNNED')&&!known(p,'SHOOK')&&!p.kit?.carriedBy;
 const owns=(p,type)=>p.inventory.some(item=>item?.type===type);
 const target=(kind,id,floor='L0')=>STATIC_TARGETS.find(t=>t.kind===kind&&t.id===id&&t.floor===floor);
 const finite=n=>typeof n==='number'&&Number.isFinite(n);
@@ -77,8 +79,9 @@ function beginMatch(s,random){
     intelligence:[],submitted:false,messages:[],lastChance:false,until:null,seenAt:s.now,
     skillCheck:null,nextSkill:null,paranoia:false,preyAt:null,recoveryRemaining:null,
   }));
+  initializeKits(s,s.players[killer],random);
   if(s.rules.blackout){
-    s.revealed=s.players[killer].id;
+    s.revealed=v6(s)?null:s.players[killer].id;
     s.lighting=3;
     s.tunnel={state:'available',until:null};
     s.afterOpen=false;
@@ -136,9 +139,9 @@ export function input(s,p,c){
 export function paceFor(s,p,sprint){
   const r=s.rules;
   if(!canMove(p))return 0;
-  if(p.health==='DOWN')return r.walk*r.crawl;
+  if(p.health==='DOWN')return r.walk*r.crawl*kitPace(s,p);
   const phase=movementMultiplier(s,p);
-  return (sprint?r.sprint:r.walk)*phase*(p.hp===1?r.injured:1);
+  return (sprint?r.sprint:r.walk)*phase*(p.hp===1?r.injured:1)*kitPace(s,p);
 }
 export function coordinates(s,p,c,dt,sprint){
   const divisor=Math.max(1,Math.hypot(c.x,c.z));
@@ -146,8 +149,8 @@ export function coordinates(s,p,c,dt,sprint){
   const z=(-c.x*Math.sin(c.yaw)-c.z*Math.cos(c.yaw))/divisor;
   const pace=paceFor(s,p,sprint);
   const dx=x*pace*dt,dz=z*pace*dt;
-  if(!blocked(s,p,p.x+dx,p.z))p.x+=dx;
-  if(!blocked(s,p,p.x,p.z+dz))p.z+=dz;
+  if(!blocked(s,p,p.x+dx,p.z)&&kitStep(s,p,p.x+dx,p.z))p.x+=dx;
+  if(!blocked(s,p,p.x,p.z+dz)&&kitStep(s,p,p.x,p.z+dz))p.z+=dz;
   if(Math.abs(dx)+Math.abs(dz)>.0005)p.facing=Math.atan2(x,z);
 }
 function setPhase(s,value){
@@ -180,7 +183,7 @@ function placeDrops(s,p){
 }
 function eliminate(s,p,why){
   if(!alive(p))return;
-  cancel(s,p);p.health='DEAD';p.hp=0;p.until=null;p.action=null;p.attack=null;p.flash=false;p.cause=why;
+  uncarry(s,p);cancel(s,p);p.health='DEAD';p.hp=0;p.until=null;p.action=null;p.attack=null;p.flash=false;p.cause=why;
   placeDrops(s,p);
 }
 export function status(s,p,key,owner=null){
@@ -190,16 +193,17 @@ export function status(s,p,key,owner=null){
   if(['STUNNED','CRIPPLED'].includes(key))cancel(s,p);
   return true;
 }
-export function damage(s,p,why,allowProtection=true){
+export function damage(s,p,why,allowProtection=true,forcedDown=false){
   if(!standing(p)||p.role!=='Survivor')return false;
+  if(allowProtection&&protectHit(s,p))return false;
   if(allowProtection&&p.status.PROTECTED){
     const protector=s.players.find(p2=>p2.id===p.status.PROTECTED.owner);
     if(protector!==p&&standing(protector)&&near(s,p,protector,4)){
       delete p.status.PROTECTED;
-      return damage(s,protector,'Intercepted injury',false);
+      return damage(s,protector,'Intercepted injury',false,forcedDown);
     }
   }
-  p.hp--;cancel(s,p);worldEvent(s,'hit',p);
+  p.hp=forcedDown?0:p.hp-1;uncarry(s,p);cancel(s,p);worldEvent(s,'hit',p);
   if(p.hp===1){p.health='INJURED';return true;}
   p.downs++;
   if(p.downs>2)eliminate(s,p,why);
@@ -210,7 +214,7 @@ export function damage(s,p,why,allowProtection=true){
   return true;
 }
 function recover(s,p,secondary){
-  p.hp=1;p.health='INJURED';p.until=null;p.lastChance=secondary||p.lastChance;
+  uncarry(s,p);p.hp=1;p.health='INJURED';p.until=null;p.lastChance=secondary||p.lastChance;
   message(s,p,secondary?'Last Chance · recovered in Afterhours':'Field revival complete');
   worldEvent(s,'revive',p);
 }
@@ -228,6 +232,7 @@ function cancel(s,p,voluntary=false){
   if(['override','pickLock'].includes(action?.kind)&&s.gates[action.id]?.by===p.id){
     const gate=s.gates[action.id];gate.state='closed';gate.until=null;gate.by=null;
   }
+  if(p.kit)p.kit.repairStacks=0;
   p.action=null;
 }
 const actor=(s,id)=>s.players.find(p=>p.id===id);
@@ -235,13 +240,14 @@ const free=p=>p.inventory.findIndex(x=>!x);
 function start(s,p,kind,id,duration,extra={}){
   cancel(s,p,true);
   if(!canAct(p))return;
-  p.action={kind,id,start:s.now,end:duration===null?null:s.now+duration,...extra};
-  if(s.rules.blackout&&kind==='repair'&&p.role==='Survivor')p.nextSkill=nextSkillAt(s);
+  p.action={kind,id,start:s.now,end:duration===null?null:s.now+duration/kitWork(s,p,kind),...extra};
+  if(s.rules.blackout&&kind==='repair'&&p.role==='Survivor')p.nextSkill=nextSkillAt(s,Math.random,p);
 }
 export const exitReady=(s,id)=>fullPower(s)&&(id==='A'||s.outcome==='survivor');
 export function hatchMode(s,p,h){
   if(!s.rules.blackout||!near(s,p,h))return null;
   if(h.egress)return p.floor==='B1'?'emergency':null;
+  if(s.kitWorld?.locks.tunnels)return null;
   if(s.tunnel.state==='open'&&s.now<s.tunnel.until&&
     (!h.door||roomOpen(s,h.door)))return 'travel';
   if(s.tunnel.state==='locked'&&p.role==='Survivor')return 'override';
@@ -275,14 +281,20 @@ function gateAction(s,p,t,mode){
     worldEvent(s,'gate',t);
   }
 }
+function useCharge(p,slot) {
+  const item=p.inventory[slot];
+  if((item.uses??1)>1)item.uses--;
+  else p.inventory[slot]=null;
+}
 function doUse(s,p,c){
   const slot=Number.isInteger(c.slot)?c.slot:p.selected;
   requireRule(slot>=0&&slot<p.inventory.length,'Invalid slot.');
   const item=p.inventory[slot];requireRule(item,'Inventory slot is empty.');
+  if(consumeKitItem(s,p,item)){useCharge(p,slot);return;}
   if(item.type==='flashlight'){p.flash=!p.flash;worldEvent(s,'flash',p);return;}
   const recipient=c.target?actor(s,c.target):p;
   if(item.type==='tiltJuice'){
-    p.stamina=staminaMax(s,p);p.exhausted=false;p.inventory[slot]=null;return;
+    p.stamina=staminaMax(s,p);p.exhausted=false;useCharge(p,slot);return;
   }
   if(item.type==='healthPack'){
     requireRule(standing(recipient)&&recipient.hp===1&&near(s,p,recipient,s.rules.equipmentReach),'Target must be injured and in reach.');
@@ -299,7 +311,7 @@ function placeTrap(s,p,c){
   const type=TRAPS[c.trap];
   if(type.container){
     const box=target('loot',c.id,p.floor);
-    requireRule(near(s,p,box)&&!s.loot[box.id].searched&&!s.loot[box.id].burn,'Select an unopened case.');
+    requireRule(near(s,p,box)&&!s.loot[box.id].searched&&!s.loot[box.id].burn&&!s.loot[box.id].kitTrap,'Select an unopened, uncompromised case.');
     Object.assign(trap,location(box),{container:box.id});
   }else{
     requireRule(!blocked(s,p,trap.x,trap.z),'There is no clear placement here.');
@@ -316,7 +328,7 @@ function launchAttack(s,p,id){
   const attack=s.rules.blackout?attackFor(s,p):{cooldown:s.rules.attackCooldown,windup:s.rules.attackTelegraph};
   requireRule((id===undefined||id===attack.id)&&(!s.rules.blackout||['melee','projectile'].includes(attack.delivery)),
     'Attack is unavailable.');
-  p.cooldowns.attack=s.now+attack.cooldown;
+  p.cooldowns.attack=s.now+attack.cooldown/(p.character==='wildcard'&&v6(s)?tuning(s).specialistSpeed:1);
   cancel(s,p,true);
   p.attack={...location(p),yaw:p.aim,at:s.now,hitAt:s.now+attack.windup,
     ...(s.rules.blackout&&{id:attack.id,delivery:attack.delivery,range:attack.range,width:attack.width,
@@ -334,13 +346,29 @@ export function command(s,p,c){
   requireRule(c&&typeof c.act==='string','Invalid command.',400);
   if(s.phase==='lobby'||s.phase==='finished')return lobbyCommand(s,p,c);
   requireRule(s.phase==='active'&&alive(p),'This player is not active.');
-  if(c.act==='cancel'){cancel(s,p,true);return;}
+  if(c.act==='cancel'){
+    if(p.kit?.carry)uncarry(s,p);
+    if(p.kit?.crouch&&!p.kit.leap)p.kit.crouch=null;
+    cancel(s,p,true);return;
+  }
+  if(c.act==='kit')return useKit(s,p,c,kitHooks);
+  if(c.act==='kitCounter')return kitCounter(s,p,c,kitHooks);
+  if(c.act==='yell')return kitYell(s,p,kitHooks);
   if(c.act==='skillCheck'){
-    requireRule(s.rules.blackout&&canAct(p)&&p.role==='Survivor'&&p.action?.kind==='repair'&&
+    requireRule(s.rules.blackout&&canAct(p)&&p.role==='Survivor'&&['repair','restoreCut'].includes(p.action?.kind)&&
       p.skillCheck?.id===c.id&&typeof c.id==='string'&&p.skillCheck.expires>s.now,
     'DØNT SLIP has expired or already resolved.');
+    if(p.action.kind==='restoreCut'){
+      const id=p.action.id;
+      s.generators[id].progress=s.rules.repair;
+      s.generators[id].sabotaged=false;
+      delete s.kitWorld.cut[id];
+      cancel(s,p);worldEvent(s,'power',GENERATORS[id]);
+      return;
+    }
     p.skillCheck=null;
-    p.nextSkill=nextSkillAt(s);
+    if(p.kit&&p.character==='opportunist')p.kit.repairStacks=Math.min(2,(p.kit.repairStacks??0)+1);
+    p.nextSkill=nextSkillAt(s,Math.random,p);
     return;
   }
   if(c.act==='slot'){
@@ -355,7 +383,7 @@ export function command(s,p,c){
     for(const other of s.players)if(alive(other)&&owns(other,'walkie')&&!known(other,'SILENCED'))message(s,other,`Walkie · ${p.name}: ${text}`);
     return;
   }
-  requireRule(canAct(p),'Your current state prevents that interaction.');
+  requireRule(canAct(p)&&!p.kit?.crouch,'Your current state prevents that interaction.');
   if(c.act==='flash'){
     requireRule(s.rules.blackout||owns(p,'flashlight'),'Find a Flashlight first.');
     p.flash=!p.flash;worldEvent(s,'flash',p);return;
@@ -368,7 +396,7 @@ export function command(s,p,c){
     const item=p.inventory[slot];
     if(c.act==='transfer'){
       const other=actor(s,c.target);
-      requireRule(other!==p&&standing(other)&&near(s,p,other,s.rules.equipmentReach)&&free(other)>=0,'Recipient is out of reach or has no free slot.');
+      requireRule((!item.survivorOnly||other?.role==='Survivor')&&other!==p&&standing(other)&&near(s,p,other,s.rules.equipmentReach)&&free(other)>=0,'Recipient is out of reach or has no free slot.');
       other.inventory[free(other)]=item;message(s,other,`Received ${ITEMS[item.type]}`);
     }else s.items.push({...item,...location(p)});
     p.inventory[slot]=null;
@@ -387,15 +415,16 @@ export function command(s,p,c){
   }
   if(c.act==='pickup'){
     const item=s.items.find(t=>t.id===c.id);
-    requireRule(near(s,p,item)&&free(p)>=0,'Loot is unavailable or your inventory is full.');
-    p.inventory[free(p)]={id:item.id,type:item.type};s.items=s.items.filter(t=>t!==item);
+    requireRule((!item?.survivorOnly||p.role==='Survivor')&&near(s,p,item)&&free(p)>=0,'Loot is unavailable or your inventory is full.');
+    const {floor,x,z,...inventoryItem}=item;
+    p.inventory[free(p)]=inventoryItem;s.items=s.items.filter(t=>t!==item);
     message(s,p,`Picked up ${ITEMS[item.type]}`);worldEvent(s,'loot',p);return;
   }
   if(c.act==='revive'){
     const subject=actor(s,c.id);
     requireRule(subject?.role==='Survivor'&&p.role==='Survivor'&&near(s,p,subject,s.rules.equipmentReach),'No eligible teammate in reach.');
     requireRule(!s.players.some(other=>other!==p&&other.action?.id===subject.id&&['field','secondary'].includes(other.action.kind)),'A teammate is already assisting.');
-    if(subject.health==='DOWN')start(s,p,'field',subject.id,s.rules.fieldRevive);
+    if(subject.health==='DOWN'&&!subject.kit?.carriedBy)start(s,p,'field',subject.id,s.rules.fieldRevive);
     else if(subject.health==='REVIVABLE'&&canRecoverAfterhours(s)&&
       (s.rules.blackout?subject.recoveryRemaining>0:s.now<subject.until)){
       start(s,p,'secondary',subject.id,s.rules.secondaryRevive);subject.health='REVIVING';
@@ -408,6 +437,7 @@ export function command(s,p,c){
     start(s,p,'sabotage',c.id,s.rules.sabotage);return;
   }
   if(c.act==='ability'){
+    requireRule(!v6(s),'Use the assigned role kit.');
     const box=target('loot',c.id,p.floor);
     requireRule(ABILITIES[p.character]?.active?.action==='ignite'&&near(s,p,box)&&!s.loot[box.id].burn&&s.now>=(p.cooldowns.signature??0),'No eligible case in reach.');
     start(s,p,'ignite',box.id,s.rules.signatureWindup);return;
@@ -423,6 +453,12 @@ export function command(s,p,c){
   if(p.action?.id===t.id&&p.action.kind===t.kind){cancel(s,p,true);return;}
   switch(t.kind){
     case 'repair':
+      if(s.kitWorld?.cut[t.id]){
+        requireRule(p.role==='Survivor'&&p.floor===t.floor&&p.x!=null,'A Survivor must restore this generator.');
+        start(s,p,'restoreCut',t.id,null);
+        p.skillCheck=newSkill(s,t.id,Math.random);
+        break;
+      }
       requireRule(!powered(s,t.id),'This generator is online.');
       requireRule(s.players.filter(p=>p.action?.kind==='repair'&&p.action.id===t.id).length<s.rules.repairContributors,'All repair positions are occupied.');
       start(s,p,'repair',t.id,null);break;
@@ -454,7 +490,7 @@ export function command(s,p,c){
       requireRule(!s.rules.blackout&&roomOpen(s,'control'),'The lighting switch is unavailable.');
       start(s,p,'switch',t.id,.65);break;
     case 'tunnelSwitch':
-      requireRule(s.rules.blackout&&roomOpen(s,'control')&&['available','overridden'].includes(s.tunnel.state),
+      requireRule(s.rules.blackout&&!s.kitWorld?.locks.tunnels&&roomOpen(s,'control')&&['available','overridden'].includes(s.tunnel.state),
         'The tunnel switch is unavailable.');
       start(s,p,'tunnelSwitch',t.id,.65);break;
     case 'afterOverride':
@@ -466,7 +502,7 @@ export function command(s,p,c){
 }
 function satisfyEscape(s,p,t){
   if(standing(p)&&p.role==='Survivor'&&s.exits[t.id].open&&exitReady(s,t.id)&&near(s,p,t,1)){
-    p.health='ESCAPED';p.action=null;p.flash=false;p.inventory.fill(null);p.vx=p.vz=0;
+    uncarry(s,p);p.health='ESCAPED';p.action=null;p.flash=false;p.inventory.fill(null);p.vx=p.vz=0;
     message(s,p,`Escaped through ${t.id}`);worldEvent(s,'escape',p);
   }
 }
@@ -481,7 +517,7 @@ function spendTrap(s,t,p){
 function actionTarget(s,a,p){
   if(['heal','field','secondary'].includes(a.kind))return actor(s,a.id);
   if(a.kind==='disarm')return s.traps.find(t=>t.id===a.id);
-  const key={sabotage:'repair',ignite:'loot',override:'gate',pickLock:'gate'}[a.kind]??a.kind;
+  const key={restoreCut:'repair',sabotage:'repair',ignite:'loot',override:'gate',pickLock:'gate'}[a.kind]??a.kind;
   const t=target(key,a.id,p.floor);
   return key==='gate'?gateControl(p,t):t;
 }
@@ -492,10 +528,11 @@ function complete(s,p,a,t){
       const box=s.loot[a.id];
       if(box.searched||box.burn)break;
       box.searched=true;
+      openedKitCrate(s,p,t,box,kitHooks);
       const trap=s.traps.find(tr=>tr.container===a.id&&tr.arm<=s.now&&tr.owner!==p.id);
       if(trap)spendTrap(s,trap,p);
       if(box.item){
-        s.items.push({...box.item,...location(t)});box.item=null;
+        s.items.push({...box.item,crate:a.id,...location(t)});box.item=null;
         message(s,p,'Supply case opened · loot revealed');
       }else message(s,p,'Supply case was empty');
       worldEvent(s,'loot',t);break;
@@ -525,9 +562,11 @@ function complete(s,p,a,t){
     }
     case 'hatch':
       if(a.mode==='override'&&hatchMode(s,p,t)==='override'){
-        s.tunnel={state:'overridden',until:null};worldEvent(s,'tunnelOverride',t);
+        s.tunnel={state:'overridden',until:null};worldEvent(s,'tunnelOverride',t);doorNotice(s,p,'A Survivor overrode a tunnel entrance',kitHooks);
       }else if(hatchAvailable(s,p,t)||(a.mode==='emergency'&&hatchMode(s,p,t)==='emergency')){
-        p.floor=p.floor==='L0'?'B1':'L0';p.x=t.x;p.z=t.z;p.input=readyState();
+        uncarry(s,p);p.floor=p.floor==='L0'?'B1':'L0';p.x=t.x;p.z=t.z;p.input=readyState();
+        if(p.floor==='B1')doorNotice(s,p,'A Survivor entered the tunnels',kitHooks);
+        recordInteraction(s,p,t,'Operated hatch');
         worldEvent(s,'hatch',p);
       }
       break;
@@ -538,7 +577,7 @@ function complete(s,p,a,t){
       break;
     case 'afterOverride':
       if(s.contracted&&!s.afterOpen&&p.role==='Survivor'&&!insideAfterhours(p)){
-        s.afterOpen=true;worldEvent(s,'afterOverride',t);
+        s.afterOpen=true;worldEvent(s,'afterOverride',t);doorNotice(s,p,'A Survivor overrode AFTERHØURS',kitHooks);
       }
       break;
     case 'switch':
@@ -548,6 +587,7 @@ function complete(s,p,a,t){
       if(!s.outcome&&powered(s,a.id)&&!protectedGenerator(s,a.id)){
         Object.assign(s.generators[a.id],{progress:0,sabotaged:true});
         p.cooldowns.sabotage=s.now+s.rules.sabotageCooldown;worldEvent(s,'power',t);
+        generatorSabotaged(s,p,a.id,kitHooks);
       }
       break;
     case 'override':case 'pickLock': {
@@ -555,15 +595,14 @@ function complete(s,p,a,t){
       if(gate.by!==p.id||s.contracted&&!s.rules.blackout)break;
       if(a.kind==='pickLock'){
         if(p.inventory[a.slot]?.id!==a.itemId){gate.state='closed';gate.by=null;gate.until=null;break;}
-        p.inventory[a.slot]=null;
+        useCharge(p,a.slot);
       }
       gate.state='opening';gate.until=s.now+s.rules.gate;gate.by=null;worldEvent(s,'gate',t);
       break;
     }
     case 'heal':
-      if(standing(t)&&t.hp===1&&p.inventory[a.slot]?.id===a.itemId){
-        t.hp=2;t.health='HEALTHY';p.inventory[a.slot]=null;worldEvent(s,'heal',t);
-      }break;
+      if(p.inventory[a.slot]?.id===a.itemId&&heal(s,t))useCharge(p,a.slot);
+      break;
     case 'field': if(t.health==='DOWN')recover(s,t,false);break;
     case 'secondary':
       if(canRecoverAfterhours(s)&&['REVIVABLE','REVIVING'].includes(t.health))recover(s,t,true);
@@ -605,7 +644,7 @@ function movePlayer(s,p,dt){
   if(p.stepDistance>=(sprint?.92:p.health==='DOWN'?.44:.70)){
     p.stepDistance=0;
     const surface=stepSurface(p.floor,p.x,p.z);
-    worldEvent(s,'step',p,{player:p.id,surface,pitch:sprint?1.15:p.health==='DOWN'?.72:p.health==='INJURED'?.88:1});
+    if(!quiet(s,p))worldEvent(s,'step',p,{player:p.id,surface,pitch:sprint?1.15:p.health==='DOWN'?.72:p.health==='INJURED'?.88:1});
   }
   p.aim=movement.aim??p.facing;
 }
@@ -616,6 +655,7 @@ function processAttack(s,p){
   if(!standing(p)||known(p,'STUNNED')||p.floor!==a.floor)return;
   const definition=s.rules.blackout?attackFor(s,p):null;
   if(definition&&(definition.id!==a.id||!canAct(p)))return;
+  if(v6(s)&&definition?.delivery==='projectile'){basicProjectile(s,p,a);return;}
   const origin=definition?.delivery==='melee'?p:a;
   const range=definition?.range??s.rules.attackRange,width=definition?.width??s.rules.attackWidth;
   const dx=Math.sin(a.yaw),dz=Math.cos(a.yaw),r=s.rules;
@@ -626,14 +666,24 @@ function processAttack(s,p){
       (definition?.delivery!=='melee'||distance(origin,v)<=range)&&lineClear(s,origin,v);
   });
   hits.sort((a,b)=>distance(origin,a)-distance(origin,b));
-  if(hits[0]&&damage(s,hits[0],'Basic attack')&&definition?.status&&standing(hits[0]))status(s,hits[0],definition.status,p);
+  if(hits[0]&&damage(s,hits[0],'Basic attack')){
+    if(definition?.status&&standing(hits[0]))status(s,hits[0],definition.status,p);
+    kitAttackHit(s,p,hits[0],kitHooks);
+  }
   worldEvent(s,hits.length?'strike':'miss',origin,{sound:definition?.sound});
 }
 function failSkill(s,p){
   const check=p.skillCheck;
   if(!check)return;
-  p.skillCheck=null;p.nextSkill=nextSkillAt(s);
+  p.skillCheck=null;p.nextSkill=nextSkillAt(s,Math.random,p);
   const id=check.generator,record=s.generators[id],at=GENERATORS[id];
+  if(p.kit){
+    record.borrowed=false;
+    if(p.character==='delinquent')record.progress=Math.max(0,record.progress-tuning(s).missedProgressSeconds);
+    for(const other of s.players)if(other.role==='Killer'&&other.character==='opportunist'&&other.kit){
+      other.kit.marker.failed={label:'DØNT SLIP missed · '+areaAt(at.floor,at.x,at.z),until:s.now+tuning(s).brief};
+    }
+  }
   if(powered(s,id))return;
   record.tallies=(record.tallies??0)+1;
   record.shockUntil=s.now+s.rules.staticShockDuration;
@@ -649,14 +699,18 @@ function failSkill(s,p){
   }
   for(const other of active){
     message(s,other,'ØVERLØAD');
-    for(let hit=0;hit<s.rules.overloadDamage&&standing(other);hit++)damage(s,other,'Generator Øverload',false);
+    for(let hit=0;hit<s.rules.overloadDamage&&standing(other);hit++)damage(s,other,'Generator Øverload',v6(s));
   }
   worldEvent(s,'overload',at,{generator:id,recipients:active.map(other=>other.id)});
 }
 function tickSkill(s,p){
-  if(p.role!=='Survivor'||p.action?.kind!=='repair')return;
+  if(p.role!=='Survivor'||!['repair','restoreCut'].includes(p.action?.kind))return;
   if(p.skillCheck){
-    if(s.now+1e-6>=p.skillCheck.expires)failSkill(s,p);
+    if(s.now+1e-6>=p.skillCheck.expires){
+      const restore=p.action.kind==='restoreCut';
+      failSkill(s,p);
+      if(restore)cancel(s,p);
+    }
     return;
   }
   if(p.nextSkill!==null&&s.now>=p.nextSkill&&s.now>=(s.generators[p.action.id].shockUntil??0)){
@@ -673,12 +727,14 @@ function contribution(s,id,kind){
   if(!s.players.some(eligible)){record.progress=0;return;}
   if(kind==='repair'&&s.now<(record.shockUntil??0))return;
   const limit=kind==='repair'?r.repairContributors:r.extractionContributors;
-  const count=s.players.filter(p=>eligible(p)&&canAct(p)&&p.action?.kind===kind&&p.action.id===id).slice(0,limit).length;
-  const rate=kind==='repair'&&r.blackout?(r.repairCooperation[count]??count)*r.repairRate:count;
+  const working=s.players.filter(p=>eligible(p)&&canAct(p)&&p.action?.kind===kind&&p.action.id===id).slice(0,limit);
+  const count=working.length;
+  const average=count?working.reduce((sum,p)=>sum+kitWork(s,p,kind),0)/count:1;
+  const rate=kind==='repair'&&r.blackout?(r.repairCooperation[count]??count)*r.repairRate*average:count;
   record.progress=Math.min(max,record.progress+rate*s.dt+Number(rate>0)*1e-9);
   if(record.progress>=max){
     if(kind==='extract')record.open=true;
-    else record.sabotaged=false;
+    else{record.sabotaged=false;record.borrowed=false;}
     worldEvent(s,kind==='repair'?'power':'exit',at);
     for(const p of s.players)if(p.action?.kind===kind&&p.action.id===id)cancel(s,p);
   }
@@ -720,7 +776,10 @@ function progressHealth(s,p){
 }
 export function tick(s,now,dt=s.rules.step){
   s.now=now;s.dt=dt;
-  if(s.phase==='loading'&&now>=s.startAt)s.phase='active';
+  if(s.phase==='loading'&&now>=s.startAt){
+    s.phase='active';
+    if(v6(s))s.revealed=s.players.find(p=>p.role==='Killer').id;
+  }
   if(s.phase!=='active')return;
   if(s.rules.blackout){
     if(s.tunnel.state==='open'&&now>=s.tunnel.until)s.tunnel={state:'locked',until:null};
@@ -751,12 +810,25 @@ export function tick(s,now,dt=s.rules.step){
   for(const p of s.players){
     if(!p.bot&&alive(p)&&now-p.seenAt>s.rules.reconnect)eliminate(s,p,'Connection grace expired');
     if(!alive(p))continue;
-    for(const [key,value] of Object.entries(p.status))if(value.until<=now)delete p.status[key];
+    applyKitDeaths(s,p,kitHooks);
+    expireEffects(s,p);
     movePlayer(s,p,dt);
     const a=p.action;
-    if(a){
+    if(a&&['kit','kitCounter'].includes(a.kind)){
+      if(!canAct(p))cancel(s,p);
+      else if(now>=a.end){
+        p.action=null;
+        try{
+          if(a.kind==='kit')useKit(s,p,a.cast,kitHooks,true);
+          else kitCounter(s,p,a.cast,kitHooks,true);
+        }catch(error){
+          if(!(error instanceof GameError))throw error;
+          message(s,p,error.message);
+        }
+      }
+    }else if(a){
       const t=actionTarget(s,a,p);
-      const valid=canAct(p)&&(a.kind==='detect'||near(s,p,t,['repair','sabotage'].includes(a.kind)?2.0:['heal','field','secondary'].includes(a.kind)?s.rules.equipmentReach:['override','pickLock'].includes(a.kind)?1.94:s.rules.reach));
+      const valid=canAct(p)&&(a.kind==='detect'||near(s,p,t,['repair','sabotage','restoreCut'].includes(a.kind)?2.0:['heal','field','secondary'].includes(a.kind)?s.rules.equipmentReach:['override','pickLock'].includes(a.kind)?1.94:s.rules.reach));
       if(!valid||a.kind==='secondary'&&!canRecoverAfterhours(s)||a.kind==='extract'&&!exitReady(s,a.id)||
         a.kind==='hatch'&&s.rules.blackout&&hatchMode(s,p,t)!==a.mode)cancel(s,p);
       else if(a.end!==null&&now>=a.end)complete(s,p,a,t);
@@ -765,6 +837,7 @@ export function tick(s,now,dt=s.rules.step){
     processAttack(s,p);
     progressHealth(s,p);
   }
+  advanceKits(s,kitHooks);
   if(s.rules.blackout){
     const killer=s.players.find(p=>p.role==='Killer');
     const survivors=s.players.filter(p=>p.role==='Survivor');
@@ -776,7 +849,7 @@ export function tick(s,now,dt=s.rules.step){
       p.paranoia=paranoia(s,killer,p);
       if(p.health!=='INJURED')p.preyAt=null;
       else if(p.preyAt===null||now>=p.preyAt){
-        if(p.preyAt!==null)worldEvent(s,'prey',p,{player:p.id,variant:1+randomInt(3)});
+        if(p.preyAt!==null&&!quiet(s,p))worldEvent(s,'prey',p,{player:p.id,variant:1+randomInt(3)});
         p.preyAt=now+s.rules.preyMinInterval+Math.random()*(s.rules.preyMaxInterval-s.rules.preyMinInterval);
       }
     }
@@ -803,3 +876,24 @@ function finish(s,winner,reason){
   }
   for(const p of s.players){cancel(s,p);p.attack=null;p.input=readyState();p.paranoia=false;p.preyAt=null;}
 }
+
+export function quiet(s,p){
+  return p.kit&&(p.kit.phantomUntil>s.now||p.character==='ghost'&&p.role==='Survivor'&&inDarkness(s,p));
+}
+
+function heal(s,p){
+  if(!standing(p)||p.hp!==1)return false;
+  p.hp=2;p.health='HEALTHY';worldEvent(s,'heal',p);
+  return true;
+}
+
+const kitHooks={
+  start, message, event:worldEvent, damage,
+  down:(s,p,why)=>damage(s,p,why,true,true),
+  heal,
+  effect(s,p,key,duration,owner,source){
+    if(key==='BLINDED'&&s.kitWorld?.fields.some(f=>f.kind==='afterglow'&&p.role==='Survivor'&&near(s,f,p,f.radius)))duration*=tuning(s).blindResistance;
+    setEffect(s,p,key,duration,owner,source);
+    if(['STUNNED','SHOOK'].includes(key))cancel(s,p);
+  },
+};

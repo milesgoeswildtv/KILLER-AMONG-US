@@ -1,12 +1,11 @@
-import { suspects } from '../../../../../public/characters.js';
-import { artwork, profileMedia, scenes } from './manifest.js';
+import { roster, rosterById } from '../../shared/roster.js';
+import { characterScene } from './manifest.js';
 import { createArchive, mediaURL } from './archive.js';
 
-const files = import.meta.glob('../../../../../public/characters/*/{suspect,killer,profile}.webp', {
-  eager: true, query: '?url', import: 'default',
-});
-const cardURL = path => files['../../../../../public' + path];
-export const characterPortrait = id => artwork[id] ? mediaURL(artwork[id].portrait) : null;
+export const characterPortrait = (id, role = 'survivor') => {
+  const art = rosterById.get(id)?.variants[role]?.portrait;
+  return art ? mediaURL(art) : null;
+};
 const sections = [['display','Graphics'], ['audio','Audio'], ['controls','Controls'], ['files','Load Files']];
 const $ = selector => document.querySelector(selector);
 function tag(name, text, className) {
@@ -29,8 +28,8 @@ export function frontEnd({ preferences, openSettings, menuAudio, menuCue, deepLi
     home: $('#ad-home'), create: $('#ad-access'), join: $('#ad-access'), roster: $('#ad-roster'),
     profile: $('#ad-profile'), settings: $('#ad-settings'), lobby: $('#seated'), loading: $('#ad-loading'), results: $('#results'),
   };
-  let current, phase = null, available = false, connected = false, busy = false, selected, tab = 'display', role = 'survivor', preview = null;
-  let roster = suspects, scene, introTimer;
+  let current, phase = null, available = false, connected = false, busy = false, selected, tab = 'display', role = 'survivor';
+  let scene, introTimer;
   const archive = createArchive($('#archive-frames'), next => {
     scene = next;
     $('#archive-caption').textContent = next && next.id !== 'fallback' ? next.name : '';
@@ -78,7 +77,7 @@ export function frontEnd({ preferences, openSettings, menuAudio, menuCue, deepLi
     else if (next === 'profile') drawProfile();
     else if (next === 'settings') settings();
     if (next !== 'profile') clearProfile();
-    archive.activate(next !== 'game' && next !== 'loading', next === 'profile' ? profileBackdrop() : null);
+    archive.activate(next !== 'game', next === 'profile' ? profileBackdrop() : null);
     menuAudio(next !== 'game' && next !== 'loading', scene);
     if (focus) (next === 'home' ? $('#ad-home button') : panels[next]?.querySelector('h2'))?.focus({preventScroll:true});
   }
@@ -89,7 +88,6 @@ export function frontEnd({ preferences, openSettings, menuAudio, menuCue, deepLi
         menuCue();
         selected = person.id;
         role = 'survivor';
-        preview = null;
         go('profile');
       }, 'cast-entry');
       const art = tag('img');
@@ -97,100 +95,50 @@ export function frontEnd({ preferences, openSettings, menuAudio, menuCue, deepLi
       art.loading = 'lazy';
       art.decoding = 'async';
       art.src = characterPortrait(person.id);
-      tile.append(art, tag('strong', person.name), tag('small', person.title));
+      tile.append(art, tag('strong', person.name));
       return tile;
     }));
   }
   function clearProfile() {
-    const section = $('#ad-profile');
-    const video = section.querySelector('video');
-    if (video) {
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
-    }
-    section.replaceChildren();
+    $('#ad-profile').replaceChildren();
   }
-  function profileBackdrop() {
-    const custom = profileMedia[selected];
-    const fallback = scenes.find(entry => entry.id === 'portrait-' + selected);
-    const requested = scenes.find(entry => entry.id === (custom?.roles?.[role]?.backdrop ?? custom?.backdrop));
-    const backdrop = requested?.type === 'image' ? requested : fallback;
-    return {...backdrop,id:backdrop.id + ':' + role,audio:custom?.roles?.[role]?.audio ?? backdrop.audio};
-  }
+  const profileBackdrop = () => characterScene(rosterById.get(selected),role);
   function drawProfile() {
-    const info = roster.find(person => person.id === selected);
+    const info = rosterById.get(selected);
     const section = $('#ad-profile');
     const heading = tag('h2', info.name);
     heading.tabIndex = -1;
+    const copy = tag('div', '', 'cast-copy');
     const art = tag('div', '', 'cast-art');
-    const data = profileMedia[info.id];
-    const cards = () => cardURL(role === 'survivor' ? info.goldCard : info.killerCard);
-    const featured = data?.previews?.find(entry => entry.id === preview && (!entry.role || entry.role === role));
-    const media = featured ?? data?.roles?.[role] ?? (role === 'survivor' ? data?.idle : null);
-    function showStill(source, label) {
-      const portrait = tag('img');
-      portrait.alt = label ?? info.name + ' · ' + role + ' card';
-      portrait.src = source;
-      art.replaceChildren(portrait);
-    }
-    if (media?.src && media.type === 'image') showStill(mediaURL(media.src), media.label);
-    else if (media?.src && preferences().motion !== false && preferences().animate !== false && !reduced.matches) {
-      const video = tag('video');
-      video.muted = video.loop = video.playsInline = video.autoplay = true;
-      video.src = mediaURL(media.src);
-      if (media.poster) video.poster = mediaURL(media.poster);
-      video.setAttribute('aria-label', media.label ?? info.name + ' idle animation');
-      video.onerror = () => showStill(media.poster ? mediaURL(media.poster) : cards(), media.label);
-      art.append(video);
-    } else showStill(media?.poster ? mediaURL(media.poster) : cards(), media?.label);
+    const portrait = tag('img');
+    portrait.alt = info.name + ' · ' + role;
+    portrait.src = mediaURL(info.variants[role].art);
+    art.append(portrait);
     const tabs = tag('div', '', 'ad-tabs');
-    for (const mode of ['survivor', 'killer']) {
+    for (const mode of ['survivor','killer']) {
       const control = action(mode, () => {
         if (role === mode) return;
         menuCue();
         role = mode;
-        preview = null;
         drawProfile();
-        archive.activate(true, profileBackdrop());
+        archive.activate(true,profileBackdrop());
         section.querySelector('[aria-pressed="true"]')?.focus();
       });
-      control.setAttribute('aria-pressed', String(role === mode));
+      control.setAttribute('aria-pressed',String(role===mode));
       tabs.append(control);
     }
-    const copy = tag('div', '', 'cast-copy');
-    copy.append(heading, tag('p', info.title, 'cast-title'), tabs);
-    const previews = data?.previews?.filter(entry => !entry.role || entry.role === role);
-    if (previews?.length) {
-      const options = tag('select');
-      const picker = tag('label', 'Character presentation');
-      for (const [id,label] of [['','Default'],...previews.map(entry => [entry.id,entry.label])]) {
-        const option = tag('option',label);
-        option.value = id;
-        options.append(option);
+    copy.append(heading,tabs);
+    info.kits[role].forEach((skill,index) => {
+      const card = tag('article','','ad-kit');
+      const slot = ['Passive',role==='killer'?'Basic attack':'Ability 1',role==='killer'?'Special':'Ability 2'][index];
+      card.append(tag('small',slot),tag('h3',skill.label),tag('p',skill.text));
+      if(skill.target!=='passive'){
+        const cooldown=skill.cooldown ? skill.cooldown+'s shared cooldown' : 'Tuning provisional';
+        card.append(tag('small',skill.target.replaceAll('-',' ')+' · '+cooldown));
       }
-      options.value = preview ?? '';
-      options.onchange = () => {
-        preview = options.value;
-        drawProfile();
-        section.querySelector('select')?.focus();
-      };
-      picker.append(options);
-      copy.append(picker);
-    }
-    for (const [label, value] of [['Biography',data?.bio], ['Personality',data?.personality], ['Signature weapon',data?.weapon],
-      ['Role',data?.role], ['Abilities',data?.abilities?.[role]?.join(' · ')], ['Status effects',data?.statuses?.[role]?.join(' · ')],
-      ['Cosmetics',data?.cosmetics?.join(' · ')]]) {
-      if (value) copy.append(tag('h3', label), tag('p', value));
-    }
-    const dossier = cardURL(info.profile);
-    if (dossier) {
-      const link = tag('a','Open character artwork', 'ad-text');
-      Object.assign(link, {href:dossier,target:'_blank',rel:'noopener'});
-      copy.append(link);
-    }
-    clearProfile();
-    section.append(copy, art);
+      copy.append(card);
+    });
+    section.replaceChildren(copy,art);
   }
   function settings() {
     const nav = $('#ad-settings-nav');
@@ -238,13 +186,6 @@ export function frontEnd({ preferences, openSettings, menuAudio, menuCue, deepLi
       event.preventDefault();
     }
   });
-  document.addEventListener('visibilitychange', () => {
-    const video = $('#ad-profile video');
-    if (video) {
-      if (document.hidden) video.pause();
-      else void video.play().catch(() => {});
-    }
-  });
   reduced.addEventListener('change', () => {
     configure();
     if (reduced.matches) endIntro();
@@ -262,11 +203,6 @@ export function frontEnd({ preferences, openSettings, menuAudio, menuCue, deepLi
     access(nextAvailable, nextConnected, nextBusy = busy) {
       available = nextAvailable; connected = nextConnected; busy = nextBusy;
       manageAccess();
-    },
-    roster(next) {
-      const names = new Map(next.map(person => [person.id, person]));
-      roster = suspects.map(person => ({ ...person, ...(names.get(person.id) ?? (person.id === 'sam' ? {name:'Samoxic'} : {})) }));
-      if (current === 'roster') drawRoster();
     },
     sync(nextPhase) {
       if (nextPhase === phase) return;

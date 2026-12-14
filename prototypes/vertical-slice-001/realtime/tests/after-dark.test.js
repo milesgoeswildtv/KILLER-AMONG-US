@@ -3,21 +3,21 @@ import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { eligibleScenes, shuffleArchive } from '../client/after-dark/archive.js';
 import { scenes } from '../client/after-dark/manifest.js';
-import { suspects } from '../../../../public/characters.js';
+import { roster } from '../shared/roster.js';
 
-test('the archive ships all thirty compositions without missing files or unofficial roster entries', () => {
-  const canonical = new Set(suspects.map(person => person.id));
-  assert.equal(new Set(scenes.map(scene => scene.id)).size,30);
-  const targets = {character:12,cast:4,surveillance:4,blackout:4,detail:6};
-  for (const [category,count] of Object.entries(targets)) {
-    assert.equal(scenes.filter(scene=>scene.category===category).length,count);
-  }
+test('the archive contains both approved role images for every archetype', () => {
+  const canonical = new Set(roster.map(person => person.id));
+  const individuals=scenes.filter(scene=>scene.category==='character');
+  assert.equal(new Set(individuals.map(scene => scene.id)).size,24);
+  assert.equal(new Set(individuals.map(scene => scene.src)).size,24);
   for (const scene of scenes) {
-    assert.ok(existsSync(new URL('../../public/assets/after-dark/' + scene.src,import.meta.url)),scene.src);
+    for(const path of [scene.src,scene.poster].filter(Boolean)){
+      assert.ok(existsSync(new URL('../../public/assets/' + path,import.meta.url)),path);
+    }
     assert.ok((scene.characters ?? []).every(id=>canonical.has(id)));
     assert.ok(scene.duration>=8&&scene.duration<=15);
   }
-  assert.deepEqual(new Set(scenes.filter(scene=>scene.category==='character').flatMap(scene=>scene.characters)),canonical);
+  assert.deepEqual(new Set(individuals.flatMap(scene=>scene.characters)),canonical);
 });
 
 test('weighted shuffle exposes every scene in a cycle and avoids consecutive repeats across bag boundaries', () => {

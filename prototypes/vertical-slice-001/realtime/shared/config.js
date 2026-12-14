@@ -1,3 +1,5 @@
+import { DEV_KIT } from './kit-tuning.js';
+
 export const RULES = Object.freeze({
   seats:6, step:.04, inputTimeout:.32, reconnect:100, inventory:4,
   walk:2.5, sprint:4, injured:.75, crawl:.25, radius:.29,
@@ -18,7 +20,7 @@ export const RULES = Object.freeze({
   loot:{tiltJuice:4,healthPack:4,flashlight:6,lockpick:2,walkie:4,notepad:2},
 });
 export const CIRCUITS={control:['NW','NE'],after:['NW','SW'],kitchen:['NE','SE'],office:['SW','SE']};
-export const ITEMS={tiltJuice:'Tilt Juice',healthPack:'Health Pack',flashlight:'Flashlight',lockpick:'Lockpick',walkie:'Walkie',notepad:'Notepad'};
+export const ITEMS={tiltJuice:'Tilt Juice',healthPack:'Health Pack',flashlight:'Flashlight',lockpick:'Lockpick',walkie:'Walkie',notepad:'Notepad',antidote:'ANTIDØTE Ø'};
 export const TRAPS={
   damage:{label:'Damage trap',damage:1},shock:{label:'Shock trap',status:'STUNNED'},
   tripwire:{label:'Tripwire',status:'EXHAUSTED'},pressure:{label:'Pressure trap',status:'CRIPPLED'},
@@ -26,7 +28,7 @@ export const TRAPS={
   jammer:{label:'Signal jammer',status:'SILENCED'},compromised:{label:'Compromised case',damage:1,container:true},
 };
 export const ABILITIES={
-  sam:{passive:{label:'Firestarter · kit pending'},active:{label:'Burn supply case',action:'ignite',windup:'signatureWindup',cooldown:'signatureCooldown'},killer:{label:'Killer kit pending'}},
+  firestarter:{passive:{label:'FIRESTARTER'},active:{label:'Burn supply case',action:'ignite',windup:'signatureWindup',cooldown:'signatureCooldown'},killer:{label:'Killer kit pending'}},
 };
 export const FINISHED_STATES=['DEAD','ESCAPED'];
 
@@ -46,3 +48,5 @@ export const BLACKOUT_RULES=Object.freeze({
   skillCheckIndicatorSize:46,staticShockDuration:2,overloadTallyThreshold:3,overloadDamage:1,
   loot:{...RULES.loot,flashlight:0},
 });
+
+export const V6_RULES = Object.freeze({...BLACKOUT_RULES, kitVersion:6, kitTuning:DEV_KIT});

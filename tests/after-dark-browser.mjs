@@ -46,13 +46,13 @@ test('AFTER DARK presents the intro, archive, canonical roster, and persistent s
     assert.deepEqual(await page.locator('#ad-home button').allTextContents(),['CREATE LOBBY ↗','JOIN LOBBY ↗','THE SHIT LIST ↗','SETTINGS ↗']);
     assert.equal(await page.locator('#world canvas').count(),0);
     assert.ok(!requests.some(url=>/render-.*\.js|\.glb$/.test(url)));
-    const arts = requests.filter(url=>url.includes('/after-dark/'));
+    const arts = requests.filter(url=>url.includes('/archetypes/'));
     assert.ok(arts.length > 0 && arts.length <= 3, 'home should only request active and upcoming art');
     await nav(page,'THE SHIT LIST').click();
     assert.equal(await page.locator('#ad-cast .cast-entry').count(),12);
     await page.waitForTimeout(350);
     await screenshot(page,'02-desktop-roster');
-    await page.getByRole('button',{name:'Samoxic The Firestarter'}).click();
+    await page.getByRole('button',{name:'FIRESTARTER'}).click();
     await page.waitForSelector('.cast-art img');
     await page.waitForFunction(() => document.querySelector('.cast-art img').naturalWidth > 0);
     await page.waitForTimeout(1100);
@@ -92,7 +92,7 @@ test('AFTER DARK presents the intro, archive, canonical roster, and persistent s
   }
 });
 
-test('desktop and touch clients share a real lobby, handle join errors, and enter gameplay', {timeout:60000}, async () => {
+test('desktop and touch clients share a real lobby, handle join errors, and enter gameplay', {timeout:90000}, async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_BIN ?? '/usr/bin/chromium',
     args:['--no-sandbox','--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   try {
@@ -152,6 +152,53 @@ test('desktop and touch clients share a real lobby, handle join errors, and ente
     await phone.waitForFunction(() => window.realtime?.report().audio.menuLoops === 0);
     assert.equal(await page.locator('#archive-frames video, #archive-frames img').count(),0);
     assert.equal(await phone.locator('#archive-frames video, #archive-frames img').count(),0);
+    assert.ok(await page.locator('#rig-status').isVisible());
+    await page.keyboard.press('f');
+    await page.waitForFunction(() => window.realtime.state.me.flash);
+    await screenshot(page,'09-desktop-blackout');
+    await page.locator('#ability').click();
+    assert.equal(await page.locator('#panel-content .kit-skill').count(),3);
+    await screenshot(page,'10-desktop-role-kit');
+    await page.locator('#close-panel').click();
+    await page.keyboard.press('F3');
+    await page.waitForFunction(() => window.realtime.stats.calls>0);
+    const baseline=await page.evaluate(()=>window.realtime.state.me);
+    for(const [index,key] of ['w','a','s','d'].entries()){
+      await page.keyboard.down(key);
+      await page.waitForTimeout(280);
+      await page.keyboard.up(key);
+      const moved=await page.evaluate(()=>window.realtime.state.me);
+      if(Math.hypot(moved.x-baseline.x,moved.z-baseline.z)>.1)break;
+      assert.ok(index<3,'At least one WASD direction must move the player');
+    }
+    const report=await page.evaluate(()=>{
+      const {frame,networkMs,graphics}=window.realtime.report();
+      return {fps:frame.fps,width:frame.width,height:frame.height,draws:frame.calls,triangles:frame.triangles,
+        frameTime:frame.frameTime,gpu:frame.gpu,networkMs,preset:graphics.preset};
+    });
+    console.log('SwiftShader browser smoke sample',JSON.stringify(report));
+    await phone.locator('#touch-actions [data-act="flash"]').tap();
+    await phone.waitForFunction(() => window.realtime.state.me.flash);
+    const original=await phone.evaluate(()=>window.realtime.state.me);
+    const stick=await phone.locator('#joystick').boundingBox();
+    const touchSession=await touch.newCDPSession(phone);
+    for(const [angle,index] of [[0,0],[Math.PI/2,1],[Math.PI,2],[1.5*Math.PI,3]]){
+      const position={x:stick.x+stick.width/2,y:stick.y+stick.height/2,id:1};
+      await touchSession.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[position]});
+      await touchSession.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{
+        ...position,x:position.x+Math.cos(angle)*28,y:position.y+Math.sin(angle)*28,
+      }]});
+      await phone.waitForTimeout(260);
+      const moved=await phone.evaluate(()=>window.realtime.state.me);
+      await touchSession.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      if(Math.hypot(moved.x-original.x,moved.z-original.z)>.1)break;
+      assert.ok(index<3,'At least one joystick direction must move the player');
+    }
+    assert.deepEqual(await phone.evaluate(()=>[scrollX,scrollY]),[0,0]);
+    await screenshot(phone,'11-mobile-blackout');
+    await phone.locator('#touch-actions [data-act="ability"]').tap();
+    assert.equal(await phone.locator('#panel-content .kit-skill').count(),3);
+    await screenshot(phone,'12-mobile-role-kit');
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();

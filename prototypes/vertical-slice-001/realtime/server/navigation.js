@@ -1,7 +1,8 @@
-import { blocked, distance, lineClear, point } from '../shared/world.js';
+import { HQ_FOOTPRINT, blocked, distance, lineClear, point } from '../shared/world.js';
 
 const scale=2;
-const key=(x,z)=>x+z*131;
+const maxX=HQ_FOOTPRINT[0]*scale,maxZ=HQ_FOOTPRINT[1]*scale;
+const key=(x,z)=>x+z*(maxX+1);
 const directions=[[1,0],[0,1],[-1,0],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
 
 function clearStep(world,p,x,z){
@@ -36,7 +37,7 @@ export function route(world,start,goal,reach=.43,{interaction=false}={}){
     }
     for(const [dx,dz] of directions){
       const x=n.x+dx,z=n.z+dz,nextId=key(x,z);
-      if(x<0||x>130||z<0||z>122)continue;
+      if(x<0||x>maxX||z<0||z>maxZ)continue;
       const cost=n.cost+Math.hypot(dx,dz)/scale;
       if(cost>=(distances.get(nextId)??Infinity)||!clearStep(world,p,x/scale,z/scale))continue;
       distances.set(nextId,cost);parents.set(nextId,n);nodes.push({x,z,cost,score:cost+estimate(x,z)});
