@@ -6,25 +6,73 @@ from zipfile import ZipFile
 
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import binary_propagation
+from scipy.ndimage import binary_dilation, binary_propagation, distance_transform_edt, label
 
 ROOT = Path(__file__).resolve().parents[2]
 ORDER = ('occultist', 'queenpin', 'hellbunny', 'raven', 'wildcard', 'opportunist',
          'remnant', 'toxicologist', 'delinquent', 'ghost', 'firestarter', 'disruptor')
 
-def matte(source):
-    if source.mode == 'RGBA':
-        return source
-    rgb = np.asarray(source.convert('RGB')).astype(np.float32)
-    low, high = rgb.min(axis=2), rgb.max(axis=2)
-    allowed = (low >= 226) & (high - low <= 14)
+# Inspected backdrop gaps inside the approved JPEG silhouettes. Coordinates are
+# normalized to the oriented master and select only the enclosed neutral component.
+BACKGROUND_GAPS = {
+    ('occultist', 'killer'): ((.6377, .4082),),
+    ('occultist', 'survivor'): ((.3789, .3301), (.3682, .3587), (.6465, .4154), (.3184, .4473), (.3037, .5221)),
+    ('hellbunny', 'killer'): ((.6510, .2880), (.2836, .3115), (.3011, .5773), (.6750, .5829)),
+    ('raven', 'killer'): ((.6547, .4233), (.3287, .4675)),
+    ('wildcard', 'killer'): ((.3779, .4427),),
+    ('toxicologist', 'killer'): ((.3611, .4128), (.3611, .5176), (.3455, .5124)),
+    ('toxicologist', 'survivor'): ((.3889, .4023),),
+    ('delinquent', 'killer'): ((.6823, .4669),),
+    ('disruptor', 'killer'): ((.6326, .4233), (.6344, .4972)),
+    ('disruptor', 'survivor'): ((.6252, .4620), (.3425, .4613), (.3140, .5200), (.6363, .5228)),
+}
+
+
+def matte(source, gaps=()):
+    if 'A' in source.getbands() or 'transparency' in source.info:
+        rgba = source.convert('RGBA')
+        if rgba.getextrema()[3][0] < 255:
+            return rgba
+    rgb = np.asarray(source.convert('RGB'), dtype=np.float32)
+    perimeter = np.concatenate((rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]))
+    backdrop = np.median(perimeter, axis=0)
+    if backdrop.min() < 235 or np.ptp(backdrop) > 10:
+        raise ValueError('Source requires an approved alpha mask or a neutral studio backdrop')
+    separation = np.linalg.norm(rgb - backdrop, axis=2)
+    allowed = (separation <= 43) & (np.ptp(rgb, axis=2) <= 18)
     border = np.zeros_like(allowed)
     border[0] = border[-1] = True
-    border[:,0] = border[:,-1] = True
+    border[:, 0] = border[:, -1] = True
     background = binary_propagation(border & allowed, mask=allowed)
-    opacity = np.where(background, np.clip((249-low)/27, 0, 1), 1)
-    unmatte = np.clip((rgb - 255 * (1-opacity[...,None])) / np.maximum(.01, opacity[...,None]), 0, 255)
-    return Image.fromarray(np.dstack((unmatte, opacity*255)).astype(np.uint8), 'RGBA')
+    if gaps:
+        components, _ = label(allowed & ~background)
+        chosen = set()
+        for x, y in gaps:
+            component = components[round(y*source.height), round(x*source.width)]
+            if component == 0:
+                raise ValueError(f'Approved backdrop gap did not match source at {x}, {y}')
+            chosen.add(component)
+        background |= np.isin(components, tuple(chosen))
+    # Refine only the exterior boundary. White features enclosed by the subject stay opaque.
+    band = binary_dilation(background, iterations=3) & ~background
+    foreground = ~(background | band)
+    opaque = np.ones(rgb.shape[:2], dtype=np.float32)
+    opaque[background] = 0
+    _, nearest = distance_transform_edt(~foreground, return_indices=True)
+    y, x = np.where(band)
+    original = rgb[y, x]
+    reference = rgb[nearest[0, y, x], nearest[1, y, x]]
+    delta = reference - backdrop
+    contrast = np.einsum('ij,ij->i', delta, delta)
+    estimated = np.clip(np.einsum('ij,ij->i', original-backdrop, delta) / np.maximum(contrast, 1), 0, 1)
+    residual = np.linalg.norm(original - (backdrop + delta * estimated[:, None]), axis=1)
+    # Preserve bright garments and original saturated details unless they look like a mixed matte.
+    repair = (contrast > 1800) & (residual < 24) & (separation[y, x] < 121)
+    y, x, original, estimated = y[repair], x[repair], original[repair], estimated[repair]
+    opaque[y, x] = estimated
+    rgb[y, x] = np.clip((original - backdrop * (1 - estimated[:, None])) / np.maximum(.05, estimated[:, None]), 0, 255)
+    rgb[background] = 0
+    return Image.fromarray(np.dstack((rgb, np.rint(opaque*255))).astype(np.uint8), 'RGBA')
 
 def derive(archive, output):
     output.mkdir(parents=True, exist_ok=True)
@@ -36,7 +84,7 @@ def derive(archive, output):
                 if len(matches)!=1:
                     raise ValueError(f'Expected one approved master for {character} {role}')
                 with Image.open(BytesIO(source.read(matches[0]))) as image:
-                    result=matte(ImageOps.exif_transpose(image))
+                    result=matte(ImageOps.exif_transpose(image),BACKGROUND_GAPS.get((character,role),()))
                 if not result.getbbox():
                     raise ValueError(f'Empty art for {character} {role}')
                 content=result.crop(result.getbbox())
@@ -49,5 +97,6 @@ def derive(archive, output):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive',type=Path)
+    parser.add_argument('--output', type=Path, default=ROOT/'public/assets/archetypes')
     args=parser.parse_args()
-    derive(args.archive,ROOT/'public/assets/archetypes')
+    derive(args.archive,args.output)

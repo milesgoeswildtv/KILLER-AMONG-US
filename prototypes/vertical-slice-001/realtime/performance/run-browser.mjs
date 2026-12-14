@@ -19,6 +19,11 @@ const captures=[];
 const errors=[];
 const page=await browser.newPage({viewport:size,deviceScaleFactor:1,isMobile:process.env.LOCKDOWN_VIEWPORT==='touch',hasTouch:process.env.LOCKDOWN_VIEWPORT==='touch'});
 page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
+page.on('console',e=>{
+  if(e.type()==='error'&&/WebGLProgram|VALIDATE_STATUS|GL_INVALID/.test(e.text())){
+    errors.push(e.text());console.error(e.text());
+  }
+});
 const session=await page.context().newCDPSession(page);
 let data;
 try{
@@ -38,6 +43,8 @@ try{
     if(process.env.LOCKDOWN_SCREEN_DIR)await page.screenshot({path:`${process.env.LOCKDOWN_SCREEN_DIR}/${scenario}.png`});
   }
   data.resourceBudget=await page.evaluate(()=>bench.resourceBudget());
+  if(process.env.LOCKDOWN_RECYCLE==='1')data.cycles=await page.evaluate(()=>bench.recycle());
+  if(errors.length)throw Error('The renderer logged errors during the benchmark');
   if(process.env.LOCKDOWN_PROFILE){
     const {profile}=await session.send('Profiler.stop');
     await writeFile(outfile.replace(/\.json$/,'')+'.cpuprofile',JSON.stringify(profile));

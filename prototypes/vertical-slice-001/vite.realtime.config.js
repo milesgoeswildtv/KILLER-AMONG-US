@@ -8,10 +8,24 @@ const here=relative=>fileURLToPath(new URL(relative,import.meta.url));
 const base=process.env.LOCKDOWN_APP_BASE||'/realtime/';
 const out=process.env.LOCKDOWN_APP_DIST?resolve(process.env.LOCKDOWN_APP_DIST):here('./dist-realtime');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+const basisFiles={
+  'basis_transcoder.js':'application/javascript',
+  'basis_transcoder.wasm':'application/wasm',
+};
 function gamePackage(){
   return {name:'lockdown-game-package',configureServer(server){
-    server.middlewares.use((request,response,next)=>{
+    server.middlewares.use(async(request,response,next)=>{
       if(request.url?.startsWith(base+'assets/rig-preview'))request.url=request.url.replace('/rig-preview','/samoxic');
+      const basisPrefix=base+'assets/basis/';
+      const file=request.url?.startsWith(basisPrefix)?request.url.slice(basisPrefix.length).split('?')[0]:null;
+      if(file&&Object.hasOwn(basisFiles,file)){
+        try{
+          const bytes=await readFile(new URL(import.meta.resolve('three/addons/libs/basis/'+file)));
+          response.writeHead(200,{'Content-Type':basisFiles[file],'Content-Length':bytes.length});
+          response.end(bytes);
+        }catch(error){next(error);}
+        return;
+      }
       next();
     });
   },async writeBundle(){
@@ -23,7 +37,7 @@ function gamePackage(){
     for(const suffix of ['', '-lod1', '-lod2'])await rename(join(assetsDir,`samoxic${suffix}.glb`),join(assetsDir,`rig-preview${suffix}.glb`));
     const transcoder=join(out,'assets','basis');
     await mkdir(transcoder,{recursive:true});
-    for(const file of ['basis_transcoder.js','basis_transcoder.wasm']){
+    for(const file of Object.keys(basisFiles)){
       const source=fileURLToPath(import.meta.resolve('three/addons/libs/basis/'+file));
       await copyFile(source,join(transcoder,file));
     }

@@ -35,6 +35,26 @@ function summarize(values){
 const wait=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 window.bench={
   adapter,api,initializationMs,probe:webgpuProbe,resourceBudget:()=>view.resourceBudget?.(),
+  async recycle(count=3){
+    const sample=fixture('casino-6');
+    const cycles=[];
+    for(let cycle=0;cycle<count;cycle++){
+      const started=performance.now(),state=sample(0);
+      let active;
+      do{
+        await wait();
+        active=view.render(state,null,1/60);
+      }while(rosterModels&&active.actorRigs!==6&&performance.now()-started<60000);
+      const resident=view.resourceBudget();
+      view.releaseMatch?.();
+      await wait();
+      const cleared=view.render(null,null,1/60);
+      cycles.push({actors:active.actors,rigs:active.actorRigs,geometryBytes:resident.geometryBytes,
+        releasedActors:cleared.actors,releasedGeometryBytes:view.resourceBudget().geometryBytes,
+        gpuTextures:cleared.textures,gpuGeometries:cleared.geometries});
+    }
+    return cycles;
+  },
   async run(scenario,measureMs=2750,warmMs=3200){
     const count=scenario==='empty'?0:Number(scenario.match(/^casino-(\d+)$/)?.[1]||6);
     const sample=fixture(scenario,count);

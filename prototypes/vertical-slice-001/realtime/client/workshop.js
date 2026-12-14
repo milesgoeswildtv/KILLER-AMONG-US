@@ -303,7 +303,7 @@ export function workshopArt({loader,sectorLight,regionIndex,mesh,webgl}){
   return {paints,optics,furniture,floorDetails,decorateWall,generator,supplyCase,settings,animate};
 }
 
-export function flashlightHaze(scene,lineClear){
+export function flashlightHaze(scene){
   const rays=10,vertices=new Float32Array(rays*18),falloff=new Float32Array(rays*6);
   for(let i=0;i<rays;i++)falloff.set([0,1,1,0,1,1],i*6);
   const across=new Float32Array(rays*6);
@@ -329,28 +329,18 @@ export function flashlightHaze(scene,lineClear){
     transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending,
   });
   const haze=new T.Mesh(geometry,material);haze.visible=false;haze.frustumCulled=false;scene.add(haze);
-  let previousX=-100,previousZ=-100,previousAngle=-100,previousAt=0,previousFloor,previousId;
-  const target={};
+  let previousX=-100,previousY=-100,previousZ=-100;
   const tips=new Float32Array((rays+1)*4);
-  function update(flash,source,yaw,world,at,mode){
-    haze.visible=flash.visible&&mode!=='off';
+  function update(origin,source,yaw,reach,at,mode,changed){
+    haze.visible=mode!=='off';
     if(!haze.visible)return;
     material.uniforms.alpha.value=mode==='full'?.070:.040;
     material.uniforms.phase.value=at*.0009;
-    if(source.id===previousId&&source.floor===previousFloor&&at-previousAt<145&&
-       Math.abs(previousX-source.x)<.065&&Math.abs(previousZ-source.z)<.065&&Math.abs(previousAngle-yaw)<.034)return;
-    const {x,y,z}=flash.position;
-    Object.assign(target,{floor:source.floor});
+    const {x,y,z}=origin;
+    if(!changed&&Math.abs(previousX-x)+Math.abs(previousY-y)+Math.abs(previousZ-z)<.09)return;
     for(let i=0;i<=rays;i++){
-      const a=yaw+(i/rays-.5)*.66,dx=Math.sin(a),dz=Math.cos(a);
-      let hi=Math.min(9,flash.distance),lo=.24;
-      for(let j=0;j<7;j++){
-        const step=(hi+lo)*.5;
-        target.x=source.x+dx*step;target.z=source.z+dz*step;
-        if(lineClear(world,source,target))lo=step;
-        else hi=step;
-      }
-      const d=Math.max(.08,lo-.14);
+      const offset=(i/rays-.5)*.66,a=yaw+offset,dx=Math.sin(a),dz=Math.cos(a);
+      const d=Math.max(.01,Math.min(9,reach(offset)-.08));
       tips.set([source.x+dx*d,source.z+dz*d,Math.max(.16,y-d*.145),Math.min(1.60,y+d*.045)],i*4);
     }
     for(let i=0;i<rays;i++){
@@ -359,7 +349,7 @@ export function flashlightHaze(scene,lineClear){
         x,y,z,tips[a],tips[a+3],tips[a+1],tips[b],tips[b+3],tips[b+1]],i*18);
     }
     positions.needsUpdate=true;
-    previousX=source.x;previousZ=source.z;previousAngle=yaw;previousAt=at;previousFloor=source.floor;previousId=source.id;
+    previousX=x;previousY=y;previousZ=z;
   }
   return {update,hide(){haze.visible=false;}};
 }

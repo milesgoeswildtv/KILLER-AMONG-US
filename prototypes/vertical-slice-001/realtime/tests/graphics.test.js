@@ -2,10 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { adaptiveResolution,graphicsOptions,renderClock } from '../client/graphics.js';
 import { frameMeter } from '../client/diagnostics.js';
+import { blackoutLighting } from '../client/blackout-light.js';
+import { buildRegions } from '../client/region.js';
+import { BoxGeometry, Group, MeshBasicMaterial, OrthographicCamera } from 'three';
 
 test('graphics settings migrate old profiles and reject invalid numeric overrides',()=>{
   assert.equal(graphicsOptions({preset:'standard'}).preset,'medium');
   assert.equal(graphicsOptions({preset:'performance'}).fps,0);
+  assert.equal(graphicsOptions({preset:'performance'}).adaptive,true);
+  assert.equal(graphicsOptions({preset:'custom',adaptive:false,fps:120}).adaptive,false);
   assert.equal(graphicsOptions({preset:'compatibility'}).fps,30);
   assert.equal(graphicsOptions({preset:'low'}).haze,'off');
   assert.equal(graphicsOptions({preset:'medium'}).surfaces,'medium');
@@ -55,4 +60,37 @@ test('frame reports keep stalls, calculate 1% lows and clear across context reco
   assert.ok(result.cpu>2);
   meter.reset();
   assert.equal(meter.summary().history.length,0);
+});
+
+test('projected flashlight updates immediately when the tunnel gate blocks the beam',()=>{
+  const light=blackoutLighting(true);
+  const player={id:'runner',floor:'B1',x:20,z:22.6};
+  const world={gates:{'west-rail':{state:'open'}},opticsTopology:'open'};
+  assert.equal(light.lightSurface(player,world,100,0,true),true);
+  assert.ok(light.sampleReach(0)>3);
+  assert.equal(light.lightSurface(player,world,110,0,true),false);
+  world.gates['west-rail'].state='closed';
+  world.opticsTopology='closed';
+  assert.equal(light.lightSurface(player,world,120,0,true),true);
+  assert.ok(light.sampleReach(0)<1.4);
+});
+
+test('architecture keeps resident chunks on both floors and attaches only conservatively visible chunks',()=>{
+  const floors={L0:new Group(),B1:new Group()};
+  const regions=buildRegions(floors);
+  const near=regions.chunk('L0',25,23),far=regions.chunk('L0',55,52),below=regions.chunk('B1',25,23);
+  const box=new BoxGeometry(1,1,1),material=new MeshBasicMaterial();
+  for(const [region,x,z] of [[near,25,23],[far,55,52],[below,25,23]]){
+    regions.piece(region,material,box,[x,1,z,1,2,1,0]);
+  }
+  regions.finish();
+  const camera=new OrthographicCamera(-4,4,3,-3,.1,40);
+  camera.position.set(25,8,33);camera.lookAt(25,1,23);camera.updateMatrixWorld(true);
+  assert.deepEqual(regions.select('L0',camera,25,23,'high'),[near]);
+  assert.equal(near.group.parent,floors.L0);
+  assert.equal(far.group.parent,null);
+  assert.deepEqual(regions.select('B1',camera,25,23,'high'),[below]);
+  assert.equal(near.group.parent,null);
+  assert.equal(below.group.parent,floors.B1);
+  assert.equal(regions.floors.L0.size,2);
 });

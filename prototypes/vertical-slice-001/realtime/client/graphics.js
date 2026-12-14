@@ -1,11 +1,12 @@
 export const PRESETS={
-  low:{scale:.72,dpr:1,fps:30,shadow:'off',reflections:'matte',particles:'low',detail:'reduced',textures:'reduced',surfaces:'low',haze:'off',grade:'off'},
+  low:{scale:.72,dpr:1,fps:30,shadow:'off',reflections:'matte',particles:'low',detail:'reduced',textures:'reduced',surfaces:'low',haze:'off',grade:'off',adaptive:true},
+  performance:{scale:.82,dpr:1,fps:0,shadow:'off',reflections:'matte',particles:'low',detail:'reduced',textures:'standard',surfaces:'medium',haze:'off',grade:'off',adaptive:true},
   medium:{scale:.90,dpr:1,fps:0,shadow:'standard',reflections:'standard',particles:'standard',detail:'high',textures:'standard',surfaces:'medium',haze:'off',grade:'off'},
   high:{scale:1,dpr:1.25,fps:0,shadow:'standard',reflections:'standard',particles:'standard',detail:'high',textures:'standard',surfaces:'high',haze:'light',grade:'off'},
   ultra:{scale:1,dpr:2,fps:0,shadow:'high',reflections:'high',particles:'high',detail:'high',textures:'compressed',surfaces:'ultra',haze:'full',grade:'cinema'},
-  auto:{scale:.86,dpr:1.25,fps:0,shadow:'standard',reflections:'standard',particles:'standard',detail:'high',textures:'standard',surfaces:'medium',haze:'off',grade:'off'},
+  auto:{scale:.86,dpr:1.25,fps:0,shadow:'standard',reflections:'standard',particles:'standard',detail:'high',textures:'standard',surfaces:'medium',haze:'off',grade:'off',adaptive:true},
 };
-const legacy={compatibility:'low',performance:'medium',standard:'medium',balanced:'medium'};
+const legacy={compatibility:'low',standard:'medium',balanced:'medium'};
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const finite=(value,fallback)=>Number.isFinite(value)?value:fallback;
 const permits=(value,options,fallback)=>options.includes(value)?value:fallback;
@@ -25,6 +26,7 @@ export function graphicsOptions({preset='auto',...overrides}={}){
   options.surfaces=permits(options.surfaces,['low','medium','high','ultra'],base.surfaces);
   options.haze=permits(options.haze,['off','light','full'],base.haze);
   options.grade=permits(options.grade,['off','cinema'],base.grade);
+  options.adaptive=typeof options.adaptive==='boolean'?options.adaptive:!!base.adaptive;
   return options;
 }
 
@@ -35,15 +37,15 @@ export function adaptiveResolution(){
     return scale;
   }
   function update(at,intervals,cap=0,maxScale=1){
-    if(at-lastCheck<2500||intervals.length<24)return scale;
+    if(at-lastCheck<2500||intervals.length<8)return scale;
     lastCheck=at;
     const sorted=intervals.slice().sort((a,b)=>a-b);
     const upper=sorted[Math.ceil(sorted.length*.85)-1];
-    const target=1000/Math.min(cap||60,60);
+    const target=1000/Math.min(cap||60,120);
     if(upper>target*1.24){
       stable=0;
       scale=clamp(scale-(upper>target*1.9?.105:.05),.50,maxScale);
-    }else if(upper<target*1.08){
+    }else if(upper<target*1.08&&intervals.length>=24){
       if(++stable===4){scale=clamp(scale+.05,.50,maxScale);stable=0;}
     }else stable=0;
     return scale;
