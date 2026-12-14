@@ -15,7 +15,7 @@ const modeFor=(entry)=>{
 };
 
 export function kitMarkers(parent,capacity=36){
-  const geometry=new T.PlaneGeometry(2,2);
+  const geometry=new T.CircleGeometry(1,24);
   geometry.rotateX(-Math.PI/2);
   const markerData=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
   geometry.setAttribute('markerData',markerData);
@@ -43,7 +43,6 @@ export function kitMarkers(parent,capacity=36){
       float band(float x,float center,float width){return 1.-smoothstep(width*.42,width,abs(x-center));}
       void main(){
         float radius=length(tile);
-        if(radius>1.) discard;
         float mode=marker.x, wave=tick*(1.4+marker.y)+marker.y*5.;
         float core=1.-smoothstep(.13,.38,radius);
         float rim=band(radius,.83,.11);

@@ -10,14 +10,25 @@ const centers={
 export function fixture(scenario,count=6){
   const now=5000;
   const floor=scenario==='underbelly'?'B1':'L0';
-  const author=(i,x,z)=>({id:'actor-'+i,character:crew[i],role:i===5?'Killer':'Survivor',x,z,floor,health:'HEALTHY',facing:1.45,vx:1.7,vz:.1,aim:1.45,
-    flash:['blackout','underbelly','lockdown'].includes(scenario)&&i<3});
+  const studio=scenario.startsWith('studio-');
+  const state=studio?scenario.slice(7):scenario;
+  const author=(i,x,z)=>({id:'actor-'+i,character:studio?['queenpin','hellbunny','queenpin','hellbunny'][i%4]:crew[i],
+    role:(studio?i>=2:i===5)?'Killer':'Survivor',x,z,floor,health:'HEALTHY',facing:1.45,vx:studio?0:1.7,vz:studio?0:.1,aim:studio?1.83:1.45,
+    flash:['blackout','underbelly','lockdown'].includes(state)&&i<(studio?1:3)});
   const snapshot={matchId:'render-fixture',phase:'active',now,me:author(0,35,31),actors:[],lighting:0,rooms:{},
     gates:GATES.map(g=>({id:g.id,state:'open',until:null})),
     generators:Object.fromEntries(['NW','NE','SW','SE'].map(id=>[id,{online:true}])),
     exits:{A:{open:false,eligible:true},B:{open:false,eligible:false}},
     loot:[],items:[],traps:[],beamPatches:[],contracted:false,outcome:null};
   for(let i=1;i<count;i++)snapshot.actors.push(author(i,35,31));
+  if(studio){
+    const powered=state==='full'||state==='lockdown';
+    snapshot.blackout=true;
+    snapshot.quadrants={NW:powered,NE:powered,SW:powered,SE:powered||state==='partial'};
+    for(const [id,generator] of Object.entries(snapshot.generators))generator.online=snapshot.quadrants[id];
+    snapshot.lighting=state==='lockdown'?1:powered?0:3;
+    snapshot.outcome=state==='lockdown'?'survivor':null;
+  }
   if(['empty','blackout','lockdown','abilities','underbelly'].includes(scenario)){
     snapshot.blackout=true;
     snapshot.quadrants={NW:false,NE:false,SW:false,SE:false};

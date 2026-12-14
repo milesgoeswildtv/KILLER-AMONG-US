@@ -44,7 +44,7 @@ function gamePackage(){
     const files=await readdir(join(out,'assets'),{recursive:true,withFileTypes:true});
     const paths=files.filter(f=>f.isFile()&&/\.(?:js|css|glb|ogg|m4a|webp|avif|png|mp4|webm|ktx2|wasm)$/.test(f.name))
       .map(f=>join(f.parentPath,f.name).slice(out.length+1).split(sep).join('/'));
-    paths.push('lockdown.webmanifest');
+    paths.push('benchmark.html','lockdown.webmanifest');
     paths.sort();
     const assets=await Promise.all(paths.map(async path=>{
       const bytes=await readFile(join(out,path));
@@ -59,5 +59,7 @@ export default defineConfig({
   base,
   publicDir:here('./public'),
   plugins:[gamePackage()],
-  build:{outDir:out,emptyOutDir:true},
+  build:{outDir:out,emptyOutDir:true,rollupOptions:{input:{
+    game:here('./realtime/index.html'),benchmark:here('./realtime/benchmark.html'),
+  }}},
 });

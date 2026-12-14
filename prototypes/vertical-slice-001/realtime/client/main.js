@@ -86,6 +86,10 @@ function modes(area=showPanel('Settings'),section='all'){
   }
   const apply=next=>{graphics=graphicsOptions(next);view?.settings(graphics);clock.reset();};
   if(section==='all'||section==='display'){
+    if(state?.phase!=='active'){
+      const benchmark=node('a','Device benchmark','settings-link');
+      benchmark.href=base+'benchmark.html';area.append(benchmark);
+    }
     select('Gameplay graphics',[['auto','Auto'],['low','Low'],['performance','Performance'],['medium','Medium'],['high','High'],['ultra','Ultra'],['custom','Custom']],prefs.quality,v=>{
       if(v==='custom'&&!prefs.custom){
         const {preset,...choices}=graphics;prefs.custom=choices;
@@ -671,8 +675,8 @@ function renderGame(){
   $('#statuses').textContent=[me.lastChance?'LAST CHANCE':'',...statuses,me.health==='DOWN'?fmt(me.until-t):''].filter(Boolean).join(' · ');
   $('#app').classList.toggle('static-box',Boolean(me.kitMarkers?.some(item=>item.label==='STATIC BØX'&&item.until>t)));
   const rigStatus=$('#rig-status');
-  rigStatus.hidden=!me.kit;
-  labelText(rigStatus,view?.characterRig(me.id)?'Roster rig · review':'Development rig');
+  rigStatus.hidden=!isDev||!me.kit;
+  if(!rigStatus.hidden)labelText(rigStatus,view?.characterRig(me.id)?'Roster rig · review':'Development rig');
   const stamina=$('#stamina');stamina.hidden=me.stamina>=me.staminaMax-.5;stamina.style.width=Math.max(0,me.stamina/me.staminaMax*100)+'%';
   $('#killer').hidden=me.role!=='Killer';$('#touch-killer').hidden=me.role!=='Killer';
   for(const id of ['#touch-attack','#basic-attack']){

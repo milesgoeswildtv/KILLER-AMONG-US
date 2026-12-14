@@ -15,6 +15,7 @@ import { cinematicGrade } from './grade.js';
 import { rosterClips, strikeMotion } from './roster-motion.js';
 import { attackCue, kitMarkers } from './kit-visuals.js';
 import { headquartersFinishes } from './hq-finishes.js';
+import { casinoStudio } from './casino-studio.js';
 
 const palettes={
   vault:[0x33403f,0x485758],control:[0x29383b,0x416566],high:[0x302528,0x6e303a],
@@ -55,7 +56,7 @@ function signAtlas(){
   return {signs,material:new T.MeshBasicMaterial({map:texture,side:T.DoubleSide})};
 }
 
-export async function renderer(element,{benchmark=false,rosterModels=!benchmark,initial={},onContextChange,createEngine,characterLod,flashBudget=1}={}){
+export async function renderer(element,{benchmark=false,rosterModels=!benchmark,artStudio=true,initial={},onContextChange,createEngine,characterLod,flashBudget=1}={}){
   const portable=initial.preset==='low'||(!benchmark&&matchMedia('(pointer:coarse)').matches);
   const webgl=createEngine?await createEngine():new T.WebGLRenderer({antialias:!portable,powerPreference:portable?'default':'high-performance'});
   webgl.setClearColor(0x121719);
@@ -118,6 +119,13 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   }
   const finishes=headquartersFinishes({loader,scheme,section:chunk,piece,mesh,cube:unit,cylinder});
   const workshop=workshopArt({loader,sectorLight,regionIndex,mesh,webgl});
+  const casino=artStudio?await casinoStudio(sectorLight):null;
+  if(casino){
+    const floor=roomPaint.casino.floor;
+    floor.color.setHex(0xb6a8a0);
+    floor.shininess=44;
+    sectorLight.material(floor,{beam:true,floor:true});
+  }
   const staticDoors=[];
   const locationProps=[];
   for(const [floor,data] of Object.entries(FLOORS)){
@@ -167,11 +175,14 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       const door=new T.Group();door.position.set(x,0,z);door.rotation.y=sideX?Math.PI*.5:0;
       parent.add(door);
       const jamb=room.id==='workshop'?workshop.paints.steel:scheme.trim;
-      for(const edge of [-1,1]){
-        mesh(door,unit,jamb,edge*1.03,1.45,0,.13,2.9,.24);
-        if(room.id==='workshop')mesh(door,unit,workshop.paints.oxide,edge*1.03,.31,0,.17,.60,.27);
+      if(casino&&room.id==='casino')casino.portal(door);
+      else {
+        for(const edge of [-1,1]){
+          mesh(door,unit,jamb,edge*1.03,1.45,0,.13,2.9,.24);
+          if(room.id==='workshop')mesh(door,unit,workshop.paints.oxide,edge*1.03,.31,0,.17,.60,.27);
+        }
+        mesh(door,unit,jamb,0,2.85,0,2.18,.17,.24);
       }
-      mesh(door,unit,jamb,0,2.85,0,2.18,.17,.24);
       const plaque=mesh(door,signage.signs.get(room.id),signage.material,0,2.53,nearMin?-.135:.135,1,1,1);
       if(nearMin)plaque.rotation.y=Math.PI;
       const plate=mesh(door,unit,scheme.black,0,1.19,0,1.94,2.37,.19);
@@ -182,6 +193,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   workshop.floorDetails();
   for(const p of PROPS){
     if(p.room==='workshop'){workshop.furniture(p);continue;}
+    if(casino&&p.room==='casino'){casino.furniture(p,chunk('L0',p.x,p.z).group);continue;}
     finishes.prop(p);
     const {x,z,w,h,d,type}=p,paint=roomPaint[p.room].finish;
     if(h>1.5){
@@ -227,6 +239,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       case 'repair':
         if(t.id==='SW'){
           indicator=workshop.generator(node);
+          casino?.generator(node);
           break;
         }
         small(scheme.black,0,.27,0,1.18,.54,.83);
@@ -397,25 +410,35 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     Object.assign(a,{model,device,lens,mixer:new T.AnimationMixer(model),materials:materials.values(),clips,clip:null,action:null,poseElapsed:0});
   }
   function selectRig(a,rec,local,pixels,range){
-    const rig=rosterModels&&rosterById.get(rec.character)?.variants[roleKey(rec.role??(rec.revealed?'Killer':'Survivor'))]?.rig;
+    const role=roleKey(rec.role??(rec.revealed?'Killer':'Survivor'));
+    const rig=rosterModels&&rosterById.get(rec.character)?.variants[role]?.rig;
     if(!rig)return;
-    const wasReduced=a.rigTarget===rig.lods.lod2;
-    const reduced=portable||options.preset==='low'||!local&&(pixels<(wasReduced?146:114)||range>(wasReduced?5.4:6.4));
-    const path=rig.lods[characterLod??(reduced?'lod2':'high')]??rig.lods.high;
+    const studio=artStudio&&['queenpin','hellbunny'].includes(rec.character);
+    const high=studio?`graphics4/${rec.character}-${role}.glb`:rig.lods.high;
+    const mobile=studio?`graphics4/${rec.character}-${role}-mobile.glb`:rig.lods.lod2;
+    const wasReduced=a.rigTarget===mobile;
+    const distant=!local&&(pixels<(wasReduced?146:114)||range>(wasReduced?5.4:6.4));
+    const reduced=studio?distant||portable&&pixels<128||options.preset==='low':portable||options.preset==='low'||distant;
+    const path=characterLod==='high'?high:characterLod==='lod2'||reduced?mobile:high;
     if(a.rigTarget===path)return;
     a.rigTarget=path;
     if(!loadedRigs.has(path)){
-      loadedRigs.set(path,characterLoader.loadAsync(asset(path)).then(gltf=>{
+      const load=async file=>{
+        const gltf=await characterLoader.loadAsync(asset(file));
         if(!['root','hips','head',rig.flashlightMount].every(name=>gltf.scene.getObjectByName(name)?.isBone))return null;
         const clips=rosterClips(gltf.scene,library);
         for(const clip of gltf.animations)clips.set(clip.name,clip);
-        return {gltf,clips};
-      }).catch(()=>null));
+        return {gltf,clips,file};
+      };
+      loadedRigs.set(path,load(path).catch(()=>null).then(entry=>{
+        if(entry||!studio)return entry;
+        return load(path===mobile?rig.lods.lod2:rig.lods.high).catch(()=>null);
+      }));
     }
     void loadedRigs.get(path).then(entry=>{
-      if(!entry||avatar.get(rec.id)!==a||a.rigTarget!==path||a.rigPath===path)return;
+      if(!entry||avatar.get(rec.id)!==a||a.rigTarget!==path||a.rigPath===entry.file)return;
       installRig(a,entry.gltf,entry.clips,rig.flashlightMount,local);
-      a.rigPath=path;
+      a.rigPath=entry.file;
     });
   }
   function actorNode(rec,local){
