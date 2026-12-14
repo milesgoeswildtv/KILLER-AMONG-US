@@ -239,7 +239,7 @@ export class GameRoom extends DurableObject {
     this.storage.transactionSync(() => {
       const { state } = record;
       if (!record.local && record.mode === 'lockdown-v3' && state.phase === 'finished' &&
-          record.progressionMatch !== state.matchId && progressionEndpoint(this.env)) {
+          record.progressionMatch !== state.matchId && progressionEndpoint(this.env, 'lockdown-v3')) {
         const seen = new Map(this.sql.exec('SELECT subject,last_seen FROM progression_presence WHERE match_id=?', state.matchId)
           .toArray().map(row => [row.subject, row.last_seen]));
         const events = lockdownProgressionEvents(state, seen);
@@ -261,7 +261,7 @@ export class GameRoom extends DurableObject {
   }
 
   async flushProgression() {
-    const endpoint = progressionEndpoint(this.env);
+    const endpoint = progressionEndpoint(this.env, 'lockdown-v3');
     const entries = this.sql.exec('SELECT id,data FROM progression_outbox LIMIT 32').toArray();
     const results = await Promise.all(entries.map(async row => {
       const entry = JSON.parse(row.data);
@@ -324,7 +324,7 @@ export class GameRoom extends DurableObject {
     const previousAlarm = engine.alarmAt(state, config);
     if (!local && record.mode === 'lockdown-v3' && state.phase === 'playing' &&
         state.players.some(player => !player.bot && player.subject === identity.subject) &&
-        progressionEndpoint(this.env)) {
+        progressionEndpoint(this.env, 'lockdown-v3')) {
       this.sql.exec(`INSERT INTO progression_presence VALUES (?,?,?) ON CONFLICT(subject) DO UPDATE
         SET match_id=excluded.match_id,last_seen=excluded.last_seen
         WHERE excluded.match_id<>progression_presence.match_id OR excluded.last_seen>progression_presence.last_seen+1000`,
