@@ -2,13 +2,29 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 
 // CrashØut Network publishes these endpoints from its hosted OIDC discovery document.
 export const ISSUER = 'https://qcmfnkuyinhfdxnuvneb.supabase.co/auth/v1';
-const remoteKeys = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`));
+const issuerKeys = new Map();
 const encoder = new TextEncoder();
 const flowCookie = '__Host-crashout-flow';
 const callbackPath = '/api/auth/network/callback';
 const flowSeconds = 600;
 const lobbyCode = /^[A-HJ-NP-Z2-9]{6}$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function configuredIssuer(env) {
+  const value = env.CRASHOUT_OIDC_ISSUER ?? ISSUER;
+  try {
+    const issuer = new URL(value);
+    if (issuer.protocol === 'https:' && value === `${issuer.origin}/auth/v1`) return value;
+  } catch {}
+  return null;
+}
+
+function verificationKeys(issuer) {
+  if (!issuerKeys.has(issuer)) {
+    issuerKeys.set(issuer, createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`)));
+  }
+  return issuerKeys.get(issuer);
+}
 
 function base64url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
@@ -39,12 +55,13 @@ function redirect(location, ...cookies) {
 
 export function oauthAvailable(env, origin) {
   return Boolean(origin.startsWith('https://') && env.CRASHOUT_OIDC_CLIENT_ID && env.CRASHOUT_OIDC_CLIENT_SECRET &&
-    env.CRASHOUT_OIDC_REDIRECT_URI === origin + callbackPath);
+    env.CRASHOUT_OIDC_REDIRECT_URI === origin + callbackPath && configuredIssuer(env));
 }
 
-async function exchange(env, params, fetcher) {
-  const response = await fetcher(`${ISSUER}/oauth/token`, {
+async function exchange(env, issuer, params, fetcher) {
+  const response = await fetcher(`${issuer}/oauth/token`, {
     method: 'POST',
+    redirect: 'manual',
     signal: AbortSignal.timeout(8000),
     headers: {
       authorization: `Basic ${btoa(`${env.CRASHOUT_OIDC_CLIENT_ID}:${env.CRASHOUT_OIDC_CLIENT_SECRET}`)}`,
@@ -60,9 +77,9 @@ async function exchange(env, params, fetcher) {
   return response.json();
 }
 
-async function verifyIdentity(token, clientId, keys) {
+async function verifyIdentity(token, clientId, issuer, keys) {
   const { payload } = await jwtVerify(token, keys, {
-    issuer: ISSUER, audience: clientId, algorithms: ['ES256', 'RS256'],
+    issuer, audience: clientId, algorithms: ['ES256', 'RS256'],
     requiredClaims: ['exp', 'iat', 'sub'], maxTokenAge: '10m', clockTolerance: 10,
   });
   if (!uuid.test(payload.sub) || (payload.azp && payload.azp !== clientId) ||
@@ -83,15 +100,17 @@ function tokenRecord(tokens, identity, now) {
   };
 }
 
-export async function refreshNetworkSession(env, session, now, { fetcher = fetch, keys = remoteKeys } = {}) {
-  const tokens = await exchange(env, { grant_type: 'refresh_token', refresh_token: session.refreshToken }, fetcher);
+export async function refreshNetworkSession(env, session, now, { fetcher = fetch, keys } = {}) {
+  const issuer = configuredIssuer(env);
+  if (!issuer) throw new Error('Invalid Network issuer');
+  const tokens = await exchange(env, issuer, { grant_type: 'refresh_token', refresh_token: session.refreshToken }, fetcher);
   let identity;
   if (tokens.id_token) {
-    const claims = await verifyIdentity(tokens.id_token, env.CRASHOUT_OIDC_CLIENT_ID, keys);
+    const claims = await verifyIdentity(tokens.id_token, env.CRASHOUT_OIDC_CLIENT_ID, issuer, keys ?? verificationKeys(issuer));
     identity = claims.sub;
   } else {
-    const response = await fetcher(`${ISSUER}/oauth/userinfo`, {
-      headers: { authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(8000),
+    const response = await fetcher(`${issuer}/oauth/userinfo`, {
+      redirect: 'manual', headers: { authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) throw new Error('Network profile verification failed.');
     identity = (await response.json()).sub;
@@ -104,13 +123,14 @@ export async function refreshNetworkSession(env, session, now, { fetcher = fetch
   return tokenRecord(tokens, session.identity, now);
 }
 
-export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, keys = remoteKeys } = {}) {
+export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, keys } = {}) {
   const url = new URL(req.url);
   const isStart = url.pathname === '/api/auth/network/start';
   if (!isStart && url.pathname !== callbackPath) return null;
   if (req.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
   if (!oauthAvailable(env, url.origin)) return json({ error: 'CrashØut Network sign-in is unavailable on this origin.' }, 503);
 
+  const issuer = configuredIssuer(env);
   const callbackUri = env.CRASHOUT_OIDC_REDIRECT_URI;
   if (isStart) {
     if (req.headers.get('sec-fetch-site') === 'cross-site') return json({ error: 'Start sign-in from the game.' }, 403);
@@ -120,7 +140,7 @@ export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, k
     const handle = randomToken();
     await storage.createFlow(handle, flow, flowSeconds);
     const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(flow.verifier))));
-    const authorize = new URL(`${ISSUER}/oauth/authorize`);
+    const authorize = new URL(`${issuer}/oauth/authorize`);
     authorize.search = new URLSearchParams({
       client_id: env.CRASHOUT_OIDC_CLIENT_ID, response_type: 'code', redirect_uri: callbackUri,
       scope: 'openid profile', state: flow.state, nonce: flow.nonce,
@@ -148,10 +168,10 @@ export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, k
     if (url.searchParams.get('error') === 'access_denied') return fail('cancelled');
     const code = url.searchParams.get('code');
     if (!code || code.length > 2048) return fail('failed');
-    const tokens = await exchange(env, {
+    const tokens = await exchange(env, issuer, {
       grant_type: 'authorization_code', code, redirect_uri: callbackUri, code_verifier: flow.verifier,
     }, fetcher);
-    const claims = await verifyIdentity(tokens.id_token, env.CRASHOUT_OIDC_CLIENT_ID, keys);
+    const claims = await verifyIdentity(tokens.id_token, env.CRASHOUT_OIDC_CLIENT_ID, issuer, keys ?? verificationKeys(issuer));
     if (claims.nonce !== flow.nonce) return fail('failed');
     const name = [claims.preferred_username, claims.name].find(value => typeof value === 'string' && value.trim());
     const identity = { subject: claims.sub.toLowerCase(), name: name?.trim().slice(0, 32) ?? '' };
