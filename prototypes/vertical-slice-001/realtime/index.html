@@ -51,7 +51,7 @@
         <div class="buttons"><button id="ready">Ready</button><button id="start" hidden>Start match</button><button id="fill-bots" hidden>Fill with bots</button><button id="remove-bots" hidden>Remove bots</button><button data-leave>Leave lobby</button><button data-screen-target="settings">Settings</button></div>
       </section>
       <section id="results" class="ad-sheet" hidden><h2 tabindex="-1">Match results</h2><div id="results-list"></div><button id="return">Return to lobby</button> <button data-leave>Leave match</button></section>
-      <section id="ad-loading" class="ad-sheet" hidden><h2 tabindex="-1">Entering Full Tilt HQ</h2><strong id="role-reveal" role="status" hidden></strong></section>
+      <section id="ad-loading" class="ad-sheet" hidden><h2 tabindex="-1">Entering Full Tilt HQ</h2><p>Finalizing spawn positions.</p></section>
       <p id="lobby-message" role="status"></p>
     </div>
     <footer class="ad-footer"><span id="connection" role="status">Connecting to the match service…</span><span id="archive-caption" aria-hidden="true"></span></footer>
@@ -71,8 +71,10 @@
     </div>
     <div id="disconnect" role="status" hidden>Reconnecting to match…</div>
     <div id="transition" role="status" hidden></div>
+    <div id="match-role" role="status" hidden></div>
     <section id="waiting" class="modal" hidden><h2 id="health-wait"></h2><p id="waiting-copy"></p></section>
     <div id="notification" role="status"></div>
+    <div id="kit-aim" hidden><span role="status"></span><button type="button">Cancel aim</button></div>
     <div id="context" hidden><button id="interact">Interact</button><small id="context-key">E</small><output id="repair-tallies" hidden></output><div id="progress"></div></div>
     <button type="button" id="skill-check" aria-label="DØNT SLIP · complete generator skill check" hidden>DØNT SLIP</button>
     <div id="joystick" aria-label="Movement joystick"><div id="stick"></div></div>
@@ -86,6 +88,7 @@
       <div class="identity"><img id="portrait" alt=""><div><b id="character"></b><span id="life"></span><small id="statuses"></small><div id="stamina"></div></div></div>
       <div id="inventory"></div>
       <div id="commands"><button data-act="detect">Inspect</button><button data-act="utility">Gear</button><button data-act="flash">Flashlight</button><button data-act="ability" id="ability">Kit</button><button data-act="killer" id="killer" hidden>Role</button><button data-act="attack" id="basic-attack" hidden>Strike</button></div>
+      <small id="rig-status" hidden>Development rig preview</small>
     </footer>
   </section>
   <section id="panel" class="modal" hidden><header><h2 id="panel-title"></h2><button id="close-panel" aria-label="Close panel">×</button></header><div id="panel-content"></div></section>

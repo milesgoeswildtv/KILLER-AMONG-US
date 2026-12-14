@@ -1,8 +1,8 @@
 {
-  "revision": "0.2",
+  "revision": "6",
   "footprint": [
-    65,
-    61
+    78,
+    73
   ],
   "originAtWorld": [
     -14,
@@ -375,7 +375,7 @@
     },
     {
       "name": "Workshop service elbow",
-      "width": 3.0,
+      "width": 3,
       "line": [
         [
           20,
@@ -395,6 +395,76 @@
         ],
         [
           27,
+          40
+        ]
+      ]
+    },
+    {
+      "name": "East mechanical bypass",
+      "width": 2.7,
+      "line": [
+        [
+          62,
+          19
+        ],
+        [
+          71,
+          19
+        ],
+        [
+          71,
+          45
+        ],
+        [
+          74.5,
+          45
+        ],
+        [
+          74.5,
+          57
+        ],
+        [
+          62,
+          57
+        ]
+      ]
+    },
+    {
+      "name": "South receiving loop",
+      "width": 2.8,
+      "line": [
+        [
+          20,
+          57
+        ],
+        [
+          20,
+          67
+        ],
+        [
+          63,
+          67
+        ],
+        [
+          63,
+          57
+        ],
+        [
+          62,
+          57
+        ]
+      ]
+    },
+    {
+      "name": "Rear gallery link",
+      "width": 2.4,
+      "line": [
+        [
+          62,
+          40
+        ],
+        [
+          71,
           40
         ]
       ]
@@ -711,7 +781,7 @@
       "kind": "Casino cashier partition",
       "bounds": [
         37.2,
-        25.0,
+        25,
         40.05,
         28.8
       ]
@@ -720,7 +790,7 @@
       "kind": "Cold storage",
       "bounds": [
         55.9,
-        23.0,
+        23,
         59.6,
         27.6
       ]
@@ -752,5 +822,63 @@
         50.2
       ]
     }
+  ],
+  "annexes": [
+    {
+      "name": "East service staging",
+      "bounds": [
+        68.8,
+        23,
+        74.5,
+        30.4
+      ]
+    },
+    {
+      "name": "South receiving bay",
+      "bounds": [
+        49,
+        63,
+        57,
+        69.5
+      ]
+    }
+  ],
+  "underbellyAdditions": [
+    [
+      [
+        43,
+        30
+      ],
+      [
+        57,
+        30
+      ],
+      [
+        57,
+        48
+      ],
+      [
+        43,
+        48
+      ]
+    ],
+    [
+      [
+        20,
+        48
+      ],
+      [
+        20,
+        59
+      ],
+      [
+        31,
+        59
+      ],
+      [
+        31,
+        48
+      ]
+    ]
   ]
 }

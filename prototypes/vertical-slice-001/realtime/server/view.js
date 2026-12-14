@@ -1,7 +1,9 @@
+import { activeKitView, visibleDecoys, visibleKitObjects, v6 } from './kits.js';
+import { effectSources } from './kit-effects.js';
 import { ITEMS, ABILITIES, FINISHED_STATES, CIRCUITS } from '../shared/config.js';
-import { STATIC_TARGETS, GATES, GENERATORS, distance, lineClear, areaAt, circuit, powered, protectedGenerator,
+import { STATIC_TARGETS, GATES, GENERATORS, ROOMS, distance, lineClear, areaAt, circuit, powered, protectedGenerator, quadrantAt,
   roomOpen, illuminated, visibleTo as visible } from '../shared/world.js';
-import { publicLobby, gateControl, hatchAvailable, hatchMode, exitReady, canRecoverAfterhours } from './match.js';
+import { publicLobby, gateControl, hatchAvailable, hatchMode, exitReady, canRecoverAfterhours, quiet } from './match.js';
 import { afterhoursPatient, attackFor, insideAfterhours, movementMultiplier } from './blackout.js';
 
 const standing=p=>p.hp>0&&!FINISHED_STATES.includes(p.health);
@@ -25,14 +27,14 @@ function appContext(s,p){
     const ui={id:t.id,kind:t.kind,act:'interact',label:t.label};
     switch(t.kind){
       case 'repair':
-        if(!powered(s,t.id))push(t,{...ui,label:`Repair ${t.label}`},2.0);
+        if(!powered(s,t.id))push(t,{...ui,label:s.kitWorld?.cut?.[t.id]?'Restore quadrant access':`Repair ${t.label}`},2.0);
         else if(p.role==='Killer'&&!s.outcome&&!protectedGenerator(s,t.id))push(t,{...ui,act:'sabotage',label:`Sabotage ${t.label}`},2.0);
         break;
       case 'loot':{
         const box=s.loot[t.id];
         const extra=p.role==='Killer'&&!box.searched&&!box.burn;
         if(!box.searched&&!box.burn)push(t,{...ui,label:'Search supply case',canCompromise:extra});
-        if(p.character==='sam'&&!box.burn)push(t,{...ui,act:'ability',label:'Ignite supply case',alternate:true});
+        if(!v6(s)&&p.character==='firestarter'&&!box.burn)push(t,{...ui,act:'ability',label:'Ignite supply case',alternate:true});
         break;
       }
       case 'clue': {
@@ -43,7 +45,7 @@ function appContext(s,p){
       case 'identify': if(!s.rules.blackout&&roomOpen(s,'office')&&!p.submitted&&!s.outcome)push(t,{...ui,act:'submit',label:'Submit identification'});break;
       case 'switch': if(!s.rules.blackout&&roomOpen(s,'control'))push(t,{...ui,label:'Change emergency lighting'});break;
       case 'tunnelSwitch':
-        if(s.rules.blackout&&roomOpen(s,'control')&&['available','overridden'].includes(s.tunnel.state))
+        if(s.rules.blackout&&!s.kitWorld?.locks.tunnels&&roomOpen(s,'control')&&['available','overridden'].includes(s.tunnel.state))
           push(t,{...ui,label:'Open tunnels · '+s.rules.tunnelOpenTime+' s'});
         break;
       case 'afterOverride':
@@ -102,12 +104,28 @@ function anonymousPatches(s,p,seen){
   }
   return patches;
 }
+function projectWorldLocks(s,p){
+  const {locks,cut,released,permits,barricades}=s.kitWorld;
+  const range=s.rules.flashRange+2;
+  const rangeToRoom=id=>{
+    const room=ROOMS.find(r=>r.id===id)?.rect;
+    if(!room||p.floor!=='L0')return Infinity;
+    return Math.hypot(Math.max(0,room.x1-p.x,p.x-room.x2),Math.max(0,room.z1-p.z,p.z-room.z2));
+  };
+  const nearby=(table,project=value=>value)=>Object.fromEntries(Object.entries(table)
+    .filter(([room])=>rangeToRoom(room)<=range).map(([room,value])=>[room,project(value)]));
+  const localQuadrants=new Set([-range,0,range].flatMap(dx=>[-range,0,range].map(dz=>quadrantAt(p.x+dx,p.z+dz))));
+  return {locks:nearby(locks,({due})=>({due})),released:nearby(released),permits:nearby(permits),
+    cut:p.floor==='L0'?Object.fromEntries(Object.entries(cut).filter(([id])=>localQuadrants.has(id))):{},
+    barricades:Object.fromEntries(Object.entries(barricades).filter(([,door])=>door.floor===p.floor&&distance(p,door)<=range)
+      .map(([id,{x,z,room}])=>[id,{x,z,room}]))};
+}
 export function view(s,p,options={}){
   const lobby=publicLobby(s,p);
   if(s.phase==='lobby')return {...lobby,preview:options.fast===true};
   const killer=s.rules.blackout&&s.players.find(player=>player.id===s.revealed);
   const reveal=killer?{blackout:true,revealed:s.revealed,killer:{id:killer.id,name:killer.name,character:killer.character}}:{};
-  if(s.phase==='loading')return {...lobby,...reveal,role:p.role,preview:options.fast===true};
+  if(s.phase==='loading')return v6(s)?{...lobby,blackout:true,preview:options.fast===true}:{...lobby,...reveal,role:p.role,preview:options.fast===true};
   if(s.phase==='finished')return {
     ...lobby,...reveal,role:p.role,endedAt:s.endedAt,began:s.startedAt,outcome:s.outcome,winner:s.winner,endReason:s.endReason,
     results:s.players.map(v=>({id:v.id,name:v.name,character:v.character,role:v.role,health:v.health,cause:v.cause})),
@@ -118,13 +136,13 @@ export function view(s,p,options={}){
   // Every live entity is explicitly projected for the requesting guest.
   const viewable=s.players.filter(entity=>entity!==p&&!FINISHED_STATES.includes(entity.health)&&visible(s,p,entity));
   const seen=new Set(viewable.map(v=>v.id));
-  const tracked=s.players.filter(other=>other.status?.TRACKED?.owner===p.id&&!FINISHED_STATES.includes(other.health)&&
-      other.floor===p.floor&&(!s.rules.blackout||seen.has(other.id)))
+  const tracked=s.players.filter(other=>Object.values(effectSources(other.status?.TRACKED)).some(effect=>effect.owner===p.id&&effect.until>s.now)&&!FINISHED_STATES.includes(other.health)&&
+      other.floor===p.floor&&(v6(s)||!s.rules.blackout||seen.has(other.id)))
     .map(other=>({id:other.id,x:Math.round(other.x),z:Math.round(other.z)}));
   const projectActor=v=>{
     const phase=(s.rules.blackout||s.outcome)&&v.id===s.revealed;
     return {id:v.id,character:v.character,...floorPosition(v),vx:v.vx,vz:v.vz,facing:v.facing,aim:v.aim,
-      health:v.health,flash:v.flash&&!v.status.BLINDED,action:presentedAction(s,v,false),attack:v.attack, revealed:Boolean(phase)};
+      health:v.kit?.fake?'DOWN':v.health,carried:!!v.kit?.carriedBy,flash:v.flash&&!v.status.BLINDED,action:presentedAction(s,v,false),attack:v.attack, revealed:Boolean(phase)};
   };
   const events=s.events.flatMap(e=>{
     if(e.t<s.now-2||p.floor!==e.where.floor||e.player===p.id&&e.type!=='prey')return [];
@@ -138,6 +156,7 @@ export function view(s,p,options={}){
       generator:clear&&e.generator?e.generator:undefined,
       surface:e.type==='step'&&clear?e.surface:undefined,pitch:e.type==='step'?e.pitch:undefined}];
   });
+  const kit=activeKitView(s,p),worldLocks=kit?projectWorldLocks(s,p):null;
   const deadline=s.rules.blackout?null:Math.min(s.startedAt+s.rules.natural,s.fullAt===null?Infinity:s.fullAt+s.rules.grace);
   const patient=s.rules.blackout&&afterhoursPatient(p);
   const chase=p.role==='Killer'&&p.chase;
@@ -148,12 +167,13 @@ export function view(s,p,options={}){
     ...reveal,
     ...(s.rules.blackout&&{
       quadrants:Object.fromEntries(Object.keys(GENERATORS).map(id=>[id,powered(s,id)])),
-      tunnel:s.tunnel,afterOpen:s.afterOpen,
+      tunnel:{...s.tunnel,...(s.kitWorld?.locks.tunnels&&{abilityLocked:true})},afterOpen:s.afterOpen,
     }),
     preview:options.fast===true,
     roster:s.players.map(v=>({id:v.id,character:v.character})),
     me:{
       id:p.id,character:p.character,role:p.role,...floorPosition(p),area:areaAt(p.floor,p.x,p.z),
+      ...(kit&&{kit:kit.kit,kitMarkers:kit.markers,kitStock:kit.charges,compound:kit.compound,crouch:kit.crouch,carrying:kit.carrying,carried:kit.carried,fakeDown:kit.fake,muffled:kit.muffled,kitSpeed:kit.speed,quiet:!!quiet(s,p)}),
       hp:p.hp,health:p.health,facing:p.facing,aim:p.aim,vx:p.vx,vz:p.vz,flash:p.flash&&!p.status.BLINDED,
       stamina:p.stamina,staminaMax:s.rules.stamina*(p.status.EXHAUSTED?.5:1),exhausted:p.exhausted,
       until:p.until,lastChance:p.lastChance,downCount:p.downs,
@@ -171,15 +191,19 @@ export function view(s,p,options={}){
       inventory:p.inventory.map(item=>item&&{...item,label:ITEMS[item.type]}),selected:p.selected,cooldowns:{...p.cooldowns},
       intelligence:p.intelligence,submitted:p.submitted,messages:p.messages,ability:ABILITIES[p.character]??null,
     },
-    actors:viewable.map(projectActor),tracked,beamPatches:s.rules.blackout?[]:anonymousPatches(s,p,seen),
+    ...(kit&&{
+      kitTargets:kit.targets,kitObjects:visibleKitObjects(s,p),
+      worldLocks,
+    }),
+    actors:[...viewable.map(projectActor),...visibleDecoys(s,p)],tracked,beamPatches:s.rules.blackout?[]:anonymousPatches(s,p,seen),
     generators:Object.fromEntries(Object.entries(s.generators).map(([id,v])=>[id,{
       progress:v.progress/s.rules.repair,online:powered(s,id),protected:protectedGenerator(s,id),sabotaged:v.sabotaged,
     }])),
     circuits:Object.fromEntries(Object.keys(CIRCUITS).map(id=>[id,circuit(s,id)])),
-    rooms:Object.fromEntries(Object.keys(CIRCUITS).map(id=>[id,roomOpen(s,id)])),
+    rooms:Object.fromEntries(Object.keys(CIRCUITS).map(id=>[id,roomOpen(kit?{...s,kitWorld:worldLocks}:s,id)])),
     exits:Object.fromEntries(Object.entries(s.exits).map(([id,v])=>[id,{eligible:exitReady(s,id),open:v.open,progress:exitReady(s,id)?v.progress/s.rules.extraction:0}])),
     gates:p.floor==='B1'?GATES.filter(g=>distance(g,p)<12&&lineClear(s,p,gateControl(p,g))).map(g=>({id:g.id,...s.gates[g.id],by:undefined})):[],
-    contacts:standing(p)?appContext(s,p):[],
+    contacts:standing(p)?[...(kit?.contacts??[]),...appContext(s,p)]:[],
     loot:STATIC_TARGETS.filter(t=>t.kind==='loot'&&visible(s,p,t)).map(t=>({id:t.id,burn:s.loot[t.id].burn,searched:s.loot[t.id].searched})),
     items:s.items.filter(item=>visible(s,p,item)).map(({id,type,x,z})=>({id,type,x,z})),
     notes:p.status.SILENCED?[]:s.notes.filter(n=>n.floor===p.floor&&distance(n,p)<1.65&&lineClear(s,p,n)).map(({id,text})=>({id,text})),

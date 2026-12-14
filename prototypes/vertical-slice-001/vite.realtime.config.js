@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import { createHash } from 'node:crypto';
-import { copyFile,mkdir,readdir,readFile,writeFile } from 'node:fs/promises';
+import { copyFile,mkdir,readdir,readFile,rename,rm,writeFile } from 'node:fs/promises';
 import { join,resolve,sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,7 +9,18 @@ const base=process.env.LOCKDOWN_APP_BASE||'/realtime/';
 const out=process.env.LOCKDOWN_APP_DIST?resolve(process.env.LOCKDOWN_APP_DIST):here('./dist-realtime');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 function gamePackage(){
-  return {name:'lockdown-game-package',apply:'build',async writeBundle(){
+  return {name:'lockdown-game-package',configureServer(server){
+    server.middlewares.use((request,response,next)=>{
+      if(request.url?.startsWith(base+'assets/rig-preview'))request.url=request.url.replace('/rig-preview','/samoxic');
+      next();
+    });
+  },async writeBundle(){
+    const assetsDir=join(out,'assets');
+    await rm(join(assetsDir,'roster'),{recursive:true,force:true});
+    const archives=join(assetsDir,'after-dark');
+    await Promise.all((await readdir(archives)).filter(name=>/^(portrait|detail|cast)-/.test(name))
+      .map(name=>rm(join(archives,name))));
+    for(const suffix of ['', '-lod1', '-lod2'])await rename(join(assetsDir,`samoxic${suffix}.glb`),join(assetsDir,`rig-preview${suffix}.glb`));
     const transcoder=join(out,'assets','basis');
     await mkdir(transcoder,{recursive:true});
     for(const file of ['basis_transcoder.js','basis_transcoder.wasm']){

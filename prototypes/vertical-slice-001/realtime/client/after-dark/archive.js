@@ -1,7 +1,7 @@
 import { categoryWeights, scenes } from './manifest.js';
 
 const mediaBase = import.meta.env?.BASE_URL ?? '/realtime/';
-export const mediaURL = path => mediaBase + 'assets/after-dark/' + path;
+export const mediaURL = path => mediaBase + 'assets/' + path;
 const imageTypes = new Set(['image', 'animated', 'video', 'sprite', 'procedural']);
 export const eligibleScenes = (list, quality) => list.filter(scene =>
   scene.enabled !== false && scene.id && imageTypes.has(scene.type) && (scene.type === 'procedural' || scene.src) &&
@@ -126,6 +126,7 @@ export function createArchive(root, changed) {
     const frame = document.createElement('div');
     frame.className = 'archive-frame';
     frame.dataset.category = scene.category;
+    if (scene.contain) frame.dataset.contain = 'true';
     frame.dataset.animation = limited() ? 'none' : scene.animation ?? 'none';
     frame.dataset.transition = limited() ? 'quiet' : scene.transition ?? 'dissolve';
     frame.dataset.effects = limited() ? '' : (scene.effects ?? []).join(' ');
