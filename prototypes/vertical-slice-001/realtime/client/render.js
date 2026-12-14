@@ -12,6 +12,7 @@ import { CAMERA_ELEVATION, CAMERA_MAGNIFICATION, CAMERA_COMPARISONS, cameraBound
 import { blackoutLighting } from './blackout-light.js';
 import { flashlightHaze, workshopArt, workshopDust, workshopSurface } from './workshop.js';
 import { cinematicGrade } from './grade.js';
+import { rosterClips, strikeMotion } from './roster-motion.js';
 
 const palettes={
   vault:[0x33403f,0x485758],control:[0x29383b,0x416566],high:[0x302528,0x6e303a],
@@ -52,7 +53,7 @@ function signAtlas(){
   return {signs,material:new T.MeshBasicMaterial({map:texture,side:T.DoubleSide})};
 }
 
-export async function renderer(element,{benchmark=false,initial={},onContextChange,createEngine,characterLod='lod2',flashBudget=1}={}){
+export async function renderer(element,{benchmark=false,initial={},onContextChange,createEngine,characterLod,flashBudget=1}={}){
   const portable=initial.preset==='low'||(!benchmark&&matchMedia('(pointer:coarse)').matches);
   const webgl=createEngine?await createEngine():new T.WebGLRenderer({antialias:!portable,powerPreference:portable?'default':'high-performance'});
   webgl.setClearColor(0x121719);
@@ -368,15 +369,17 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       const tint=rosterById.get(rec.character)?.tint??actorPalette[String(rec.id).length%actorPalette.length];
       installRig(a,character,library,'flashlight_mount',local,new T.Color(tint));
       avatar.set(rec.id,a);
-      const rig=rosterById.get(rec.character)?.variants[roleKey(rec.role??(rec.revealed?'Killer':'Survivor'))]?.rig;
-      const path=rig?.lods[characterLod]??rig?.lods.lod2??rig?.lods.high;
+      const rig=!benchmark&&rosterById.get(rec.character)?.variants[roleKey(rec.role??(rec.revealed?'Killer':'Survivor'))]?.rig;
+      const path=rig?.lods[characterLod??(portable?'lod2':'high')]??rig?.lods.high;
       if(path){
         if(!loadedRigs.has(path))loadedRigs.set(path,characterLoader.loadAsync(asset(path)).catch(()=>null));
         void loadedRigs.get(path).then(model=>{
           if(!model||avatar.get(rec.id)!==a)return;
-          const clips=new Map(model.animations.map(clip=>[clip.name,clip]));
-          if(!clips.has('idle'))return;
+          if(!['root','hips','head',rig.flashlightMount].every(name=>model.scene.getObjectByName(name)?.isBone))return;
+          const clips=rosterClips(model.scene,library);
+          for(const clip of model.animations)clips.set(clip.name,clip);
           installRig(a,model,clips,rig.flashlightMount??'flashlight_mount',local);
+          a.rigPath=path;
         });
       }
     }
@@ -646,16 +649,22 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       const speed=Math.hypot(rec.vx,rec.vz);
       const focus=rec.flash&&speed<.28?rec.aim??rec.facing:rec.facing;
       a.active=true;a.group.rotation.y+=angle(rec.attack?.yaw??focus,a.group.rotation.y)*(1-Math.exp(-15*dt));
-      const name=rec.health==='DOWN'||rec.fakeDown?'crawl':rec.attack?(a.clips.has(rec.attack.animation)?rec.attack.animation:'strike'):
-        rec.action?actionClip[rec.action.kind]??'idle':rec.flash?speed>.11?'flashlight_walk':'flashlight_hold':
+      const strike=rec.attack&&strikeMotion(rec.character,rec.attack.animation);
+      const motion=rec.leaping?'leap':rec.carried?'carried':rec.crouch?'crouch':rec.carrying?'carry':null;
+      const name=motion&&a.clips.has(motion)?motion:rec.health==='DOWN'||rec.fakeDown?'crawl':rec.attack?(a.clips.has(strike)?strike:'strike'):
+        rec.action?rec.action.motion??actionClip[rec.action.kind]??'idle':rec.flash?speed>.11?'flashlight_walk':'flashlight_hold':
         rec.health==='INJURED'?(speed>.11?'injured_walk':'injured_idle'):speed>2.82?'run':speed>.11?'walk':'idle';
+      a.group.position.y=a.rigPath?(name==='carried'?.52:name==='crouch'?-.15:name==='leap'?.16:0):0;
       if(a.clip!==name){
         const animation=a.mixer.clipAction(a.clips.get(name)??a.clips.get('idle'));
         if(a.action&&a.action!==animation)a.action.fadeOut(.16);
-        if(name==='strike')animation.setLoop(T.LoopOnce,1);
+        const oneShot=Boolean(rec.attack||name==='leap');
+        animation.setLoop(oneShot?T.LoopOnce:T.LoopRepeat,oneShot?1:Infinity);
+        animation.clampWhenFinished=oneShot;
         animation.reset().fadeIn(.16).play();a.action=animation;a.clip=name;
       }
-      a.action.timeScale=cap(name==='crawl'?speed/.62:name==='run'?speed/4:name==='walk'?speed/2.5:1,.25,1.4);
+      a.action.timeScale=rec.attack?a.action.getClip().duration/Math.max(.1,rec.attack.hitAt-rec.attack.at):
+        cap(name==='crawl'?speed/.62:name==='run'?speed/4:name==='walk'?speed/2.5:1,.25,1.4);
       a.mixer.update(dt);a.device.visible=rec.flash;
     }
     for(const [id,a] of avatar)if(!visible.has(id)){a.group.visible=false;a.active=false;}
@@ -789,7 +798,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       lastStats={calls:webgl.info.render.calls??webgl.info.render.drawCalls,triangles:webgl.info.render.triangles,textures:webgl.info.memory.textures,
         geometries:webgl.info.memory.geometries,programs:webgl.info.programs?.length,cost,actors:visible.size,effects,
         quality:options.preset,regions:activeRegions.length,activeLights:2+Number(stageLight.intensity>0)+Number(shopFixture.visible)+Number(flash.visible)+Number(patchLight.visible)+Number(fxLight.visible)+beamCount,
-        shadowPasses:flash.visible&&flash.castShadow?1:0,gradePasses,gradeBytes:grade.bytes,surfaces:options.surfaces,flashlights:Number(flash.visible)+beamCount,modelFile,textureTier,textureFallback,frameTime:elapsed,api,adapter,dpr:webgl.getPixelRatio(),
+        shadowPasses:flash.visible&&flash.castShadow?1:0,gradePasses,gradeBytes:grade.bytes,surfaces:options.surfaces,flashlights:Number(flash.visible)+beamCount,modelFile:avatar.get(me?.id)?.rigPath??modelFile,textureTier,textureFallback,frameTime:elapsed,api,adapter,dpr:webgl.getPixelRatio(),
         gpu:gpuTimer.value,...timing,width:webgl.domElement.width,height:webgl.domElement.height};
     }
     if(benchmark)return {...lastStats,sections};
@@ -909,6 +918,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
     diagnostics(active){detailed=benchmark||active;if(!detailed)gpuTimer.clear();},
     resetTiming(){lastRenderAt=0;reportAt=0;adaptiveAt=performance.now();meter.reset();},
     brightness(value){brightness=cap(Number(value)||1,.75,1.25);},
+    characterRig(id){return avatar.get(id)?.rigPath;},
     framing(value){if(CAMERA_COMPARISONS.includes(value)){magnification=value;project();}return magnification;},
     captureFrames(fps){return webgl.domElement.captureStream(fps);},
     screenPosition(at){
