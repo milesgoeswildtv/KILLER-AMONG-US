@@ -25,7 +25,7 @@ let token=sessionStorage.getItem(tokenKey),state=null,roster=[],predict=null,vie
 let account=null,lobbyAvailable=false,serviceConnected=false,joining=false,viewPromise;
 let submittedSkill=null;
 let queue=[],sending=false,failures=0,seq=0,clockOffset=0,noticeUntil=0;
-let predictionWorld,networkMs=null,graphicsLost=false,clientWorkMs=0;
+let predictionWorld,networkMs=null,graphicsState='loading',graphicsStarted=0,clientWorkMs=0;
 let lastHud=0,lastPhase=null,lastMatch=null,lastEvent=0,lastFoot=null,lastRoom=null,visiblePanel=null;
 let renderedLobby='',roleBannerTimeout,armedKit=null;
 const prefs={quality:'auto',brightness:1,side:false,touch:'auto',keyboard:'wasd',deadzone:.13,...readPreferences()};
@@ -34,6 +34,10 @@ function readPreferences(){
 }
 prefs.cinema={quality:'auto',animate:true,grain:true,effects:true,distortion:'subtle',motion:true,...prefs.cinema};
 prefs.quality=normalizePreset(prefs.quality);
+if(sessionStorage.getItem('lockdown-low-graphics-retry')){
+  sessionStorage.removeItem('lockdown-low-graphics-retry');
+  prefs.quality='low';
+}
 prefs.audio=audioOptions(prefs.audio);
 let framing=CAMERA_MAGNIFICATION;
 let graphics=graphicsOptions({preset:prefs.quality,...(prefs.quality==='custom'?prefs.custom:undefined)});
@@ -421,21 +425,42 @@ function toggleMetrics(){
   view?.diagnostics(!display.hidden);
 }
 enablePackagePreparation($('#prepare-files'),base,()=>state?.phase==='active',packageNote,()=>view?.prepare?.());
+const graphicsMessage=$('#graphics-message');
+const graphicsRetry=graphicsMessage.querySelector('button');
+graphicsRetry.onclick=()=>{
+  sessionStorage.setItem('lockdown-low-graphics-retry','1');
+  location.reload();
+};
+function showGraphicsStatus(){
+  const visible=state?.phase==='active'&&!!state.me?.inventory&&graphicsState!=='ready';
+  graphicsMessage.hidden=!visible;
+  if(!visible)return;
+  const delayed=graphicsStarted&&performance.now()-graphicsStarted>12000;
+  graphicsRetry.hidden=graphicsState==='loading'&&!delayed;
+  labelText(graphicsMessage.querySelector('p'),graphicsState==='lost'?'Graphics paused. Your match connection is still active.':
+    graphicsState==='failed'?'The 3D scene could not render. Retry here or open the game in Safari or Chrome.':
+      delayed?'The 3D scene is taking longer to load.':'Loading the 3D scene…');
+}
+function graphicsFailed(error){
+  graphicsState='failed';
+  input.clear();
+  console.error(error);
+  showGraphicsStatus();
+}
 function initView(){
-  if(viewPromise)return;
+  if(viewPromise||graphicsState==='failed')return;
+  graphicsState='loading';graphicsStarted=performance.now();
   viewPromise=import('./render.js').then(({renderer})=>renderer($('#world'),{initial:graphics,onContextChange:status=>{
-    graphicsLost=status==='lost';
+    graphicsState=status==='lost'?'lost':'loading';
+    if(graphicsState==='loading')graphicsStarted=performance.now();
     input.clear();clock.reset();
-    const message=$('#graphics-message');
-    message.hidden=!graphicsLost;
-    message.textContent=graphicsLost?'Graphics paused while the context recovers. Your match connection is still active.':'';
+    showGraphicsStatus();
   }})).then(result=>{
     view=result;view.settings(graphics);view.framing(framing);view.brightness(prefs.brightness);
     view.diagnostics(isDev&&!$('#metrics').hidden);clock.reset();
   }).catch(error=>{
     viewPromise=null;
-    console.error(error);
-    note('3D renderer could not start. WebGL 2 is required.');
+    graphicsFailed(error);
   });
 }
 function applyState(next,notice){
@@ -468,6 +493,7 @@ function applyState(next,notice){
   if(next.phase!=='active')renderLobby();
   scheduleDisplay(next.phase==='active');
   if(next.phase==='loading'||next.phase==='active'&&before?.phase!=='active')initView();
+  if(next.phase!==before?.phase)showGraphicsStatus();
   predictionWorld=next.phase==='active'&&next.generators?{
     rules:{radius:RULES.radius,repair:1,blackout:next.blackout},gates:Object.fromEntries(next.gates.map(g=>[g.id,g])),
     generators:Object.fromEntries(Object.entries(next.generators).map(([id,g])=>[id,{progress:g.online?1:0}])),
@@ -496,7 +522,7 @@ function applyState(next,notice){
 }
 function sampleInput(){
   const i=input.sample();
-  const enable=!graphicsLost&&!visiblePanel&&!document.hidden&&state?.phase==='active'&&!!state.me?.inventory;
+  const enable=graphicsState==='ready'&&!visiblePanel&&!document.hidden&&state?.phase==='active'&&!!state.me?.inventory;
   return {x:enable?Math.max(-1,Math.min(1,i.x)):0,z:enable?Math.max(-1,Math.min(1,i.y)):0,yaw:view?.yaw??.48,sprint:enable&&i.sprint,aim:enable?(view?.aim(input.aim,predict)??null):null};
 }
 async function sync(){
@@ -588,6 +614,7 @@ function renderSkill(){
 function renderGame(){
   const me=state?.me;if(!me||state.phase!=='active')return;
   $('#disconnect').hidden=failures<3;
+  if(graphicsState!=='ready')showGraphicsStatus();
   if(noticeUntil<time())hudStatus.textContent='';
   const t=wallClock()+clockOffset;
   const phase=$('#phase');
@@ -619,7 +646,8 @@ function renderGame(){
     state.outcome?'REVEALED KILLER':'PRIVATE · KILLER'):'SURVIVOR');
   labelText($('#area'),me.area);
   $('#room-goal').textContent=state.blackout?(me.afterhoursLocked?'AFTERHØURS sealed · external Øverride required':
-    state.contracted?'Escape A online':me.illuminated?'Quadrant powered':me.flash?'Restore quadrant power':'Use your flashlight · F / LIGHT'):
+    state.contracted?'Escape A online':me.illuminated?'Quadrant powered':me.flash?'Restore quadrant power':
+      $('#app').classList.contains('touch')?'Tap LIGHT to see ahead':'Press F to see ahead'):
     state.contracted?'Evacuate closed sectors':state.exits?.A.eligible?'Extraction available':'Restore power · investigate · survive';
   const profile=$('#portrait');
   const portraitKey=me.character+':'+me.role;
@@ -638,6 +666,7 @@ function renderGame(){
   }
   for(const control of document.querySelectorAll('[data-act="flash"]')){
     control.classList.toggle('on',me.flash);
+    control.classList.toggle('needed',state.blackout&&!me.illuminated&&!me.flash);
     control.setAttribute('aria-pressed',String(me.flash));
   }
   $('#ability').title=me.kit?.[0]?.label??'Role abilities';
@@ -718,10 +747,13 @@ function loop(ms){
   const predictedAt=performance.now();
   const elapsed=clock.next(ms,graphics.fps);
   let renderMs=0;
-  if(view&&state?.phase==='active'&&!document.hidden&&elapsed!==null){
+  if(view&&graphicsState!=='lost'&&graphicsState!=='failed'&&state?.phase==='active'&&!document.hidden&&elapsed!==null){
     const began=performance.now();
-    sampleMetrics=view.render(state,predict,Math.min(.12,elapsed/1000));
-    renderSkill();
+    try{
+      sampleMetrics=view.render(state,predict,Math.min(.12,elapsed/1000));
+      if(graphicsState==='loading'&&sampleMetrics.calls>0){graphicsState='ready';showGraphicsStatus();}
+      renderSkill();
+    }catch(error){graphicsFailed(error);}
     renderMs=performance.now()-began;
   }
   if(ms-lastHud>135){

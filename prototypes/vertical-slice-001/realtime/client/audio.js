@@ -113,7 +113,7 @@ export function makeAudio(initial){
   }
   function setStrip(nodes,level,at,fade=.18){
     smooth(nodes.input.gain,level*(at?.gain??1),fade);
-    smooth(nodes.filter.frequency,at?.cutoff??17000,fade);
+    smooth(nodes.filter.frequency,Math.min(at?.cutoff??17000,nodes.filter.frequency.maxValue),fade);
     const width=options.profile==='speakers'?.64:options.profile==='night'?.73:1;
     if(nodes.pan)smooth(nodes.pan.pan,(at?.pan??0)*width,fade);
   }
@@ -145,7 +145,7 @@ export function makeAudio(initial){
     Object.assign(voice,{source,priority,name});
     source.buffer=data;source.playbackRate.value=rate;
     voice.input.gain.value=level*(at?.gain??1);
-    voice.filter.frequency.value=at?.cutoff??17000;
+    voice.filter.frequency.value=Math.min(at?.cutoff??17000,voice.filter.frequency.maxValue);
     if(voice.pan)voice.pan.pan.value=(at?.pan??0)*(options.profile==='speakers'?.64:options.profile==='night'?.73:1);
     source.connect(voice.input);
     source.onended=()=>{if(voice.source===source){source.disconnect();voice.source=null;}};

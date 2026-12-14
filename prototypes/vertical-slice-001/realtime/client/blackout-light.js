@@ -41,11 +41,13 @@ export function blackoutLighting(enabled){
   function material(meshMaterial,config={}){
     if(!enabled)return;
     const fixture=meshMaterial.isMeshBasicMaterial;
-    const {bake,baked=0,floor=false,hero=false}=config;
+    const {bake,baked=0,floor=false,hero=false,beam=false}=config;
+    const reflectBeam=beam||Boolean(bake);
     signatures.set(meshMaterial,config);
     meshMaterial.onBeforeCompile=shader=>{
       Object.assign(shader.uniforms,{uBlackout:active,uSurface:surface,uQuarters:quarters,uDoors:rooms,uPowerTint:tint});
-      if(bake)Object.assign(shader.uniforms,{uShopBake:{value:bake},uSurfaceLamp:lamp,uLightReach:range});
+      if(bake)shader.uniforms.uShopBake={value:bake};
+      if(reflectBeam)Object.assign(shader.uniforms,{uSurfaceLamp:lamp,uLightReach:range});
       shader.vertexShader=`varying vec2 vSectorXZ; varying float vSectorY;\n`+shader.vertexShader.replace('#include <project_vertex>',`
         vec4 sectorPos = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
@@ -64,11 +66,11 @@ export function blackoutLighting(enabled){
         uniform vec4 uQuarters;
         uniform vec4 uDoors;
         uniform vec3 uPowerTint;
-        ${bake?`uniform sampler2D uShopBake;
-        uniform vec4 uSurfaceLamp;
+        ${bake?'uniform sampler2D uShopBake;':''}
+        ${reflectBeam?`uniform vec4 uSurfaceLamp;
         uniform float uLightReach[17];
         float floorBounce() {
-          if (uSurfaceLamp.w < .5 || uSurface < .5) return 0.;
+          if (uSurfaceLamp.w < .5) return 0.;
           vec2 gap = vSectorXZ - uSurfaceLamp.xy;
           float distanceToLamp = length(gap);
           float delta = atan(gap.x,gap.y) - uSurfaceLamp.z;
@@ -110,18 +112,18 @@ export function blackoutLighting(enabled){
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         if (uBlackout > 0.5) {
           float power = sectorLight(vSectorXZ);
-          ${hero?'outgoingLight += diffuseColor.rgb * vec3(.081,.097,.103);':''}
+          ${hero?'outgoingLight += vec3(.012,.014,.016) + diffuseColor.rgb * vec3(.18,.19,.20);':''}
           ${fixture?'outgoingLight *= 0.025 + power * 0.73;':bake?
       `float volume = texture2D(uShopBake, clamp((vSectorXZ-vec2(5.,42.5))/vec2(17.,11.),0.,1.)).r;
           outgoingLight += diffuseColor.rgb * mix(vec3(.70,.83,.88),uPowerTint,volume) *
-            power * (0.10 + volume * ${baked.toFixed(3)});
-          outgoingLight += diffuseColor.rgb * vec3(.61,.47,.28) * floorBounce();`:
+            power * (0.10 + volume * ${baked.toFixed(3)});`:
       'outgoingLight += diffuseColor.rgb * uPowerTint * power * 0.49;'}
+          ${reflectBeam?`outgoingLight += diffuseColor.rgb * ${bake?'vec3(.61,.47,.28)':'vec3(.68,.55,.37)'} * floorBounce();`:''}
         }
         #include <opaque_fragment>
       `);
     };
-    meshMaterial.customProgramCacheKey=()=>fixture?'blackout-fixture':`blackout-material:${Boolean(bake)}:${baked}:${floor}:${hero}`;
+    meshMaterial.customProgramCacheKey=()=>fixture?'blackout-fixture':`blackout-material:${Boolean(bake)}:${baked}:${floor}:${hero}:${beam}`;
   }
   function update(state,floor){
     active.value=state?.blackout?1:0;

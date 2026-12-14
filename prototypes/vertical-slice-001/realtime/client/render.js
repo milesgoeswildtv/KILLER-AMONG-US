@@ -53,7 +53,8 @@ function signAtlas(){
 }
 
 export async function renderer(element,{benchmark=false,initial={},onContextChange,createEngine,characterLod='lod2',flashBudget=1}={}){
-  const webgl=createEngine?await createEngine():new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+  const portable=initial.preset==='low'||(!benchmark&&matchMedia('(pointer:coarse)').matches);
+  const webgl=createEngine?await createEngine():new T.WebGLRenderer({antialias:!portable,powerPreference:portable?'default':'high-performance'});
   webgl.setClearColor(0x121719);
   webgl.outputColorSpace=T.SRGBColorSpace;
   webgl.toneMapping=T.ACESFilmicToneMapping;webgl.toneMappingExposure=1.12;
@@ -102,6 +103,7 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
   }]));
   for(const mat of [...Object.values(scheme).filter(m=>!m.isMeshBasicMaterial),scheme.lamp,
     ...Object.values(roomPaint).flatMap(Object.values)])sectorLight.material(mat);
+  for(const mat of [scheme.floor,scheme.below,...Object.values(roomPaint).map(paint=>paint.floor)])sectorLight.material(mat,{beam:true});
   const chunk=regionIndex.chunk;
   function mesh(group,geometry,mat,x,y,z,w,h,d,yaw=0){
     const item=new T.Mesh(geometry,mat);
@@ -484,10 +486,10 @@ export async function renderer(element,{benchmark=false,initial={},onContextChan
       beamEnd.floor=lit.floor;beamEnd.x=flash.position.x+dx*.17;beamEnd.z=flash.position.z+dz*.17;
       if(lineClear(worldFor(s),lit,beamEnd)){flash.position.x=beamEnd.x;flash.position.z=beamEnd.z;}
     }
-    flash.target.position.set(flash.position.x+dx*8,flash.position.y-(s.blackout&&stage?3.15:s.blackout?1.05:2.6),flash.position.z+dz*8);
+    flash.target.position.set(flash.position.x+dx*8,flash.position.y-(s.blackout&&stage?3.15:2.6),flash.position.z+dz*8);
     flash.target.updateMatrixWorld();
     flash.castShadow=!!s.blackout||options.shadow!=='off';
-    if(gl&&stage&&s.blackout)sectorLight.lightSurface(lit,worldFor(s),at,yaw);
+    if(gl&&s.blackout)sectorLight.lightSurface(lit,worldFor(s),at,yaw);
     else sectorLight.lightSurface(null);
     if(stage&&s.blackout&&options.haze!=='off')haze.update(flash,lit,yaw,worldFor(s),at,options.haze);
     else haze.hide();

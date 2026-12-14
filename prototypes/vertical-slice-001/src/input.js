@@ -111,16 +111,9 @@ export function makeInput(dispatch) {
   },()=>{
     analog.sprint=false; sprint.classList.remove('on');
   });
-  document.addEventListener('pointerdown',e=>{
-    const button=e.target.closest('[data-act]');
-    if(button&&e.pointerType==='touch'){
-      e.preventDefault();
-      dispatch(button.dataset.act);
-    }
-  });
   document.addEventListener('click',e=>{
     const button=e.target.closest('[data-act]');
-    if(button&&e.pointerType!=='touch')dispatch(button.dataset.act);
+    if(button&&!button.disabled)dispatch(button.dataset.act);
   });
   document.addEventListener('contextmenu',e=>{if(e.target.closest('#app'))e.preventDefault();});
   document.addEventListener('gesturestart',e=>e.preventDefault(),{passive:false});
