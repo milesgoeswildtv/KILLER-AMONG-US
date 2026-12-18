@@ -9,6 +9,22 @@ const centers={
 };
 export function fixture(scenario,count=6){
   const now=5000;
+  if(scenario.startsWith('vault-')){
+    const mode=scenario.split('-')[1];
+    const powered=mode==='powered';
+    const actor=(id,character,x,z,aim,flash=false)=>({id,character,x,z,aim,flash,floor:'L0',
+      role:'Survivor',health:'HEALTHY',vx:0,vz:0,facing:aim});
+    const doorway=mode==='door';
+    const me=doorway?actor('viewer','disruptor',15.83,11,1.57,true):
+      actor('viewer','disruptor',11.95,8.10,2.76,mode==='beam');
+    const actors=powered?[actor('patrol','queenpin',11.78,6.86,1.12),
+      actor('repair','hellbunny',8.62,7.76,.58)]:[];
+    const snapshot={matchId:scenario,phase:'active',now,me,actors,blackout:true,lighting:powered?0:3,
+      quadrants:{NW:powered,NE:false,SW:false,SE:false},rooms:{},gates:[],
+      generators:{NW:{online:powered}},exits:{A:{open:false,eligible:true}},loot:[],items:[],traps:[],
+      beamPatches:[],contracted:false};
+    return ()=>snapshot;
+  }
   const floor=scenario==='underbelly'?'B1':'L0';
   const studio=scenario.startsWith('studio-');
   const state=studio?scenario.slice(7):scenario;

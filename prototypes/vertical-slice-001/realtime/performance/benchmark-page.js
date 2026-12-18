@@ -42,7 +42,7 @@ window.bench={
     do{
       await wait();
       current=view.render(state,null,1/30);
-    }while(performance.now()-start<2500||rosterModels&&current.actorRigs<4&&performance.now()-start<15000);
+    }while(performance.now()-start<2500||rosterModels&&current.actorRigs<Math.min(4,(state.me?1:0)+state.actors.length)&&performance.now()-start<15000);
     return current;
   },
   async recycle(count=3){
@@ -66,8 +66,9 @@ window.bench={
     return cycles;
   },
   async run(scenario,measureMs=2750,warmMs=3200){
-    const count=scenario==='empty'?0:Number(scenario.match(/^casino-(\d+)$/)?.[1]||6);
-    const sample=fixture(scenario,count);
+    const requested=scenario==='empty'?0:Number(scenario.match(/^casino-(\d+)$/)?.[1]||6);
+    const sample=fixture(scenario,requested);
+    const initial=sample(0),count=(initial.me?1:0)+initial.actors.length;
     const frames=[],cpu=[],gpu=[],pending=[],calls=[],triangles=[],regions=[],sections={},memory=[];
     const start=await wait();
     let previous=start,metrics,memoryAt=start;

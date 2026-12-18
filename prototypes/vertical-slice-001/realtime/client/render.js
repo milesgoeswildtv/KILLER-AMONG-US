@@ -16,6 +16,7 @@ import { rosterClips, strikeMotion } from './roster-motion.js';
 import { attackCue, kitMarkers } from './kit-visuals.js';
 import { headquartersFinishes } from './hq-finishes.js';
 import { casinoStudio } from './casino-studio.js';
+import { vaultStudio } from './vault-studio.js';
 
 const palettes={
   vault:[0x33403f,0x485758],control:[0x29383b,0x416566],high:[0x302528,0x6e303a],
@@ -120,6 +121,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   const finishes=headquartersFinishes({loader,scheme,section:chunk,piece,mesh,cube:unit,cylinder});
   const workshop=workshopArt({loader,sectorLight,regionIndex,mesh,webgl});
   const casino=artStudio?await casinoStudio(sectorLight):null;
+  const vault=gl?vaultStudio({loader,sectorLight,occlusion:finishes.occlusion}):null;
   if(casino){
     const floor=roomPaint.casino.floor;
     floor.color.setHex(0xb6a8a0);
@@ -131,7 +133,8 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   for(const [floor,data] of Object.entries(FLOORS)){
     for(const r of data.tiles){
       const x=(r.x1+r.x2)/2,z=(r.z1+r.z2)/2;
-      const paint=floor==='B1'?scheme.below:roomPaint[roomAt(floor,x,z)]?.floor??scheme.floor;
+      const room=roomAt(floor,x,z);
+      const paint=floor==='B1'?scheme.below:vault&&room==='vault'?vault.paint.floor:roomPaint[room]?.floor??scheme.floor;
       const ref=floor==='L0'&&workshopSurface(x,z);
       regionIndex.slab(chunk(floor,x,z),ref?workshop.paints[ref==='shop'?'floor':'link']:paint,r);
     }
@@ -142,14 +145,15 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       const parent=chunk(floor,x,z);
       const edge=new T.Group();edge.visible=false;parent.group.add(edge);
       const style=floor==='L0'&&workshopSurface(x,z);
-      const wallMat=style?workshop.paints[style==='shop'?'wall':'linkWall']:floor==='B1'?scheme.tunnelWall:scheme.wall;
+      const vaultWall=floor==='L0'&&vault?.containsWall(wall);
+      const wallMat=vaultWall?vault.paint.wall:style?workshop.paints[style==='shop'?'wall':'linkWall']:floor==='B1'?scheme.tunnelWall:scheme.wall;
       const panelMesh=mesh(edge,unit,wallMat,x,h/2,z,w-.002,h,d-.002);
       const trimMesh=mesh(edge,unit,scheme.trim,x,.34,z,w+.034,.08,d+.034);
-      const cladding=style?workshop.decorateWall(wall,edge,style):null;
+      const cladding=vaultWall?vault.wall(wall,parent.group):style?workshop.decorateWall(wall,edge,style):null;
       parent.walls.push({edge,cladding,meshes:[panelMesh,trimMesh],base:[wallMat,scheme.trim],alpha:1,parent,
         panel:[x,h/2,z,w-.002,h,d-.002,0],trim:[x,.34,z,w+.034,.08,d+.034,0],
         box:new T.Box3(new T.Vector3(x-w/2,0,z-d/2),new T.Vector3(x+w/2,h,z+d/2))});
-      if(!style&&length>1.4){
+      if(!vaultWall&&!style&&length>1.4){
         finishes.wall(floor,wall);
         const faceOffset=aligned?.13:0;
         piece(floor,floor==='B1'?scheme.metal:scheme.black,x,h-.35,z+faceOffset,aligned?length:.12,.075,aligned?.065:length,unit,true);
@@ -175,7 +179,8 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       const door=new T.Group();door.position.set(x,0,z);door.rotation.y=sideX?Math.PI*.5:0;
       parent.add(door);
       const jamb=room.id==='workshop'?workshop.paints.steel:scheme.trim;
-      if(casino&&room.id==='casino')casino.portal(door);
+      if(vault&&room.id==='vault')vault.portal(door);
+      else if(casino&&room.id==='casino')casino.portal(door);
       else {
         for(const edge of [-1,1]){
           mesh(door,unit,jamb,edge*1.03,1.45,0,.13,2.9,.24);
@@ -185,13 +190,20 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       }
       const plaque=mesh(door,signage.signs.get(room.id),signage.material,0,2.53,nearMin?-.135:.135,1,1,1);
       if(nearMin)plaque.rotation.y=Math.PI;
-      const plate=mesh(door,unit,scheme.black,0,1.19,0,1.94,2.37,.19);
+      let plate;
+      if(vault&&room.id==='vault'){
+        plate=new T.Group();
+        door.add(plate);
+        vault.panel(plate);
+      }else plate=mesh(door,unit,scheme.black,0,1.19,0,1.94,2.37,.19);
       plate.visible=false;plate.castShadow=true;staticDoors.push({id:room.id,plate});
     }
     locationProps.push({x:(b.x1+b.x2)/2,z:(b.z1+b.z2)/2,floor:'L0',color:palettes[room.id][1]});
   }
   workshop.floorDetails();
+  vault?.layout(chunk);
   for(const p of PROPS){
+    if(vault&&p.room==='vault'){vault.furniture(p,chunk('L0',p.x,p.z).group);continue;}
     if(p.room==='workshop'){workshop.furniture(p);continue;}
     if(casino&&p.room==='casino'){casino.furniture(p,chunk('L0',p.x,p.z).group);continue;}
     finishes.prop(p);
@@ -237,6 +249,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     let indicator=null;
     switch(t.kind){
       case 'repair':
+        if(vault&&t.id==='NW'){indicator=vault.generator(node);break;}
         if(t.id==='SW'){
           indicator=workshop.generator(node);
           casino?.generator(node);
@@ -251,6 +264,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
         regionIndex.piece(region,scheme.metal,cylinder,[t.x+.43,.5,t.z-.31,.24,1.12,.26,0],{shadow:false});
         break;
       case 'loot':
+        if(vault&&t.room==='vault'){indicator=vault.supplyCase(node);break;}
         if(t.room==='workshop'){
           indicator=workshop.supplyCase(node);
           break;
@@ -518,7 +532,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
         generators:Object.fromEntries(Object.entries(s.generators).map(([id,v])=>[id,{progress:v.online?1:0}])),
         rules:{repair:1,blackout:s.blackout},now:s.now,contracted:s.contracted,outcome:s.outcome,afterOpen:s.afterOpen,kitWorld:s.worldLocks};
       sight.opticsTopology=JSON.stringify([s.gates.map(g=>g.state),s.quadrants,s.rooms,s.contracted,s.outcome,s.afterOpen,
-        s.worldLocks?.cut,Object.keys(s.worldLocks?.barricades??{}).sort()]);
+        s.worldLocks?.cut,Object.keys(s.worldLocks?.locks??{}).sort(),Object.keys(s.worldLocks?.barricades??{}).sort()]);
     }
     return sight;
   }
@@ -600,10 +614,15 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   function updateAppearance(s){
     if(appearanceSnapshot===s)return;
     appearanceSnapshot=s;
-    for(const door of staticDoors)door.plate.visible=s?.rooms?.[door.id]===false;
+    for(const door of staticDoors)door.plate.visible=s?.rooms?.[door.id]===false||
+      (door.id==='vault'&&!!s?.worldLocks?.locks?.vault);
     const loot=new Map(s?.loot?.map(item=>[item.id,item]));
     for(const {t,indicator,node} of objectNodes){
-      if(t.kind==='repair')indicator.material=s?.generators?.[t.id]?.online?scheme.green:scheme.red;
+      if(t.kind==='repair'){
+        const online=s?.generators?.[t.id]?.online;
+        indicator.material=vault&&t.id==='NW'?(online?vault.poweredDisplay:vault.offlineDisplay):
+          (online?scheme.green:scheme.red);
+      }
       if(t.kind==='extract'){
         indicator.material=s?.exits?.[t.id]?.open?scheme.green:scheme.red;
         node.visible=t.id==='A'||s?.exits?.B?.eligible===true;
@@ -614,6 +633,11 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       }
       if(t.kind==='loot'){
         const box=loot.get(t.id);
+        if(vault&&t.room==='vault'){
+          indicator.rotation.x=box?.searched?-.72:0;
+          indicator.visible=!box?.burn;
+          continue;
+        }
         indicator.rotation.x=box?.searched?.48:0;
         indicator.material=box?.burn?scheme.black:t.room==='workshop'?workshop.paints.casePaint:scheme.trim;
       }
@@ -882,6 +906,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     options=graphicsOptions(next);
     scale=adjustment.reset(performance.now(),options.scale);
     workshop.settings(options);
+    vault?.settings(options);
     finishes.settings(options);
     for(const wall of fading){
       if(!wall.materials)continue;

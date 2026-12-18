@@ -54,7 +54,7 @@ export function blackoutLighting(enabled){
   function material(meshMaterial,config={}){
     if(!enabled)return;
     const fixture=meshMaterial.isMeshBasicMaterial;
-    const {bake,baked=0,floor=false,hero=false,beam=false}=config;
+    const {bake,baked=0,floor=false,hero=false,beam=false,vaultBake=false,switched=false,finishAttributes=false}=config;
     const reflectBeam=!fixture;
     signatures.set(meshMaterial,config);
     meshMaterial.onBeforeCompile=shader=>{
@@ -112,6 +112,13 @@ export function blackoutLighting(enabled){
           return quadrant * open * uSurface;
         }
       `+shader.fragmentShader;
+      if(finishAttributes){
+        shader.vertexShader='attribute vec2 vaultFinish; varying vec2 vVaultFinish;\n'+shader.vertexShader
+          .replace('#include <begin_vertex>','#include <begin_vertex>\nvVaultFinish = vaultFinish;');
+        shader.fragmentShader='varying vec2 vVaultFinish;\n'+shader.fragmentShader
+          .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor = min(1., roughnessFactor * vVaultFinish.x);')
+          .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor = vVaultFinish.y;');
+      }
       if(bake){
         shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`
           #include <lights_fragment_end>
@@ -131,7 +138,10 @@ export function blackoutLighting(enabled){
           float power = sectorLight(vSectorXZ);
           ${hero?'outgoingLight += vec3(.012,.014,.016) + diffuseColor.rgb * vec3(.18,.19,.20);':''}
           ${fixture?`float delay = fract(floor(vSectorXZ.x*.37)*.21 + floor(vSectorXZ.y*.31)*.13)*.38;
-          outgoingLight *= .025 + smoothstep(delay,1.,power)*.73;`:bake?
+          outgoingLight *= ${switched?'0.':'0.025'} + smoothstep(delay,1.,power)*.73;`:bake?
+      vaultBake?`vec2 supply = texture2D(uShopBake, clamp((vSectorXZ-vec2(5.,5.))/vec2(12.,10.),0.,1.)).rg;
+          outgoingLight += power * (diffuseColor.rgb * vec3(1.,.69,.43) * (0.15 + supply.r * ${baked.toFixed(3)})
+            ${floor?'+ vec3(.70,.33,.105) * supply.g * (.071 + diffuseColor.r * .15)':''});`:
       `float volume = texture2D(uShopBake, clamp((vSectorXZ-vec2(5.,42.5))/vec2(17.,11.),0.,1.)).r;
           outgoingLight += diffuseColor.rgb * mix(vec3(.70,.83,.88),uPowerTint,volume) *
             power * (0.10 + volume * ${baked.toFixed(3)});`:
@@ -143,7 +153,7 @@ export function blackoutLighting(enabled){
         #include <opaque_fragment>
       `);
     };
-    meshMaterial.customProgramCacheKey=()=>fixture?'blackout-fixture':`blackout-material:${Boolean(bake)}:${baked}:${floor}:${hero}:${beam}`;
+    meshMaterial.customProgramCacheKey=()=>fixture?'blackout-fixture:'+switched:`blackout-material:${Boolean(bake)}:${baked}:${floor}:${hero}:${beam}:${vaultBake}:${finishAttributes}`;
   }
   function update(state,floor,dt=0){
     active.value=state?.blackout?1:0;
