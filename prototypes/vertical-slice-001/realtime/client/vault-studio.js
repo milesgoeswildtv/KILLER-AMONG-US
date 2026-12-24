@@ -127,17 +127,18 @@ export async function vaultStudio({loader,sectorLight,occlusion}){
     return map;
   };
   const stone=texture('limestone',true),stoneNormal=texture('limestone-normal');
+  const marble=texture('counter-marble',true),marbleNormal=texture('counter-marble-normal');
   const steel=texture('gunmetal',true),steelNormal=texture('gunmetal-normal');
   const finishes=[];
-  function standard(color,roughness,metalness,map,normalMap,{floor=false,baked=1.55,vertexColors=false}={}){
-    const paint=new T.MeshStandardMaterial({color,roughness,metalness,map:map??null,normalMap:normalMap??null,vertexColors,normalScale:new T.Vector2(.46,.46)});
+  function standard(color,roughness,metalness,map,normalMap,{floor=false,baked=1.55,vertexColors=false,roughnessMap=null}={}){
+    const paint=new T.MeshStandardMaterial({color,roughness,metalness,map:map??null,normalMap:normalMap??null,roughnessMap,vertexColors,normalScale:new T.Vector2(.46,.46)});
     sectorLight.material(paint,{bake,baked,vaultBake:true,beam:true,floor,finishAttributes:vertexColors});
-    finishes.push({paint,roughness,normalMap});
+    finishes.push({paint,roughness,normalMap,roughnessMap});
     return paint;
   }
   const paint={
-    floor:standard(0xd7d2c8,.40,.03,stone,stoneNormal,{floor:true,baked:2.72}),
-    marble:standard(0xcdc3b1,.31,.03,stone,stoneNormal,{baked:2.70}),
+    floor:standard(0xd7d2c8,.57,.06,stone,stoneNormal,{floor:true,baked:2.72,roughnessMap:texture('limestone-rough')}),
+    marble:standard(0xe5dccb,.49,.07,marble,marbleNormal,{baked:2.69,roughnessMap:texture('counter-marble-rough')}),
     wall:standard(0xa4a6a0,.72,.06,steel,steelNormal),
     iron:standard(0x91877c,.61,.23,steel,steelNormal),
     cabinet:standard(0xb7a18b,.57,.35,steel,steelNormal),
@@ -173,6 +174,12 @@ export async function vaultStudio({loader,sectorLight,occlusion}){
     node.receiveShadow=true;
   });
   const fixture=new T.MeshBasicMaterial({color:0xffc074});
+  // The appraisal lamp has a small pool inside the Vault, clear of both portals.
+  // Low already represents it in the baked field. The dynamic pool is cosmetic.
+  const deskLamp=new T.PointLight(0xffc090,7,2.42,2);
+  deskLamp.position.set(-.50,1.305,-.17);
+  deskLamp.visible=false;
+  let dynamicDeskLamp=false;
   const display=new T.MeshBasicMaterial({color:0xa4bd7d});
   const offline=standard(0x5b4230,.71,.10);
   sectorLight.material(fixture,{switched:true});
@@ -365,6 +372,12 @@ export async function vaultStudio({loader,sectorLight,occlusion}){
     block(paint.rubber,x,y,z+d*.5,.167,.04,.032);
   }
 
+  function update(state,floor,x,z){
+    deskLamp.visible=dynamicDeskLamp&&floor==='L0'&&state?.quadrants?.NW===true
+      && Math.hypot(x-table.x,z-table.z)<6&&deskLamp.parent?.parent?.visible===true;
+    return Number(deskLamp.visible);
+  }
+
   function furniture(p,parent){
     const group=new T.Group();
     group.position.set(p.x,0,p.z);parent.add(group);
@@ -394,6 +407,17 @@ export async function vaultStudio({loader,sectorLight,occlusion}){
         block(paint.brass,x,.673,side*(d*.5-.006),.115,.029,.043);
       }
       lamp(model,-.50,1.018,-.17);
+      group.add(deskLamp);
+      // Flush brass inlay and small inset edges sit inside the existing slab.
+      for(const side of [-1,1]){
+        block(paint.brass,0,1.017,side*(d*.5-.063),w-.12,.005,.011);
+        block(paint.brass,side*(w*.5-.061),1.017,0,.011,.005,d-.12);
+        block(paint.iron,side*(w*.5-.047),.460,0,.040,.55,d-.12);
+      }
+      for(const side of [-1,1])for(const x of [-.60,-.20,.20,.60]){
+        block(paint.iron,x,.441,side*(d*.5-.005),.302,.011,.009);
+        block(paint.iron,x,.537,side*(d*.5-.005),.302,.011,.009);
+      }
       caseDetails(model,-.02,1.081,-.20,.34,.128,.24);
       caseDetails(model,.47,1.072,-.20,.388,.108,.28);
       part(paint.parchment,box,.43,1.026,.26,.35,.013,.21,{ry:.17});
@@ -486,16 +510,19 @@ export async function vaultStudio({loader,sectorLight,occlusion}){
 
   function settings(options){
     const low=options.surfaces==='low';
-    for(const {paint,roughness,normalMap} of finishes){
+    dynamicDeskLamp=options.surfaces==='high'||options.surfaces==='ultra';
+    for(const {paint,roughness,normalMap,roughnessMap} of finishes){
       const next=low?null:normalMap??null;
-      if(paint.normalMap!==next){
+      const nextRoughness=low?null:roughnessMap;
+      if(paint.normalMap!==next||paint.roughnessMap!==nextRoughness){
         paint.normalMap=next;
+        paint.roughnessMap=nextRoughness;
         paint.needsUpdate=true;
       }
       paint.roughness=Math.min(1,roughness+(options.reflections==='matte'?.16:options.reflections==='high'?-.05:0));
     }
   }
 
-  return {paint,containsWall,wall,portal,panel,generator,furniture,supplyCase,layout,settings,
+  return {paint,containsWall,wall,portal,panel,generator,furniture,supplyCase,layout,settings,update,
     poweredDisplay:display,offlineDisplay:offline};
 }

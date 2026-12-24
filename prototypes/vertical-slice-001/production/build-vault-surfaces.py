@@ -46,3 +46,19 @@ abrasion = noise(95, 26) * noise(16, 13)
 steel = rolling * 9 + grit * 9 + cloud * 8 + oxidation * 12 + abrasion * 8
 rgb(np.array([75, 70, 64]) + steel[..., None] + oxidation[..., None] * np.array([11, 4, -6]), "gunmetal")
 normal(rolling * .072 + grit * .062 + abrasion * .08, .94, "gunmetal-normal")
+
+# The appraisal counter uses a separate sealed, veined black marble slab.
+# Distinct ridge scales keep it identifiable beside the honed limestone.
+stone_warp = noise(6, 8) * .93 + noise(16, 13) * .22 + aggregate * .017
+seam = np.abs(np.sin(np.pi * (3*u + 2*v + stone_warp)))
+cross = np.abs(np.sin(np.pi * (7*u - 5*v + stone_warp * 1.28 + .42)))
+vein = np.exp(-seam*61) * (.65 + cloud*.28)
+vein += np.exp(-cross*86) * .22 * np.exp(-seam*7)
+stone_cloud = cloud*22 + aggregate*7 + grit*6 + np.exp(-seam*8)*8
+rgb(np.array([34, 34, 32]) + stone_cloud[..., None]
+    + vein[..., None]*np.array([152, 123, 93]), "counter-marble")
+normal(aggregate*.098 + grit*.046 + vein*.033, 1.36, "counter-marble-normal")
+rgb(255*(.58 + cloud*.20 + grit*.075 - vein*.16), "counter-marble-rough")
+# Floor wear reads through specular response, even under a single flashlight.
+tread = .77 + noise(9, 13)*.19 + aggregate*.13 + grit*.075
+rgb(255*np.clip(tread, .57, .97), "limestone-rough")

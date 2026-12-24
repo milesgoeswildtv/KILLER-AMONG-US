@@ -442,7 +442,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       const load=async file=>{
         const gltf=await characterLoader.loadAsync(asset(file));
         if(!['root','hips','head',rig.flashlightMount].every(name=>gltf.scene.getObjectByName(name)?.isBone))return null;
-        const clips=rosterClips(gltf.scene,library);
+        const clips=rosterClips(gltf.scene,library,studio?rec.character:null,role);
         for(const clip of gltf.animations)clips.set(clip.name,clip);
         return {gltf,clips,file};
       };
@@ -796,6 +796,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     stageLight.position.set(interior?x*.6+fixture.x*.4:x-.75,hall?2.15:3,interior?z*.6+fixture.z*.4:z-1.3);
     updateAppearance(s);
     shopFixture.visible=me?.floor==='L0'&&Boolean(workshopSurface(x,z))&&Boolean(s.quadrants?.SW)&&options.surfaces!=='low';
+    const vaultLights=vault?.update(s,currentFloor,x,z)??0;
     workshop.animate(s,dt);
     finishes.animate(s,start/1000);
     workshopMotes(s,me,start,options.haze);
@@ -897,7 +898,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       const timing=refresh?meter.summary():{fps:lastStats.fps,average:lastStats.average,low:lastStats.low,cpu:lastStats.cpu,history:lastStats.history};
       lastStats={calls:webgl.info.render.calls??webgl.info.render.drawCalls,triangles:webgl.info.render.triangles,textures:webgl.info.memory.textures,
         geometries:webgl.info.memory.geometries,programs:webgl.info.programs?.length,cost,actors:visible.size,actorRigs,poseUpdates,effects:effects+kitVisuals.count,
-        quality:options.preset,regions:activeRegions.length,activeLights:2+Number(stageLight.visible)+Number(shopFixture.visible)+Number(flash.visible)+Number(patchLight.visible)+Number(fxLight.visible)+beamCount+Math.min(kitLight,kitLights.length),
+        quality:options.preset,regions:activeRegions.length,activeLights:2+Number(stageLight.visible)+Number(shopFixture.visible)+Number(flash.visible)+Number(patchLight.visible)+Number(fxLight.visible)+vaultLights+beamCount+Math.min(kitLight,kitLights.length),
         shadowPasses,gradePasses,gradeBytes:grade.bytes,surfaces:options.surfaces,flashlights:Number(flash.visible||projectedBeam)+beamCount,modelFile:avatar.get(me?.id)?.rigPath??modelFile,textureTier,textureFallback,frameTime:elapsed,api,adapter,dpr:webgl.getPixelRatio(),
         gpu:gpuTimer.value,...timing,width:webgl.domElement.width,height:webgl.domElement.height};
     }

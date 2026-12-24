@@ -17,6 +17,8 @@ const server=makeServer({desktopRoot:build,rules});
 await new Promise((ready,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ready));
 const base='http://127.0.0.1:'+server.address().port+'/realtime/';
 const report={localRules:{repair:rules.repair,lootSearch:rules.lootSearch},checkpoints:[],browserErrors:[]};
+const heroPair=process.env.VAULT_HERO_PAIR==='1';
+const featured=new Set(['queenpin','hellbunny']);
 let browser,heartbeat,context;
 const later={timeout:60000};
 
@@ -82,22 +84,31 @@ async function frame(page,name){
   await page.screenshot({path:resolve(out,name+'.png'),timeout:60000});
 }
 
-try{
-  const host=await request('create',{});
-  const seats=[host,...await Promise.all(Array.from({length:5},()=>request('join',{code:host.state.code})))];
-  for(const [index,seat] of seats.entries()){
-    await sync(seat,{act:'choose',character:ROSTER[index].id});
-    await sync(seat,{act:'ready',ready:true});
+async function startMatch(){
+  for(let attempt=0;attempt<6;attempt++){
+    const host=await request('create',{});
+    const seats=[host,...await Promise.all(Array.from({length:5},()=>request('join',{code:host.state.code})))];
+    for(const [index,seat] of seats.entries()){
+      await sync(seat,{act:'choose',character:ROSTER[index].id});
+      await sync(seat,{act:'ready',ready:true});
+    }
+    await sync(host,{act:'start'});
+    await wait(3400);
+    await Promise.all(seats.map(seat=>sync(seat)));
+    if(!heroPair||seats.filter(seat=>featured.has(seat.state.me.character)&&seat.state.me.role==='Survivor').length===2)return seats;
   }
-  await sync(host,{act:'start'});
-  await wait(3400);
-  await Promise.all(seats.map(seat=>sync(seat)));
+  throw new Error('Could not obtain both featured Survivor roles in the test lobby.');
+}
+
+try{
+  const seats=await startMatch();
   const active=point(8.5,7.5);
-  const player=seats.filter(seat=>seat.state.me.role==='Survivor')
-    .sort((a,b)=>distance(a.state.me,active)-distance(b.state.me,active))[0];
+  const [player,partner]=seats.filter(seat=>seat.state.me.role==='Survivor'&&(!heroPair||featured.has(seat.state.me.character)))
+    .sort((a,b)=>distance(a.state.me,active)-distance(b.state.me,active));
+  let marching=null;
   report.seats=seats.length;
   report.character=player.state.me.character;
-  heartbeat=setInterval(()=>{for(const seat of seats)if(seat!==player)void sync(seat).catch(()=>{});},2000);
+  heartbeat=setInterval(()=>{for(const seat of seats)if(seat!==player&&seat!==marching)void sync(seat).catch(()=>{});},2000);
   // Validate both existing openings and the exact existing NW interaction anchor.
   console.log('Walking the Vault entrances on the server.');
   await walk(player,point(9,15.5));
@@ -105,11 +116,17 @@ try{
   await walk(player,point(18,11));
   await walk(player,point(16,11));
   await walk(player,active);
+  if(heroPair){
+    marching=partner;
+    await walk(partner,point(9.5,8));
+    marching=null;
+  }
 
   browser=await chromium.launch({executablePath:process.env.CHROMIUM??'/usr/bin/chromium',
     args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await open(player);
   const video=page.video();
+  await frame(page,'live-vault-blackout');
   await flashlight(page);
   await frame(page,'live-vault-flashlight');
 
@@ -123,6 +140,11 @@ try{
   const state=await page.evaluate(()=>realtime.state);
   assert.deepEqual(state.quadrants,{NW:true,NE:false,SW:false,SE:false});
   report.quadrants=state.quadrants;
+  if(heroPair){
+    await page.waitForFunction(character=>realtime.stats.actorRigs>=2&&realtime.state.actors.some(actor=>actor.character===character),
+      partner.state.me.character,later);
+    report.visiblePair=[player.state.me.character,partner.state.me.character];
+  }
   await frame(page,'live-vault-powered');
   const target=LOOT.find(item=>item.id==='loot:vault:1');
   assert.ok(distance(state.me,target)<rules.reach,'Search location reachable from repair position');

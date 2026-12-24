@@ -12,13 +12,16 @@ export function fixture(scenario,count=6){
   if(scenario.startsWith('vault-')){
     const mode=scenario.split('-')[1];
     const stress=mode==='six';
-    const powered=mode==='powered'||stress;
+    const hero=mode==='heropower'||mode==='herobeam';
+    const powered=mode==='powered'||mode==='heropower'||stress;
     const actor=(id,character,x,z,aim,flash=false)=>({id,character,x,z,aim,flash,floor:'L0',
       role:'Survivor',health:'HEALTHY',vx:0,vz:0,facing:aim});
     const doorway=mode==='door';
-    const me=doorway?actor('viewer','disruptor',15.83,11,1.57,true):
+    const me=hero?actor('viewer','queenpin',11.35,8.22,powered?.43:1.25,!powered):
+      doorway?actor('viewer','disruptor',15.83,11,1.57,true):
       actor('viewer','disruptor',11.95,8.10,2.76,mode==='beam'||stress);
-    const actors=powered?[actor('patrol','queenpin',11.78,6.86,1.12),
+    const actors=hero?[actor('partner','hellbunny',13.30,8.85,.58)]:
+      powered?[actor('patrol','queenpin',11.78,6.86,1.12),
       actor('repair','hellbunny',8.62,7.76,.58)]:[];
     if(stress){
       actors.push(actor('east','raven',13.05,8.89,.48),actor('west','toxicologist',9.60,7.15,.48),

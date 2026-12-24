@@ -1,4 +1,4 @@
-import {AnimationClip,Euler,Quaternion,QuaternionKeyframeTrack} from 'three';
+import {AnimationClip,Euler,Quaternion,QuaternionKeyframeTrack,Vector3} from 'three';
 
 const attacks={
   occultist:'ritualThrust',queenpin:'bladeSweep',hellbunny:'pawStrike',raven:'batonSwing',
@@ -32,8 +32,40 @@ const poses={
     forearm_R:[-.66,-1.23,-.16,-.41],forearm_L:[-.84,-.89,-.76,-.37]},
 };
 
-export function rosterClips(scene, shared){
+const survivorGestures={
+  queenpin:{left:-.22,right:.24,elbow:-.10},
+  hellbunny:{left:-.25,right:.20,elbow:-.15},
+};
+
+function refineSurvivorStance(scene,clips,style){
+  scene.updateMatrixWorld(true);
+  const roll=new Vector3(0,0,1),bend=new Vector3(1,0,0);
+  const delta=new Quaternion(),rotation=new Quaternion();
+  for(const name of ['idle','walk','flashlight_hold','flashlight_walk']){
+    const base=clips.get(name);
+    if(!base)continue;
+    const moving=name.endsWith('walk');
+    const flash=name.startsWith('flashlight');
+    const copy=base.clone();
+    const posture=[['upper_arm_L',roll,style.left],['upper_arm_R',roll,flash?.10:style.right],
+      ['forearm_L',bend,style.elbow],['forearm_R',bend,flash?-.07:style.elbow]];
+    for(const [joint,axis,angle] of posture){
+      const bone=scene.getObjectByName(joint),track=copy.tracks.find(t=>t.name===joint+'.quaternion');
+      if(!bone||!track)continue;
+      const localAxis=axis.clone().applyQuaternion(bone.getWorldQuaternion(rotation).invert());
+      delta.setFromAxisAngle(localAxis,angle*(moving?.77:1));
+      for(let offset=0;offset<track.values.length;offset+=4){
+        rotation.fromArray(track.values,offset).multiply(delta).normalize().toArray(track.values,offset);
+      }
+    }
+    clips.set(name,copy);
+  }
+}
+
+export function rosterClips(scene, shared, character, role){
   const clips=new Map(shared);
+  const style=role==='survivor'&&survivorGestures[character];
+  if(style)refineSurvivorStance(scene,clips,style);
   const angles=new Euler();
   for(const [name,bones] of Object.entries(poses)){
     const tracks=[];

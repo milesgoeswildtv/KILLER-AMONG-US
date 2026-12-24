@@ -169,7 +169,10 @@ export function blackoutLighting(enabled){
             power * (0.10 + volume * ${baked.toFixed(3)});`:
       'outgoingLight += diffuseColor.rgb * uPowerTint * power * 0.49;'}
           ${reflectBeam?`if (${beam||bake?'true':'uLampLevel > .5'}) {
-            outgoingLight += diffuseColor.rgb * vec3(.78,.66,.49) * beamFalloff() * mix(.66,1.75,uLampLevel);
+            float beamStrength = beamFalloff();
+            outgoingLight += diffuseColor.rgb * vec3(.78,.66,.49) * beamStrength * mix(.66,1.75,uLampLevel);
+            ${vaultBake&&floor?`outgoingLight += vec3(.89,.76,.51) * beamStrength * beamStrength *
+              (.14 + diffuseColor.r * .1) * (1. - roughnessFactor);`:''}
           }`:''}
         }
         #include <opaque_fragment>

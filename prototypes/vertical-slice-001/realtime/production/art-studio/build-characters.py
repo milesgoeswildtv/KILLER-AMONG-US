@@ -1,6 +1,6 @@
 """Reconstruct four reference variants on MPFB anatomy and the existing game armature."""
 from collections import defaultdict
-from math import sin, cos, pi, exp
+from math import atan2, sin, cos, pi, exp
 from pathlib import Path
 import sys
 import bpy
@@ -9,11 +9,16 @@ from mathutils import Vector
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 from studio import Surface, active, export, pbr, rgb, save_source, smoothstep
+from reference_survivors import reference_features, reference_tailoring
 
 PROJECT=HERE.parents[2]
 TEX,OUT,SOURCE=map(Path,sys.argv[sys.argv.index('--')+1:sys.argv.index('--')+4])
 ROLES=('queenpin-survivor','queenpin-killer','hellbunny-survivor','hellbunny-killer')
-only=sys.argv[sys.argv.index('--')+4:]
+requested=sys.argv[sys.argv.index('--')+4:]
+reference='--reference-survivors' in requested
+only=[value for value in requested if value!='--reference-survivors']
+if reference and (not only or any(not key.endswith('-survivor') for key in only)):
+    raise ValueError('Select the Survivor roles explicitly for --reference-survivors')
 bpy.ops.preferences.addon_enable(module='bl_ext.user_default.mpfb')
 from bl_ext.user_default.mpfb.services.humanservice import HumanService
 from bl_ext.user_default.mpfb.services.targetservice import TargetService
@@ -44,9 +49,11 @@ def convert_anatomy(queen,killer,rig):
     shape={
         'head/head-scale-horiz-decr':.24 if queen else .04,
         'nose/nose-scale-depth-incr':.18 if queen else .01,
-        'chin/chin-triangle':.10 if queen else .30,
-        'mouth/mouth-scale-horiz-incr':.08 if queen else .21,
+        'chin/chin-triangle':(.06 if queen else .39) if reference else (.10 if queen else .30),
+        'mouth/mouth-scale-horiz-incr':(.11 if queen else .26) if reference else (.08 if queen else .21),
         'head/head-scale-vert-incr':.12 if queen else .02,
+        **({'nose/nose-scale-horiz-decr':.16 if queen else .08,
+            'mouth/mouth-lowerlip-incr':.09 if queen else .20} if reference else {}),
     }
     for key,amount in shape.items():
         path=target_root/(key+'.target.gz')
@@ -106,6 +113,11 @@ def convert_anatomy(queen,killer,rig):
             weights['head']=1
         total=sum(w for _,w in mapped)
         position=sum((p*w for p,w in mapped),Vector())/total
+        if reference:
+            face=smoothstep(.040,.130,-position.y)*smoothstep(1.54,1.619,position.z)
+            mask=face*(1-smoothstep(1.651,1.790,position.z))
+            position.z+=mask*(.029 if queen else .037)
+            position.x*=1+mask*(.029 if queen else -.024)
         if abs(position.x)<.19 and 1.25<position.z<1.585:
             # Bring the torso beneath the sewn neckline without moving head or arm anatomy.
             blend=smoothstep(1.25,1.39,position.z)*(1-smoothstep(1.47,1.585,position.z))
@@ -122,9 +134,9 @@ def convert_anatomy(queen,killer,rig):
             continue
         eyes[key]=sum(points,Vector())/len(points)
     skin=Surface()
-    skin_mat=pbr('Complexion · baked color','bd8c77' if queen else 'ba8e7d',.62)
-    white=pbr('Sclera','d7c6bc',.29)
-    iris=pbr('Iris','3c2829' if queen else '51332b',.32)
+    skin_mat=pbr('Complexion · baked color','bd8c77' if queen else 'ba8e7d',.54 if reference else .62)
+    white=pbr('Sclera','d1b9a7' if reference else 'd7c6bc',.34 if reference else .29)
+    iris=pbr('Iris',('564439' if queen else '69493a') if reference else ('3c2829' if queen else '51332b'),.30)
     pupil=pbr('Pupil','151015',.22)
     glove=pbr('Glove leather','252129',.46,0,{'normal':TEX/'leather-normal.png'})
     uv=source.uv_layers.active.data
@@ -136,8 +148,10 @@ def convert_anatomy(queen,killer,rig):
             continue
         center=sum((fitted[i][0] for i in indices),Vector())/len(indices)
         tagged=tags.get(indices[0])
-        hand=abs(center.x)>.32 and center.z<1.16 and center.z>.78 and not (killer and not queen)
-        neckline=1.425<center.z<1.63 and abs(center.x)<.096
+        cutoff=.949 if reference else 1.16
+        hand=abs(center.x)>.32 and center.z<cutoff and center.z>.78 and not (killer and not queen)
+        neckline=(1.397<center.z<1.63 and abs(center.x)<.127 if reference else
+                  1.425<center.z<1.63 and abs(center.x)<.096)
         stomach=not queen and not killer and 1.0<center.z<1.17 and abs(center.x)<.18
         if tagged is None and not(hand or neckline or stomach or center.z>=1.58):
             continue
@@ -156,11 +170,27 @@ def convert_anatomy(queen,killer,rig):
             loop.append(links[key])
         skin.face(loop,material)
     skin_obj=skin.object('MPFB anatomy · fitted to FTHQ',rig)
+    if reference:
+        # Preserve smooth shading across UV seams and retain authored eye materials.
+        mesh=skin_obj.data
+        for poly in mesh.polygons:
+            poly.use_smooth=True
+        mesh.update()
+        seam_normals=defaultdict(Vector)
+        coords=[tuple(round(value,6) for value in v.co) for v in mesh.vertices]
+        for key,v in zip(coords,mesh.vertices):
+            if key not in seam_normals:
+                seam_normals[key]=Vector((0,0,0))
+            seam_normals[key]+=v.normal
+        mesh.normals_split_custom_set_from_vertices([tuple(seam_normals[key].normalized()) for key in coords])
     # The texture is baked from original complexion paints over the MPFB UVs.
-    atlas=bpy.data.images.new('Complexion evidence',width=512,height=512,alpha=False)
+    atlas_size=1024 if reference else 512
+    atlas=bpy.data.images.new('Complexion evidence',width=atlas_size,height=atlas_size,alpha=False)
     atlas.colorspace_settings.name='sRGB'
     paint=skin_obj.data.color_attributes.new(name='Complexion paint',type='FLOAT_COLOR',domain='POINT')
-    skin_tint=rgb('be8c76' if queen else 'be927f')
+    skin_tint=rgb(('c9957a' if queen else 'c99580') if reference else ('be8c76' if queen else 'be927f'))
+    eye_height=sum(v.z for v in eyes.values())/max(1,len(eyes))
+    ink=rgb('49342c')
     lip=rgb('74323f' if queen and killer else 'a16064')
     cheek=rgb('c47572')
     for index,co in color_data.items():
@@ -169,7 +199,22 @@ def convert_anatomy(queen,killer,rig):
         mouth=exp(-((z-1.653)/.0075)**2-(x/.028)**4)*front
         blush=exp(-((z-1.69)/.022)**2-((abs(x)-.049)/.028)**2)*front*.21
         eye=exp(-((z-1.725)/.009)**2-((abs(x)-.037)/.029)**2)*front*.20
-        hue=tuple((skin_tint[k]*(1-mouth*.64-blush)+lip[k]*mouth*.64+cheek[k]*blush)*(1-eye) for k in range(3))
+        if reference:
+            front=smoothstep(.068,.128,-y)*smoothstep(1.555,1.573,z)
+            mouth=exp(-((z-(eye_height-.063)-.0013*cos(x*87))/.0063)**2-(x/(.026 if queen else .029))**4)*front
+            blush=exp(-((z-(eye_height-.030))/.028)**2-((abs(x)-.049)/.031)**2)*front*.23
+            eye=exp(-((z-eye_height-.007)/.008)**2-((abs(x)-.034)/.024)**2)*front*.23
+        hue=tuple((skin_tint[k]*(1-mouth*.69-blush)+lip[k]*mouth*.69+cheek[k]*blush)*(1-eye) for k in range(3))
+        if reference:
+            skin_variation=.975+.052*exp(-((z-eye_height-.036)/.15)**2)+.014*sin(x*490+z*263)*cos(z*377-y*193)
+            hue=tuple(channel*skin_variation for channel in hue)
+            if queen and -.467<x<-.340 and .956<z<1.088:
+                t=(z-.956)/.132
+                angle=atan2(y+.011,x+.395)
+                petal=abs(sin(angle*3+sin(t*16)*.76)+.51*cos(t*24))
+                band=smoothstep(.00,.16,t)*(1-smoothstep(.86,1.,t))
+                coverage=band*(1-smoothstep(.08,.43,petal))*.56
+                hue=tuple(channel*(1-coverage)+ink[k]*coverage for k,channel in enumerate(hue))
         paint.data[index].color=(*hue,1)
     active(skin_obj)
     orig_slots=[p.material_index for p in skin_obj.data.polygons]
@@ -204,13 +249,23 @@ def costume(queen,killer,rig,detail):
     outer=cloth('Plush shell' if plush else 'Cut jacket', 'rose-plush' if plush else 'black-leather' if killer else 'tailored', .92 if plush else .50,'plush' if plush else 'leather' if killer else 'cloth')
     inner=cloth('Ivory stomach lining' if plush else 'Ivory jersey','ivory-plush' if plush else 'ivory-knit',.91,'plush' if plush else 'cloth')
     bottom=cloth('Tailored trouser' if queen else 'Cargo denim','tailored' if queen else 'charcoal-denim',.70)
+    if reference:
+        swatch='champagne-cowl' if queen else 'ribbed-ivory'
+        inner=pbr('Draped silk cowl' if queen else 'Ribbed ivory crop','d9c5af',.39 if queen else .77,0,
+                  {'color':TEX/(swatch+'.jpg'),'roughness':TEX/(swatch+'-rough.png')})
+        if not queen:
+            bottom=pbr('Faded cargo denim','544944',.76,0,{
+                'color':TEX/'charcoal-worn-denim.jpg','roughness':TEX/'charcoal-worn-denim-rough.png',
+                'normal':TEX/'cloth-normal.png'})
+            outer=cloth('Washed black bomber','black-leather',.69,'cloth')
     dark=cloth('Boot / hardware binding','black-leather',.51,'leather')
     blush=cloth('Contrast piping','rose-plush',.83,'cloth')
     satin=cloth('Wine lining','oxblood-satin',.43)
     mesh=cloth('Stocking knit','fishnet',.78)
     brass=pbr('Warm metal fasteners','a78960',.38,.65)
     metal=pbr('Costume blade finish','899299',.31,.73)
-    sole=pbr('Sole rubber','53464a',.91)
+    sole=pbr('Sole rubber','b9a38e' if reference and not queen else '53464a',.91)
+    toe_rubber=pbr('Ivory toe bumper','c7b6a0',.61) if reference and not queen else None
     blush_band=pbr('Pink knit tape','8c5269',.89)
     s=Surface()
     def main_bone(z):
@@ -225,6 +280,11 @@ def costume(queen,killer,rig,detail):
             if sector!=(-1,1):
                 theta=sector[0]+u*(sector[1]-sector[0])
             folds=1+flutes*(.62*sin(theta*7+z*38)+.37*cos(theta*13-z*33))
+            if reference and mat==inner:
+                # Scoop and cowl necklines curve down over the front instead of closing at the throat.
+                face=max(0,cos(theta))
+                z-=v**3 * (.138 if queen else .103)*face**2
+                ry+=(.008*sin(theta*3+v*20)+.004*sin(v*31))*(face**1.8) if queen else .003*sin(v*25)*face
             return ((rx*sin(theta)*folds,-ry*cos(theta)*folds+depth,z),(u*1.6,v*1.7),main_bone(z))
         return s.loft(rows,mat,round(32*detail),shape,closed and front==0 and sector==(-1,1))
     def limb(rows,mat,side,arm=False,flutes=0):
@@ -274,7 +334,7 @@ def costume(queen,killer,rig,detail):
             arm=[(.93,.405,.0,.069,.064),(.99,.402,0,.085,.083),(1.06,.382,.003,.105,.098),
                  (1.13,.365,0,.096,.093),(1.23,.324,-.004,.097,.093),(1.36,.277,-.006,.094,.091),(1.46,.23,-.007,.089,.082)]
         elif queen:
-            wrist=.925 if killer else .951
+            wrist=1.048 if reference else (.925 if killer else .951)
             arm=[(wrist,.401,-.018,.042,.049),(1.105,.375,-.009,.051,.053),
                  (1.173,.355,.004,.056,.060),(1.235,.328,.003,.069,.063),
                  (1.36,.277,-.004,.078,.070),(1.445,.226,-.003,.077,.080),(1.49,.188,.002,.061,.068)]
@@ -282,7 +342,10 @@ def costume(queen,killer,rig,detail):
             arm=[(.935,.403,-.007,.057,.058),(1.015,.389,0,.082,.069),(1.115,.365,.006,.091,.078),
                  (1.235,.328,.004,.091,.092),(1.36,.277,0,.105,.093),(1.445,.237,0,.094,.086),
                  (1.492,.183,0,.074,.080)]
-        limb(arm,outer,side,True,.074 if not plush else .11)
+        if reference:
+            arm=list(arm)
+            arm[0]=(arm[0][0],(.375 if queen else .403),arm[0][2],arm[0][3]*1.12,arm[0][4]*1.13)
+        limb(arm,outer,side,True,.102 if reference and not queen else .074 if not plush else .11)
         z,x,y,rx,ry=arm[0]
         limb([(z-.018,x,y,rx*.96,ry*.94),(z+.028,x,y,rx*1.08,ry*1.04)],
              (inner if plush or queen and not killer else blush_band),side,True,.03)
@@ -300,6 +363,8 @@ def costume(queen,killer,rig,detail):
             legs=[(.10,.116,-.02,.097,.079),(.17,.120,.001,.101,.103),(.25,.124,.002,.110,.10),
                   (.42,.121,.012,.104,.107),(.53,.119,-.02,.098,.108),(.68,.111,-.008,.112,.104),
                   (.85,.105,-.006,.119,.118),(.99,.104,-.009,.108,.112)]
+        if reference:
+            legs=[(z,x,y,rx*(1.10 if queen else 1.07),ry*1.04) for z,x,y,rx,ry in legs]
         limb(legs,outer if plush else mesh if queen and killer else bottom,side,False,.093 if plush or not queen else .042)
         if queen and killer:
             limb([(.085,.116,-.001,.065,.076),(.15,.115,.005,.07,.079),(.33,.113,.010,.075,.084),
@@ -315,12 +380,20 @@ def costume(queen,killer,rig,detail):
         def shoe(row,u,v):
             z,length,width=row
             angle=u*pi*2
-            co=(side*.118+width*sin(angle),-.065-length*cos(angle),z+.016*sin(angle)*cos(angle))
+            toe=max(0,cos(angle))
+            pointed=.022*toe**6 if reference and queen else 0
+            co=(side*.118+width*sin(angle),-.065-length*cos(angle)-pointed,z+.016*sin(angle)*cos(angle))
             w={f'foot_{sx}':1-smoothstep(.08,.34,v)*.20,f'toe_{sx}':smoothstep(.08,.34,v)*.20}
             return co,(u,v),w
         sneaker=plush or not queen
         s.loft([(.011,.128,.064),(.027,.136,.067),(.050,.132,.067)],sole,round(20*detail),shoe)
         s.loft([(.047,.127,.065),(.078,.125,.065),(.114,.104,.059),(.146,.081,.048)],blush if sneaker else dark,round(20*detail),shoe)
+        if reference and not queen:
+            def cap_form(row,u,v):
+                co,uv,weight=shoe(row,.5+(u-.5)*.27+.5,v)
+                return co,uv,weight
+            s.loft([(.046,.133,.067),(.063,.132,.067),(.080,.125,.063)],toe_rubber,
+                   round(14*detail),cap_form,False)
         if sneaker:
             for index in range(4):
                 depth=-.108-index*.014
@@ -481,10 +554,13 @@ for key in only or ROLES:
     anatomy,eyes=convert_anatomy(queen,killer,rig)
     for quality,suffix in [(1,''),(.67,'-mobile')]:
         outfit=costume(queen,killer,rig,quality)
-        features=hair_and_face(queen,killer,rig,eyes,quality)
-        export(OUT/(key+suffix+'.glb'),[rig,anatomy,outfit,features])
+        features=reference_features(queen,rig,anatomy,eyes,quality,TEX) if reference else hair_and_face(queen,killer,rig,eyes,quality)
+        details=[reference_tailoring(queen,rig,TEX,quality)] if reference else []
+        export(OUT/(key+suffix+'.glb'),[rig,anatomy,outfit,features,*details])
         if not suffix:
             # Preserve the editable reference rig's actions and the baked texture.
             save_source(SOURCE/(key+'.blend'))
+        for obj in details:
+            bpy.data.objects.remove(obj,do_unlink=True)
         bpy.data.objects.remove(outfit,do_unlink=True)
         bpy.data.objects.remove(features,do_unlink=True)
