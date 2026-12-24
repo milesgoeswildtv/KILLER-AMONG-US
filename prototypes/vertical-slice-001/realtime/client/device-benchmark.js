@@ -1,4 +1,4 @@
-import { graphicsOptions, renderClock } from './graphics.js';
+import { graphicsOptions, PLAYABLE_30, playable30, renderClock } from './graphics.js';
 import { fixture } from '../performance/frame-fixtures.js';
 import './device-benchmark.css';
 
@@ -15,11 +15,12 @@ const vaultOnly = new URLSearchParams(location.search).get('scene') === 'vault';
 const stages = vaultOnly ? [
   ['vault-powered', 'Vault · NW powered'],
   ['vault-beam', 'Vault · BLACKØUT with flashlight'],
+  ['vault-six', 'Vault · six moving characters'],
 ] : headquartersStages;
 if (vaultOnly) {
-  $('description').textContent = 'Keep this screen visible. The test measures the Vault with NW power and during BLACKØUT.';
-  $('short').textContent = 'Quick · about 25 sec';
-  $('extended').textContent = 'Stability · about 2 min';
+  $('description').textContent = 'Keep this screen visible. The test measures NW power, BLACKØUT, and six moving characters in the Vault.';
+  $('short').textContent = 'Quick · about 35 sec';
+  $('extended').textContent = 'Stability · about 2.5 min';
 }
 let renderer, report, running = false, cancelled = false;
 
@@ -47,10 +48,11 @@ function showResults() {
   out.replaceChildren();
   if (!report?.stages.length) return;
   const table = document.createElement('table');
-  table.append(row('th', ['Scene', 'FPS', 'Median', 'p95']));
+  table.append(row('th', ['Scene', 'FPS', 'p95', 'p99', '30 FPS target']));
   for (const scene of report.stages) {
     const fmt = (n, units = '') => Number.isFinite(n) ? n.toFixed(1)+units : '—';
-    table.append(row('td', [scene.label, fmt(scene.fps), fmt(scene.medianMs, ' ms'), fmt(scene.p95Ms, ' ms')]));
+    const outcome=scene.met30===null?'Incomplete':scene.met30?'Met':'Missed';
+    table.append(row('td', [scene.label, fmt(scene.fps), fmt(scene.p95Ms, ' ms'), fmt(scene.p99Ms, ' ms'), outcome]));
   }
   out.append(table);
 }
@@ -64,7 +66,8 @@ async function run(kind) {
   report = { date: new Date().toISOString(), workload: 'local graphics fixture', type: kind,
     browser: navigator.userAgent, platform: navigator.userAgentData?.platform ?? navigator.platform,
     browserDevicePixelRatio: devicePixelRatio, logicalCores: navigator.hardwareConcurrency ?? null,
-    deviceMemoryGB: navigator.deviceMemory ?? null, viewport: [innerWidth, innerHeight], settings, stages: [] };
+    deviceMemoryGB: navigator.deviceMemory ?? null, viewport: [innerWidth, innerHeight], settings,
+    target:PLAYABLE_30, stages: [] };
   $('quality').disabled = true;
   $('short').hidden = $('extended').hidden = $('export').hidden = true;
   $('stop').hidden = $('progress').hidden = false;
@@ -81,12 +84,14 @@ async function run(kind) {
     for (const [index, [id, label]] of stages.entries()) {
       if (cancelled) break;
       const state = fixture(id, 6);
+      const actors = state(0);
+      const requiredRigs = vaultOnly ? (actors.me ? 1 : 0) + actors.actors.length : 0;
       $('status').textContent = `${label} · ${index+1} of ${stages.length}`;
       clock.reset();
       renderer.resetTiming();
       const frames = [], resolutions = new Map();
       const started = performance.now();
-      let rendered, frame;
+      let rendered, frame, measuredFrom;
       do {
         frame = await new Promise(resolve => requestAnimationFrame(resolve));
         const elapsed = clock.next(frame, settings.fps);
@@ -94,20 +99,26 @@ async function run(kind) {
         const age = frame-started;
         const snapshot = state(age/1000);
         rendered = renderer.render(snapshot, null, Math.min(.12, elapsed/1000), Math.min(.5, elapsed/1000));
-        if (age>warmup && elapsed>0) {
+        if (measuredFrom!==undefined && elapsed>0) {
           frames.push(elapsed);
           const key = `${rendered.width}×${rendered.height}`;
           resolutions.set(key, (resolutions.get(key) ?? 0)+1);
         }
-        $('progress').value = (index + Math.min(1, age/(seconds*1000+warmup)))/stages.length;
-      } while (frame-started<seconds*1000+warmup && !cancelled);
-      report.stages.push({id,label,...metrics(frames),intervalsMs:frames,resolutions:Object.fromEntries(resolutions),
+        if (measuredFrom===undefined && age>=warmup && rendered.actorRigs>=requiredRigs) measuredFrom=frame;
+        const measuredMs = measuredFrom===undefined ? 0 : frame-measuredFrom;
+        $('progress').value = (index + Math.min(1, measuredMs/(seconds*1000)))/stages.length;
+      } while (!cancelled && (measuredFrom===undefined ? frame-started<15000 : frame-measuredFrom<seconds*1000));
+      const timing=metrics(frames);
+      const loaded=rendered?.actorRigs>=requiredRigs;
+      const met30=cancelled||!timing.samples||!loaded?null:playable30(timing);
+      report.stages.push({id,label,...timing,met30,intervalsMs:frames,resolutions:Object.fromEntries(resolutions),
         render:rendered && {width:rendered.width,height:rendered.height,dpr:rendered.dpr,lod:rendered.modelFile,
           riggedActors:rendered.actorRigs,draws:rendered.calls,triangles:rendered.triangles,lights:rendered.activeLights,
           effects:rendered.effects,api:rendered.api,adapter:rendered.adapter,programs:rendered.programs},
         estimatedResources:renderer.resourceBudget(),measuredJSHeapBytes:performance.memory?.usedJSHeapSize ?? null});
     }
     report.cancelled=cancelled;
+    report.met30=report.stages.length===stages.length&&report.stages.every(stage=>stage.met30===true);
     $('status').textContent=cancelled?'Stopped. Partial results are available.':'Benchmark complete. Download the report to share the results.';
   } catch (error) {
     report.error=String(error.message ?? error);

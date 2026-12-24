@@ -11,19 +11,36 @@ export function fixture(scenario,count=6){
   const now=5000;
   if(scenario.startsWith('vault-')){
     const mode=scenario.split('-')[1];
-    const powered=mode==='powered';
+    const stress=mode==='six';
+    const powered=mode==='powered'||stress;
     const actor=(id,character,x,z,aim,flash=false)=>({id,character,x,z,aim,flash,floor:'L0',
       role:'Survivor',health:'HEALTHY',vx:0,vz:0,facing:aim});
     const doorway=mode==='door';
     const me=doorway?actor('viewer','disruptor',15.83,11,1.57,true):
-      actor('viewer','disruptor',11.95,8.10,2.76,mode==='beam');
+      actor('viewer','disruptor',11.95,8.10,2.76,mode==='beam'||stress);
     const actors=powered?[actor('patrol','queenpin',11.78,6.86,1.12),
       actor('repair','hellbunny',8.62,7.76,.58)]:[];
+    if(stress){
+      actors.push(actor('east','raven',13.05,8.89,.48),actor('west','toxicologist',9.60,7.15,.48),
+        {...actor('south','occultist',11.38,10.31,.48),role:'Killer'});
+    }
     const snapshot={matchId:scenario,phase:'active',now,me,actors,blackout:true,lighting:powered?0:3,
       quadrants:{NW:powered,NE:false,SW:false,SE:false},rooms:{},gates:[],
       generators:{NW:{online:powered}},exits:{A:{open:false,eligible:true}},loot:[],items:[],traps:[],
       beamPatches:[],contracted:false};
-    return ()=>snapshot;
+    if(!stress)return ()=>snapshot;
+    const start=[me,...actors].map((rec,index)=>({rec,x:rec.x,z:rec.z,phase:index*.91}));
+    return tick=>{
+      snapshot.now=now+tick;
+      for(const {rec,x,z,phase} of start){
+        const angle=tick*1.8+phase;
+        rec.x=x+.38*Math.sin(angle);rec.z=z+.31*Math.cos(angle);
+        rec.vx=.684*Math.cos(angle);rec.vz=-.558*Math.sin(angle);
+        rec.facing=Math.atan2(rec.vx,rec.vz);
+      }
+      me.aim=2.76+.35*Math.sin(tick*.9);
+      return snapshot;
+    };
   }
   const floor=scenario==='underbelly'?'B1':'L0';
   const studio=scenario.startsWith('studio-');

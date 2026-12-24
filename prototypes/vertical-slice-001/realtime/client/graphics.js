@@ -67,3 +67,10 @@ export function renderClock(){
   }
   return {next,reset(){previous=undefined;target=0;}};
 }
+
+// Allow for display cadence and timestamp jitter around the nominal 33.3 ms frame.
+export const PLAYABLE_30={targetMs:1000/30,minFps:29.5,maxP95Ms:35,maxP99Ms:50};
+export function playable30({fps,p95Ms,p99Ms}){
+  return Number.isFinite(fps)&&Number.isFinite(p95Ms)&&Number.isFinite(p99Ms)&&
+    fps>=PLAYABLE_30.minFps&&p95Ms<=PLAYABLE_30.maxP95Ms&&p99Ms<=PLAYABLE_30.maxP99Ms;
+}
