@@ -151,9 +151,18 @@ export function blackoutLighting(enabled){
           ${fixture?`float delay = fract(floor(vSectorXZ.x*.37)*.21 + floor(vSectorXZ.y*.31)*.13)*.38;
           outgoingLight *= ${switched?'0.':'0.025'} + smoothstep(delay,1.,power)*.73;`:bake?
       vaultBake?`if (power > 0.) {
-          vec2 supply = texture2D(uShopBake, clamp((vSectorXZ-vec2(5.,5.))/vec2(12.,10.),0.,1.)).rg;
-          outgoingLight += power * (diffuseColor.rgb * vec3(1.,.69,.43) * (0.15 + supply.r * ${baked.toFixed(3)})
-            ${floor?'+ vec3(.70,.33,.105) * supply.g * (.071 + diffuseColor.r * .15)':''});
+          vec4 supply = texture2D(uShopBake, clamp((vSectorXZ-vec2(5.,5.))/vec2(12.,10.),0.,1.));
+          vec2 direction = supply.ba * 2. - 1.;
+          vec3 key = normalize(vec3(direction.x,.55,direction.y));
+          vec3 surfaceNormal = inverseTransformDirection(normal,viewMatrix);
+          vec3 halfVector = normalize(key + inverseTransformDirection(normalize(vViewPosition),viewMatrix));
+          float facing = max(0.,dot(surfaceNormal,key));
+          float glint = pow(max(0.,dot(surfaceNormal,halfVector)),mix(52.,5.,roughnessFactor));
+          vec3 metalTint = mix(vec3(.042), diffuseColor.rgb, metalnessFactor);
+          outgoingLight += power * (diffuseColor.rgb * vec3(1.,.75,.54)
+            * (.12 + supply.r * ${baked.toFixed(3)} * (.52 + .48 * facing))
+            + metalTint * vec3(1.,.74,.49) * supply.r * glint * (.20 + .55 * facing)
+            ${floor?'+ vec3(.70,.39,.19) * supply.g * (.056 + diffuseColor.r * .14)':''});
           }`:
       `float volume = texture2D(uShopBake, clamp((vSectorXZ-vec2(5.,42.5))/vec2(17.,11.),0.,1.)).r;
           outgoingLight += diffuseColor.rgb * mix(vec3(.70,.83,.88),uPowerTint,volume) *

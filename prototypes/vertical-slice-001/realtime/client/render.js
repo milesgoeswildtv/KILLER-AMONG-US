@@ -120,8 +120,10 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   }
   const finishes=headquartersFinishes({loader,scheme,section:chunk,piece,mesh,cube:unit,cylinder});
   const workshop=workshopArt({loader,sectorLight,regionIndex,mesh,webgl});
-  const casino=artStudio?await casinoStudio(sectorLight):null;
-  const vault=gl?vaultStudio({loader,sectorLight,occlusion:finishes.occlusion}):null;
+  const [casino,vault]=await Promise.all([
+    artStudio?casinoStudio(sectorLight):null,
+    gl?vaultStudio({loader,sectorLight,occlusion:finishes.occlusion}):null,
+  ]);
   if(casino){
     const floor=roomPaint.casino.floor;
     floor.color.setHex(0xb6a8a0);

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PROPS, ROOMS } from '../shared/world.js';
@@ -21,17 +22,22 @@ function bakeLights(){
   const width=96,height=80,bytes=new Uint8Array(width*height*4);
   for(let j=0;j<height;j++)for(let i=0;i<width;i++){
     const x=vault.x1+(i+.5)/width*(vault.x2-vault.x1),z=vault.z1+(j+.5)/height*(vault.z2-vault.z1);
-    let irradiance=0,reflection=0;
+    let irradiance=0,reflection=0,lightX=0,lightZ=0;
     for(const light of fixtures){
       const dx=x-light.x,dz=z-light.z;
-      irradiance+=light.level*Math.exp(-2.3*(dx*dx+dz*dz)/(light.r*light.r));
+      const weight=light.level*Math.exp(-2.3*(dx*dx+dz*dz)/(light.r*light.r));
+      irradiance+=weight;
+      lightX-=weight*dx/light.r;
+      lightZ-=weight*dz/light.r;
       const streakZ=dz-.34;
       reflection+=light.level*Math.exp(-8.3*dx*dx-1.55*streakZ*streakZ);
     }
     const offset=(j*width+i)*4;
     bytes[offset]=Math.min(255,Math.round(irradiance*239));
     bytes[offset+1]=Math.min(255,Math.round(reflection*231));
-    bytes[offset+3]=255;
+    const normalizer=Math.max(irradiance,.01);
+    bytes[offset+2]=Math.round(T.MathUtils.clamp(.5+.5*lightX/normalizer,0,1)*255);
+    bytes[offset+3]=Math.round(T.MathUtils.clamp(.5+.5*lightZ/normalizer,0,1)*255);
   }
   const texture=new T.DataTexture(bytes,width,height);
   texture.minFilter=texture.magFilter=T.LinearFilter;
@@ -111,7 +117,8 @@ function labels(){
   return texture;
 }
 
-export function vaultStudio({loader,sectorLight,occlusion}){
+export async function vaultStudio({loader,sectorLight,occlusion}){
+  const doorAsset=new GLTFLoader().loadAsync(asset('vault/depositary-door.glb')).catch(()=>null);
   const bake=bakeLights();
   const texture=(name,srgb=false)=>{
     const map=loader.load(asset('vault/'+name+'.webp'));
@@ -152,6 +159,19 @@ export function vaultStudio({loader,sectorLight,occlusion}){
   for(const key of ['iron','cabinet','face','steel'])paint[key].userData.batchMaterial=metalBatch;
   for(const key of ['brass','highlight','copper','rubber','liner','enamel','black','parchment','safety'])
     paint[key].userData.batchMaterial=solidBatch;
+  const heroDoor=await doorAsset;
+  const doorPaints=new Map([
+    ['DoorPatina',standard(0x909289,.49,.68,steel,steelNormal,{baked:1.52})],
+    ['DoorSteel',standard(0x9f9f93,.29,.75,steel,steelNormal,{baked:1.70})],
+    ['DoorBronze',standard(0x684c32,.44,.69,steel,steelNormal,{baked:1.86})],
+    ['DoorTrim',standard(0xb09268,.31,.72,steel,steelNormal,{baked:1.82})],
+    ['DoorSeal',paint.rubber],
+  ]);
+  if(heroDoor)heroDoor.scene.traverse(node=>{
+    if(!node.isMesh)return;
+    node.material=doorPaints.get(node.material.name)??paint.iron;
+    node.receiveShadow=true;
+  });
   const fixture=new T.MeshBasicMaterial({color:0xffc074});
   const display=new T.MeshBasicMaterial({color:0xa4bd7d});
   const offline=standard(0x5b4230,.71,.10);
@@ -246,7 +266,10 @@ export function vaultStudio({loader,sectorLight,occlusion}){
         block(fixture,x,2.415,.124,1.07,.026,.029);
       }
     }else if(north&&span>3){
-      bankDoor(model,-.40);
+      if(heroDoor){
+        heroDoor.scene.position.set(-.40,1.39,0);
+        group.add(heroDoor.scene);
+      }else bankDoor(model,-.40);
       part(paint.plaque,stamp,1.45,1.92,.040,1.02,.50,1);
       sconce(model,1.90,2.19,.018);
       block(paint.iron,-1.65,2.56,.073,1.39,.10,.16);
