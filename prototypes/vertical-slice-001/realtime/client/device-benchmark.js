@@ -3,7 +3,7 @@ import { fixture } from '../performance/frame-fixtures.js';
 import './device-benchmark.css';
 
 const $ = (id) => document.getElementById(id);
-const stages = [
+const headquartersStages = [
   ['casino-6', 'Casino · six characters'],
   ['blackout', 'BLACKØUT · flashlight'],
   ['abilities', 'Simultaneous abilities'],
@@ -11,6 +11,16 @@ const stages = [
   ['lockdown', 'LØCKDØWN'],
   ['headquarters', 'HQ traversal'],
 ];
+const vaultOnly = new URLSearchParams(location.search).get('scene') === 'vault';
+const stages = vaultOnly ? [
+  ['vault-powered', 'Vault · NW powered'],
+  ['vault-beam', 'Vault · BLACKØUT with flashlight'],
+] : headquartersStages;
+if (vaultOnly) {
+  $('description').textContent = 'Keep this screen visible. The test measures the Vault with NW power and during BLACKØUT.';
+  $('short').textContent = 'Quick · about 25 sec';
+  $('extended').textContent = 'Stability · about 2 min';
+}
 let renderer, report, running = false, cancelled = false;
 
 function metrics(intervals) {

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PROPS, ROOMS } from '../shared/world.js';
 import { asset } from '../../src/assets.js';
 
@@ -40,7 +40,9 @@ function bakeLights(){
 }
 
 const box=new T.BoxGeometry(1,1,1);
-const bevel=new RoundedBoxGeometry(1,1,1,1,.065);
+const rounded=new RoundedBoxGeometry(1,1,1,1,.065);
+const bevel=mergeVertices(rounded,1e-6);
+rounded.dispose();
 const pipe=new T.CylinderGeometry(.5,.5,1,16);
 const disk=new T.CylinderGeometry(.5,.5,1,44).rotateX(Math.PI*.5);
 const head=new T.CylinderGeometry(.5,.5,1,6).rotateX(Math.PI*.5);
@@ -60,7 +62,7 @@ function kit(group){
     item.rotation.set(rx,ry,rz);
     item.scale.set(w,h,d);
     item.updateMatrix();
-    const geometry=(shape.index?shape.toNonIndexed():shape.clone()).applyMatrix4(item.matrix);
+    const geometry=shape.clone().applyMatrix4(item.matrix);
     const batch=material.userData.batchMaterial??material;
     if(batch!==material){
       const count=geometry.getAttribute('position').count;

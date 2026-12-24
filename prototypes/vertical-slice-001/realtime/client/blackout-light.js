@@ -56,6 +56,8 @@ export function blackoutLighting(enabled){
     const fixture=meshMaterial.isMeshBasicMaterial;
     const {bake,baked=0,floor=false,hero=false,beam=false,vaultBake=false,switched=false,finishAttributes=false}=config;
     const reflectBeam=!fixture;
+    // Vault materials are only assigned to surfaces in the NW quadrant.
+    const powerAtSurface=vaultBake?'uQuarters.x * uSurface':'sectorLight(vSectorXZ)';
     signatures.set(meshMaterial,config);
     meshMaterial.onBeforeCompile=shader=>{
       Object.assign(shader.uniforms,{uBlackout:active,uSurface:surface,uQuarters:quarters,uDoors:rooms,uPowerTint:tint});
@@ -119,11 +121,20 @@ export function blackoutLighting(enabled){
           .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor = min(1., roughnessFactor * vVaultFinish.x);')
           .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor = vVaultFinish.y;');
       }
+      if(vaultBake){
+        // Three's direct-light loop can run the full BRDF for fragments outside a
+        // point or spot volume. These contributions are already zero.
+        const directLighting=T.ShaderChunk.lights_fragment_begin.replaceAll(
+          'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );',
+          'if (directLight.visible && dot(geometryNormal, directLight.direction) > 0.0) RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );',
+        );
+        shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',directLighting);
+      }
       if(bake){
         shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`
           #include <lights_fragment_end>
           if (uBlackout > .5) {
-            reflectedLight.indirectSpecular *= sectorLight(vSectorXZ);
+            reflectedLight.indirectSpecular *= ${powerAtSurface};
           }
         `);
       }
@@ -135,13 +146,15 @@ export function blackoutLighting(enabled){
       `);
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         if (uBlackout > 0.5) {
-          float power = sectorLight(vSectorXZ);
+          float power = ${powerAtSurface};
           ${hero?'outgoingLight += vec3(.012,.014,.016) + diffuseColor.rgb * vec3(.18,.19,.20);':''}
           ${fixture?`float delay = fract(floor(vSectorXZ.x*.37)*.21 + floor(vSectorXZ.y*.31)*.13)*.38;
           outgoingLight *= ${switched?'0.':'0.025'} + smoothstep(delay,1.,power)*.73;`:bake?
-      vaultBake?`vec2 supply = texture2D(uShopBake, clamp((vSectorXZ-vec2(5.,5.))/vec2(12.,10.),0.,1.)).rg;
+      vaultBake?`if (power > 0.) {
+          vec2 supply = texture2D(uShopBake, clamp((vSectorXZ-vec2(5.,5.))/vec2(12.,10.),0.,1.)).rg;
           outgoingLight += power * (diffuseColor.rgb * vec3(1.,.69,.43) * (0.15 + supply.r * ${baked.toFixed(3)})
-            ${floor?'+ vec3(.70,.33,.105) * supply.g * (.071 + diffuseColor.r * .15)':''});`:
+            ${floor?'+ vec3(.70,.33,.105) * supply.g * (.071 + diffuseColor.r * .15)':''});
+          }`:
       `float volume = texture2D(uShopBake, clamp((vSectorXZ-vec2(5.,42.5))/vec2(17.,11.),0.,1.)).r;
           outgoingLight += diffuseColor.rgb * mix(vec3(.70,.83,.88),uPowerTint,volume) *
             power * (0.10 + volume * ${baked.toFixed(3)});`:
