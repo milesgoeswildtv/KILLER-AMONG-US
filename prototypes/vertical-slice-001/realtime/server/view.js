@@ -75,7 +75,9 @@ function appContext(s,p){
       }
     }
   }
-  for(const item of s.items)push(item,{id:item.id,act:'pickup',label:`Pick up ${ITEMS[item.type]}`});
+  if(p.inventory.includes(null)){
+    for(const item of s.items)if(!item.survivorOnly||p.role==='Survivor')push(item,{id:item.id,act:'pickup',label:`Pick up ${ITEMS[item.type]}`});
+  }
   for(const t of s.traps)if(t.detected.has(p.id))push(t,{id:t.id,act:'disarm',label:'Disarm detected trap'});
   for(const teammate of s.players){
     if(teammate===p)continue;

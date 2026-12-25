@@ -1,7 +1,7 @@
 import { DEV_KIT } from './kit-tuning.js';
 
 export const RULES = Object.freeze({
-  seats:6, step:.04, inputTimeout:.32, reconnect:100, inventory:4,
+  seats:6, step:.04, inputTimeout:.32, reconnect:100, inventory:1,
   walk:2.5, sprint:4, injured:.75, crawl:.25, radius:.29,
   stamina:100, drain:20, refillDelay:1.5, refill:15, exhaustThreshold:12,
   survivorSpeed:1.1, killerSpeed:1.2,

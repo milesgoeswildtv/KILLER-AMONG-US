@@ -53,6 +53,48 @@ const button=(label,fn,disabled=false)=>{
 const node=(tag,text,className)=>{
   const el=document.createElement(tag);if(text)el.textContent=text;if(className)el.className=className;return el;
 };
+const itemDetails={
+  tiltJuice:'Refill stamina and end movement exhaustion.',
+  healthPack:'Restore 1 HP to yourself or an injured player in reach.',
+  flashlight:'Toggle your flashlight.',
+  lockpick:'Open a closed service gate through its nearby Lockpick interaction.',
+  walkie:'Send a message to other Walkie holders through the item panel.',
+  notepad:'Leave an anonymous note here through the item panel.',
+  antidote:'Remove ØVERDØSE and its linked exhaustion.',
+};
+const hudSlots=[
+  {label:'ITEM',activate:()=>dispatch('utility')},
+  {label:'ABILITY 1',id:'ability',activate:()=>state?.me?.kit?.length?kitPanel(1):dispatch('ability')},
+  {label:'ABILITY 2',activate:()=>kitPanel(2)},
+  {label:'PASSIVE',activate:control=>{
+    const skill=state?.me?.kit?.[0];
+    if(skill&&skill.target!=='passive')kitPanel(0);
+    else{
+      control.focus({preventScroll:true});
+      if(matchMedia('(hover: none)').matches)control.parentElement.toggleAttribute('data-tooltip');
+    }
+  }},
+].map(({label,id,activate},index)=>{
+  const entry=node('div',null,'hud-slot');
+  const control=button('',()=>activate(control));
+  if(id)control.id=id;
+  control.setAttribute('aria-label',label);
+  const name=node('span',null,'hud-slot-name');
+  control.append(node('span',label,'hud-slot-label'),name);
+  const tooltip=node('div',null,'hud-tooltip');
+  tooltip.id='loadout-tooltip-'+index;
+  tooltip.setAttribute('role','tooltip');
+  control.setAttribute('aria-describedby',tooltip.id);
+  const title=node('strong'), description=node('span'), cooldown=node('small');
+  tooltip.append(title,description,cooldown);
+  entry.append(control,tooltip);
+  $('#hud-loadout').append(entry);
+  return {entry,control,name,title,description,cooldown};
+});
+document.addEventListener('pointerdown',event=>{
+  const shown=$('#hud-loadout [data-tooltip]');
+  if(shown&&!shown.contains(event.target))shown.removeAttribute('data-tooltip');
+});
 const subject=id=>rosterById.get(id)??{name:'Unknown archetype',id};
 const labelText=(element,value)=>{if(element.textContent!==value)element.textContent=value;};
 const phaseTitle=node('strong'),phaseDetail=node('small');
@@ -219,13 +261,15 @@ function equipment(){
   const area=showPanel('Equipment & communication');
   const selected=me.inventory[me.selected];
   if(selected){
-    area.append(node('p',`Selected · ${selected.label}`));
-    area.append(button('Use selected item',()=>{send({act:'use'});closePanel();}));
-    area.append(button('Drop selected item',()=>{send({act:'drop'});closePanel();}));
+    area.append(node('p',selected.label),node('p',itemDetails[selected.type]));
+    if(['tiltJuice','healthPack','flashlight','antidote'].includes(selected.type)){
+      area.append(button('Use held item',()=>{send({act:'use'});closePanel();}));
+    }
+    area.append(button('Drop held item',()=>{send({act:'drop'});closePanel();}));
     for(const other of state.actors.filter(v=>distance(v,me)<1.85)){
       area.append(button(`Give item to ${subject(other.character).name}`,()=>{send({act:'transfer',target:other.id});closePanel();}));
     }
-  }
+  }else area.append(node('p','No item held.'));
   for(const c of state.contacts??[])area.append(button(c.label,()=>applyContact(c)));
   const allowed=!me.status.SILENCED;
   for(const [type,action,hint] of [['walkie','walkie','Send to Walkie holders'],['notepad','note','Leave an anonymous note here']]){
@@ -244,7 +288,7 @@ function killer(){
       (me.cooldowns.trap??0)>state.now||data.container&&!box));
   }
 }
-function kitPanel(){
+function kitPanel(focusedSlot){
   const me=state?.me;
   if(!me?.kit?.length)return;
   clearKitAim();
@@ -260,6 +304,7 @@ function kitPanel(){
   for(const skill of me.kit){
     const cooling=skill.until>state.now;
     const card=node('details',null,'kit-card');card.name='role-skill';
+    card.open=skill.slot===focusedSlot;
     const summary=node('summary',skill.label+(cooling?' · '+fmt(skill.until-state.now):''),'kit-skill');
     const controls=node('div',null,'kit-controls');
     card.append(summary,node('p',skill.text),controls);area.append(card);
@@ -320,7 +365,7 @@ function dispatch(action){
     return;
   }
   if(action==='killer'){killer();return;}
-  if(action.startsWith('slot')){send({act:'slot',slot:Number(action.at(-1))});return;}
+  if(action.startsWith('slot')){hudSlots[Number(action.at(-1))]?.control.click();return;}
   send({act:action});
 }
 const input=makeInput(dispatch);
@@ -604,7 +649,25 @@ function renderLobby(){
     card.classList.toggle('active',own?.character===person.id);
   }
 }
-let drawnInventory='',drawnGenerators='';
+let drawnGenerators='';
+function drawLoadout(me,at){
+  const item=me.inventory[me.selected];
+  const [passive,first,second]=me.kit??[];
+  const cards=[
+    {label:item?item.label+(item.uses>1?' ×'+item.uses:''):'Empty',
+      text:item?itemDetails[item.type]:'Pick up one item. Use, drop, or give it away to pick up another.'},
+    first,second,passive,
+  ];
+  for(const [index,slot] of hudSlots.entries()){
+    const card=cards[index], label=card?.label??'Unavailable';
+    const remaining=Math.max(0,(card?.until??0)-at);
+    labelText(slot.name,label);
+    labelText(slot.title,label);
+    labelText(slot.description,card?.text??'No ability assigned.');
+    labelText(slot.cooldown,remaining>0?'Cooldown · '+fmt(remaining):'');
+    slot.entry.classList.toggle('cooling',remaining>0);
+  }
+}
 const healthLabel=health=>health==='DOWN'?'DØWNED':health==='KNOCKED OUT'?'INCAPACITATED':health;
 function blackoutStatus(me,t){
   const paranoia=$('#paranoia'),chase=$('#chase'),tunnel=$('#tunnel-status');
@@ -680,16 +743,15 @@ function renderGame(){
   if(!rigStatus.hidden)labelText(rigStatus,view?.characterRig(me.id)?'Roster rig · review':'Development rig');
   const stamina=$('#stamina');stamina.hidden=me.stamina>=me.staminaMax-.5;stamina.style.width=Math.max(0,me.stamina/me.staminaMax*100)+'%';
   $('#killer').hidden=me.role!=='Killer';$('#touch-killer').hidden=me.role!=='Killer';
-  for(const id of ['#touch-attack','#basic-attack']){
-    $(id).hidden=me.role!=='Killer'||!state.blackout&&!state.outcome;
-    $(id).disabled=(me.cooldowns.attack??0)>state.now;
-  }
+  const touchAttack=$('#touch-attack');
+  touchAttack.hidden=me.role!=='Killer'||!state.blackout&&!state.outcome;
+  touchAttack.disabled=(me.cooldowns.attack??0)>state.now;
   for(const control of document.querySelectorAll('[data-act="flash"]')){
     control.classList.toggle('on',me.flash);
     control.classList.toggle('needed',state.blackout&&!me.illuminated&&!me.flash);
     control.setAttribute('aria-pressed',String(me.flash));
   }
-  $('#ability').title=me.kit?.[0]?.label??'Role abilities';
+  drawLoadout(me,t);
   if(state.generators){
     const stages=Object.entries(state.generators).map(([id,g])=>[id,g.online,g.online?100:Math.round(g.progress*100)]);
     const key=JSON.stringify(stages);
@@ -697,15 +759,6 @@ function renderGame(){
       drawnGenerators=key;
       $('#generators').replaceChildren(...stages.map(([id,on,value])=>node('span',id+(on?' ✓':value?' '+value+'%':''),on?'online':'')));
     }
-  }
-  const key=JSON.stringify([me.inventory,me.selected]);
-  if(key!==drawnInventory){
-    drawnInventory=key;
-    $('#inventory').replaceChildren(...me.inventory.map((item,index)=>{
-      const b=button('',()=>send({act:'slot',slot:index}));
-      b.append(node('small',String(index+1)),node('span',item?item.label+(item.uses>1?' ×'+item.uses:''):'Empty'));
-      if(index===me.selected)b.classList.add('active');return b;
-    }));
   }
   const ctx=state.contacts?.find(c=>!c.alternate);
   const tallies=$('#repair-tallies');
