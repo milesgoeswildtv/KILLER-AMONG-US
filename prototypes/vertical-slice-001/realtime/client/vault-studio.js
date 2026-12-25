@@ -117,7 +117,7 @@ function labels(){
   return texture;
 }
 
-export async function vaultStudio({loader,sectorLight,occlusion}){
+export async function vaultStudio({loader,sectorLight,occlusion,hq}){
   const doorAsset=new GLTFLoader().loadAsync(asset('vault/depositary-door.glb')).catch(()=>null);
   const bake=bakeLights();
   const texture=(name,srgb=false)=>{
@@ -157,6 +157,11 @@ export async function vaultStudio({loader,sectorLight,occlusion}){
   };
   const metalBatch=standard(0xffffff,1,1,steel,steelNormal,{baked:1.57,vertexColors:true});
   const solidBatch=standard(0xffffff,1,1,null,null,{baked:.83,vertexColors:true});
+  const streamed=new Set([paint.floor,paint.marble,paint.wall,metalBatch]);
+  hq.adopt(paint.floor,'stone');
+  hq.adopt(paint.marble,'marble','surface');
+  hq.adopt(paint.wall,'steel');
+  hq.adopt(metalBatch,'steel','surface');
   for(const key of ['iron','cabinet','face','steel'])paint[key].userData.batchMaterial=metalBatch;
   for(const key of ['brass','highlight','copper','rubber','liner','enamel','black','parchment','safety'])
     paint[key].userData.batchMaterial=solidBatch;
@@ -512,6 +517,7 @@ export async function vaultStudio({loader,sectorLight,occlusion}){
     const low=options.surfaces==='low';
     dynamicDeskLamp=options.surfaces==='high'||options.surfaces==='ultra';
     for(const {paint,roughness,normalMap,roughnessMap} of finishes){
+      if(streamed.has(paint))continue;
       const next=low?null:normalMap??null;
       const nextRoughness=low?null:roughnessMap;
       if(paint.normalMap!==next||paint.roughnessMap!==nextRoughness){

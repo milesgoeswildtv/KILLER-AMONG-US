@@ -1,4 +1,5 @@
 import { GATES, LOOT, ROOMS } from '../shared/world.js';
+import plan from '../../production/hq-blueprint.json' with {type:'json'};
 
 const crew=['hellbunny','raven','firestarter','toxicologist','disruptor','occultist'];
 const cases=Object.fromEntries(ROOMS.map(room=>[room.id,LOOT.find(t=>t.room===room.id)]));
@@ -7,8 +8,31 @@ const centers={
   casino:[35,31.5],workshop:[10,46.6],blackout:[12,46.6],fire:[cases.workshop.x+.62,cases.workshop.z],
   underbelly:[20,28.6],lockdown:[35,31.5],abilities:[35,31.5],
 };
+function mapReview(scenario){
+  const [, ,area,mode]=scenario.split('-');
+  const room=ROOMS.find(entry=>entry.id===area);
+  const annex=area==='eastannex'?plan.annexes[0]:area==='southannex'?plan.annexes[1]:null;
+  const floor=area.startsWith('underbelly')?'B1':'L0';
+  const [x,z]=room?[(room.rect.x1+room.rect.x2)*.5,(room.rect.z1+room.rect.z2)*.5]:
+    annex?[(annex.bounds[0]+annex.bounds[2])*.5,(annex.bounds[1]+annex.bounds[3])*.5]:
+    area==='underbellyeast'?[57,38]:area==='underbellysouth'?[25,59]:floor==='B1'?[20.12,23.8]:[20.18,18.6];
+  const aim=floor==='B1'?0:area==='vault'?2.35:1.10;
+  const powered=mode==='powered';
+  const closed=mode==='lockdown';
+  const me={id:'viewer',character:'disruptor',role:'Survivor',health:'HEALTHY',x,z,floor,aim,
+    facing:aim,flash:mode==='beam',vx:0,vz:0};
+  const quadrants=Object.fromEntries(['NW','NE','SW','SE'].map(id=>[id,powered||closed]));
+  const lockedRooms=Object.fromEntries(['control','after','kitchen','office'].map(id=>[id,!closed]));
+  return ()=>({
+    matchId:scenario,phase:'active',now:5000,me,actors:[],blackout:true,lighting:powered?0:closed?1:3,
+    quadrants,rooms:lockedRooms,gates:GATES.map(g=>({id:g.id,state:'closed',until:null})),
+    generators:Object.fromEntries(Object.entries(quadrants).map(([id,online])=>[id,{online}])),
+    exits:{A:{open:false,eligible:true}},loot:[],items:[],traps:[],beamPatches:[],contracted:closed,
+  });
+}
 export function fixture(scenario,count=6){
   const now=5000;
+  if(scenario.startsWith('hq-room-'))return mapReview(scenario);
   if(scenario.startsWith('vault-')){
     const mode=scenario.split('-')[1];
     const stress=mode==='six';

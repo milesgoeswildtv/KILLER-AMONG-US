@@ -1,24 +1,13 @@
 import * as T from 'three';
 import { asset } from '../../src/assets.js';
 import { quadrantAt } from '../shared/world.js';
+import { hqFixture } from './hq-style.js';
 
-export function headquartersFinishes({loader,scheme,section,piece,mesh,cube,cylinder}){
-  const textures=new Map();
-  const texture=(name,color=false)=>{
-    if(!textures.has(name)){
-      const image=loader.load(asset('overdrive/'+name+'.webp'));
-      image.wrapS=image.wrapT=T.RepeatWrapping;
-      if(color)image.colorSpace=T.SRGBColorSpace;
-      textures.set(name,image);
-    }
-    return textures.get(name);
-  };
-  const concrete=texture('concrete',true);
-  for(const material of [scheme.wall,scheme.tunnelWall,scheme.below])material.map=concrete;
-  scheme.brushed.map=scheme.metal.map=texture('steel',true);
-  scheme.wood.map=texture('walnut',true);
-  scheme.velvet.map=scheme.felt.map=texture('fabric',true);
-  const occlusion=texture('contact');
+export function headquartersFinishes({loader,scheme,section,piece,mesh,cube,cylinder,hq}){
+  const occlusion=loader.load(asset('overdrive/contact.webp'));
+  const grate=hq.make('grating',{color:0xa49585,sheen:.65});
+  const rug=hq.make('jacquard',{color:0xddaaa6,kind:'architecture'});
+  const conduit={x:cylinder.clone().rotateZ(Math.PI/2),z:cylinder.clone().rotateX(Math.PI/2)};
   const staticContact=new T.MeshBasicMaterial({map:occlusion,transparent:true,depthWrite:false,opacity:.42});
   const contactPlane=new T.PlaneGeometry(1,1);
   contactPlane.rotateX(-Math.PI/2);
@@ -26,7 +15,9 @@ export function headquartersFinishes({loader,scheme,section,piece,mesh,cube,cyli
   const put=(material,x,y,z,w,h,d,shape=cube)=>piece('L0',material,x,y,z,w,h,d,shape,'finish');
   function prop(p){
     const {x,z,w,h,d,type,room}=p;
-    piece('L0',staticContact,x,.004,z,w+.46,1,d+.43,contactPlane);
+    piece('L0',staticContact,x,.014,z,w+.46,1,d+.43,contactPlane);
+    if(['high','after','office'].includes(room)&&h<1.5)
+      piece('L0',rug,x,.004,z,w+.64,1,d+.53,contactPlane);
     if(/safe|server rack|refrigerator|documents cabinet|records cabinet|supply rack/.test(type)){
       const safe=type.includes('safe'),servers=type.includes('server');
       const panel=z+d*.495;
@@ -75,36 +66,62 @@ export function headquartersFinishes({loader,scheme,section,piece,mesh,cube,cyli
       put(scheme.metal,x+w*.31,h+.045,z-.12,.095,.077,.095,cylinder);
     }
   }
-  function wall(floor,wall){
+  function wall(floor,wall,side){
     const alongX=wall.axis==='x',width=wall.to-wall.from;
-    if(width<2.3)return;
-    const center=(wall.from+wall.to)*.5;
-    const horizontal=floor==='B1'?.78:.48;
-    const rail=floor==='B1'?scheme.metal:scheme.wood;
-    const thickness=floor==='B1'?.041:.027;
-    piece(floor,rail,alongX?center:wall.at,horizontal,alongX?wall.at:center,
-      alongX?width-.14:.231,thickness,alongX?.231:width-.14,cube,'finish');
-  }
-  let detailed;
-  function settings(options){
-    const next=options.surfaces==='high'||options.surfaces==='ultra';
-    if(next===detailed)return;
-    detailed=next;
-    for(const material of [scheme.wall,scheme.tunnelWall,scheme.below,scheme.wood,scheme.metal,scheme.brushed]){
-      const surface=material===scheme.wood?'walnut':material===scheme.metal||material===scheme.brushed?'steel':'concrete';
-      material.normalMap=next?texture(surface+'-normal'):null;
-      material.normalScale.set(.32,.32);
-      if(material.isMeshStandardMaterial){
-        material.roughnessMap=next?texture('steel-finish'):null;
-        material.metalnessMap=material.roughnessMap;
+    const {x,z,nx,nz,room}=side;
+    const aligned=(span,depth)=>alongX?[span,depth]:[depth,span];
+    const strip=(material,y,span,h,depth,inset=.09,shape=cube,detail='finish')=>{
+      const [w,d]=aligned(span,depth);
+      piece(floor,material,x+nx*inset,y,z+nz*inset,w,h,d,shape,detail);
+    };
+    if(floor==='B1'){
+      strip(scheme.black,1.56,width-.08,.24,.216,0);
+      for(const [y,diameter] of [[1.69,.112],[1.86,.073]]){
+        strip(scheme.metal,y,width-.06,diameter,diameter,.137,conduit[wall.axis]);
       }
-      material.needsUpdate=true;
+      strip(grate,.009,width-.17,.018,.22,.233,cube,false);
+      return;
     }
+    const service=room==='kitchen'||room==='back'||room==='control';
+    strip(service?scheme.brushed:scheme.wood,.51,width-.10,.79,.066,.102);
+    strip(service?scheme.black:scheme.trim,.925,width-.05,.045,.081,.106);
+    strip(scheme.black,2.60,width-.09,.105,.071,.093);
+    if(service&&width>2.15)strip(scheme.metal,2.28,width-.05,.083,.083,.135,conduit[wall.axis]);
+    const fixture=hqFixture(wall);
+    if(!fixture)return;
+    const glass=room==='kitchen'||room==='control'?scheme.coolLamp:room==='after'?scheme.redLamp:scheme.warmLamp;
+    strip(scheme.black,1.99,.26,.49,.18,.13,cube,false);
+    strip(service?scheme.brushed:scheme.trim,1.99,.19,.42,.13,.206);
+    strip(glass,1.99,.086,.30,.048,.284,cube,false);
+  }
+  function portal(group,frame){
+    for(const x of [-1.07,1.07]){
+      mesh(group,cube,frame,x,1.455,0,.13,2.91,.26);
+      mesh(group,cube,scheme.trim,x,1.48,.145,.043,2.58,.031);
+      mesh(group,cube,scheme.black,x,.25,0,.158,.42,.29);
+    }
+    mesh(group,cube,frame,0,2.85,0,2.26,.19,.26);
+    mesh(group,cube,scheme.trim,0,2.743,.133,2.03,.026,.019);
+    mesh(group,cube,scheme.black,1.15,1.14,.08,.24,.32,.20);
+    mesh(group,cube,scheme.lamp,1.15,1.16,.185,.095,.14,.03);
+  }
+  function door(parent){
+    const panel=new T.Group();
+    parent.add(panel);
+    const shell=mesh(panel,cube,scheme.black,0,1.19,0,1.94,2.37,.19);
+    shell.castShadow=true;
+    for(const facing of [-1,1]){
+      mesh(panel,cube,scheme.metal,0,1.22,facing*.106,1.74,2.13,.041);
+      mesh(panel,cube,scheme.black,0,1.42,facing*.133,.035,1.58,.022);
+      mesh(panel,cube,scheme.trim,.64,1.01,facing*.135,.24,.19,.021);
+      for(const y of [.40,1.97])mesh(panel,cube,scheme.black,0,y,facing*.133,1.68,.068,.022);
+    }
+    return panel;
   }
   function animate(state,time){
     for(const {fan,chunk,quadrant} of ventilation){
       if(fan.visible&&chunk.group.visible&&(!state?.blackout||state.quadrants?.[quadrant]))fan.rotation.z=time*7.9;
     }
   }
-  return {prop,wall,settings,animate,occlusion};
+  return {prop,wall,portal,door,animate,occlusion};
 }

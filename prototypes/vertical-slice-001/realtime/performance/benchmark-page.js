@@ -38,11 +38,17 @@ window.bench={
   async capture(scenario,tick=0){
     const state=fixture(scenario,4)(tick);
     const start=performance.now();
+    const step=scenario.startsWith('hq-room-')?1:1/30;
     let current;
     do{
       await wait();
-      current=view.render(state,null,1/30);
+      current=view.render(state,null,step,1/30);
     }while(performance.now()-start<2500||rosterModels&&current.actorRigs<Math.min(4,(state.me?1:0)+state.actors.length)&&performance.now()-start<15000);
+    if(view.materialReadiness){
+      await view.materialReadiness();
+      await wait();
+      current=view.render(state,null,step,1/30);
+    }
     return current;
   },
   async recycle(count=3){

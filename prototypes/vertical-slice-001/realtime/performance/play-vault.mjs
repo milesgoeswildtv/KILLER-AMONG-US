@@ -45,9 +45,10 @@ async function walk(seat,goal){
   while(cursor<plan.path.length&&Date.now()<deadline){
     const me=seat.state.me,step=plan.path[cursor],remaining=distance(me,step);
     if(remaining<.13){cursor++;continue;}
-    const speed=Math.min(1,remaining*4.5)/remaining;
+    const lastStep=cursor===plan.path.length-1;
+    const speed=Math.min(lastStep?.46:1,remaining*4.5)/remaining;
     await sync(seat,undefined,{seq:++seq,x:axis((step.x-me.x)*speed),z:axis((me.z-step.z)*speed),
-      yaw:0,aim:null,sprint:remaining>.75});
+      yaw:0,aim:null,sprint:!lastStep&&remaining>.75});
     assert.equal(seat.state.me.ack,seq,'The server accepted navigation input');
     await wait(50);
   }

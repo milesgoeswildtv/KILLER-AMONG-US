@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { ROOMS, lineClear } from '../shared/world.js';
 import { BLACKOUT_RULES } from '../shared/config.js';
+import { lightBounds } from './hq-style.js';
 
 const doors=['control','after','kitchen','office'];
 const sectors=['NW','NE','SW','SE'];
@@ -13,6 +14,7 @@ const areas=doors.map(id=>{
 export function blackoutLighting(enabled){
   const active={value:0},surface={value:0},quarters={value:new T.Vector4()},rooms={value:new T.Vector4()};
   const tint={value:new T.Color(0xf4d8ac)};
+  const reflection={value:1};
   const lamp={value:new T.Vector4()};
   const lampForward={value:new T.Vector2()};
   const lampLevel={value:0};
@@ -54,7 +56,8 @@ export function blackoutLighting(enabled){
   function material(meshMaterial,config={}){
     if(!enabled)return;
     const fixture=meshMaterial.isMeshBasicMaterial;
-    const {bake,baked=0,floor=false,hero=false,beam=false,vaultBake=false,switched=false,finishAttributes=false}=config;
+    const {bake,baked=0,floor=false,hero=false,beam=false,vaultBake=false,switched=false,
+      finishAttributes=false,hq,worldTiles=0,sheen=1,border}=config;
     const reflectBeam=!fixture;
     // Vault materials are only assigned to surfaces in the NW quadrant.
     const powerAtSurface=vaultBake?'uQuarters.x * uSurface':'sectorLight(vSectorXZ)';
@@ -62,6 +65,9 @@ export function blackoutLighting(enabled){
     meshMaterial.onBeforeCompile=shader=>{
       Object.assign(shader.uniforms,{uBlackout:active,uSurface:surface,uQuarters:quarters,uDoors:rooms,uPowerTint:tint});
       if(bake)shader.uniforms.uShopBake={value:bake};
+      if(hq)Object.assign(shader.uniforms,{uHqBake:{value:hq},uHqSheen:{value:sheen},uHqReflection:reflection});
+      if(worldTiles)shader.uniforms.uWorldTiles={value:worldTiles};
+      if(border)shader.uniforms.uHqBorder={value:border};
       if(reflectBeam)Object.assign(shader.uniforms,{uSurfaceLamp:lamp,uLampForward:lampForward,uLampLevel:lampLevel,uLightReach:range});
       shader.vertexShader=`varying vec2 vSectorXZ; varying float vSectorY;\n`+shader.vertexShader.replace('#include <project_vertex>',`
         vec4 sectorPos = vec4(transformed, 1.0);
@@ -71,8 +77,30 @@ export function blackoutLighting(enabled){
         vec3 sectorWorld = (modelMatrix * sectorPos).xyz;
         vSectorXZ = sectorWorld.xz;
         vSectorY = sectorWorld.y;
+        ${worldTiles?`
+        vec3 projectionNormal = normal;
+        #ifdef USE_INSTANCING
+          projectionNormal = mat3(instanceMatrix) * projectionNormal;
+        #endif
+        projectionNormal = abs(mat3(modelMatrix)*projectionNormal);
+        vec2 surfaceUv = (projectionNormal.y > .001 ? sectorWorld.xz :
+          projectionNormal.x > projectionNormal.z ? sectorWorld.zy : sectorWorld.xy) * uWorldTiles;
+        #ifdef USE_MAP
+          vMapUv = surfaceUv;
+        #endif
+        #ifdef USE_NORMALMAP
+          vNormalMapUv = surfaceUv;
+        #endif
+        #ifdef USE_ROUGHNESSMAP
+          vRoughnessMapUv = surfaceUv;
+        #endif
+        #ifdef USE_METALNESSMAP
+          vMetalnessMapUv = surfaceUv;
+        #endif
+        `:''}
         #include <project_vertex>
       `);
+      if(worldTiles)shader.vertexShader='uniform float uWorldTiles;\n'+shader.vertexShader;
       shader.fragmentShader=`
         varying vec2 vSectorXZ;
         varying float vSectorY;
@@ -82,6 +110,8 @@ export function blackoutLighting(enabled){
         uniform vec4 uDoors;
         uniform vec3 uPowerTint;
         ${bake?'uniform sampler2D uShopBake;':''}
+        ${hq?'uniform sampler2D uHqBake; uniform float uHqSheen; uniform float uHqReflection;':''}
+        ${border?'uniform vec4 uHqBorder;':''}
         ${reflectBeam?`uniform vec4 uSurfaceLamp;
         uniform vec2 uLampForward;
         uniform float uLampLevel;
@@ -121,7 +151,7 @@ export function blackoutLighting(enabled){
           .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor = min(1., roughnessFactor * vVaultFinish.x);')
           .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor = vVaultFinish.y;');
       }
-      if(vaultBake){
+      if(vaultBake||hq){
         // Three's direct-light loop can run the full BRDF for fragments outside a
         // point or spot volume. These contributions are already zero.
         const directLighting=T.ShaderChunk.lights_fragment_begin.replaceAll(
@@ -143,6 +173,12 @@ export function blackoutLighting(enabled){
         vec2 linePosition=abs(fract(vSectorXZ/1.2+.5)-.5);
         float joints=smoothstep(.474,.497,max(linePosition.x,linePosition.y));
         diffuseColor.rgb*=1.-.22*joints;
+        ${border?`
+        vec2 edge = min(vSectorXZ-uHqBorder.xy, uHqBorder.zw-vSectorXZ);
+        float borderDistance = min(edge.x,edge.y);
+        float bands = 1.-smoothstep(.008,.023,min(abs(borderDistance-.41),abs(borderDistance-.55)));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.31,.181,.071), bands);
+        `:''}
       `);
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         if (uBlackout > 0.5) {
@@ -167,18 +203,26 @@ export function blackoutLighting(enabled){
       `float volume = texture2D(uShopBake, clamp((vSectorXZ-vec2(5.,42.5))/vec2(17.,11.),0.,1.)).r;
           outgoingLight += diffuseColor.rgb * mix(vec3(.70,.83,.88),uPowerTint,volume) *
             power * (0.10 + volume * ${baked.toFixed(3)});`:
+      hq?`if (power > 0.) {
+          vec4 located = texture2D(uHqBake, clamp((vSectorXZ-vec2(${lightBounds.slice(0,2).map(n=>n.toFixed(1)).join(',')}))
+            /vec2(${lightBounds.slice(2).map(n=>n.toFixed(1)).join(',')}), 0., 1.));
+          vec3 wash = located.rgb;
+          float gloss = 1. - roughnessFactor;
+          outgoingLight += power * (diffuseColor.rgb * (.32 * uPowerTint + wash * (1.12 + uHqSheen * .55))
+            + wash * wash * gloss * uHqSheen * uHqReflection * ${floor?'max(0.,located.a-.018)*gloss*.47':'.031'});
+        }`:
       'outgoingLight += diffuseColor.rgb * uPowerTint * power * 0.49;'}
           ${reflectBeam?`if (${beam||bake?'true':'uLampLevel > .5'}) {
             float beamStrength = beamFalloff();
             outgoingLight += diffuseColor.rgb * vec3(.78,.66,.49) * beamStrength * mix(.66,1.75,uLampLevel);
-            ${vaultBake&&floor?`outgoingLight += vec3(.89,.76,.51) * beamStrength * beamStrength *
+            ${(vaultBake||hq)&&floor?`outgoingLight += vec3(.89,.76,.51) * beamStrength * beamStrength *
               (.14 + diffuseColor.r * .1) * (1. - roughnessFactor);`:''}
           }`:''}
         }
         #include <opaque_fragment>
       `);
     };
-    meshMaterial.customProgramCacheKey=()=>fixture?'blackout-fixture:'+switched:`blackout-material:${Boolean(bake)}:${baked}:${floor}:${hero}:${beam}:${vaultBake}:${finishAttributes}`;
+    meshMaterial.customProgramCacheKey=()=>fixture?'blackout-fixture:'+switched:`blackout-material:${Boolean(bake)}:${baked}:${floor}:${hero}:${beam}:${vaultBake}:${finishAttributes}:${!!hq}:${!!worldTiles}:${!!border}`;
   }
   function update(state,floor,dt=0){
     active.value=state?.blackout?1:0;
@@ -194,5 +238,8 @@ export function blackoutLighting(enabled){
     rooms.value.set(+!!state.rooms?.control,+!!state.rooms?.after,+!!state.rooms?.kitchen,+!!state.rooms?.office);
     tint.value.setHex(state.contracted?0xf09c81:0xf4d8ac);
   }
-  return {material,update,lightSurface,sampleReach,clone(source,target){material(target,signatures.get(source));}};
+  return {material,update,lightSurface,sampleReach,
+    reflections(mode){reflection.value=mode==='matte'?.15:mode==='high'?1.35:1;},
+    clone(source,target){material(target,signatures.get(source));},
+  };
 }

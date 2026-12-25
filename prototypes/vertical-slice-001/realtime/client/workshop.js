@@ -17,7 +17,7 @@ const bevel=new RoundedBoxGeometry(1,1,1,1,.038);
 const pipe=new T.CylinderGeometry(.5,.5,1,12);
 const wheel=new T.CylinderGeometry(.5,.5,1,18);
 
-export function workshopArt({loader,sectorLight,regionIndex,mesh,webgl}){
+export function workshopArt({loader,sectorLight,regionIndex,mesh,webgl,hq}){
   const assets=path=>asset('graphics2/'+path+'.webp');
   function tex(name,{color=false,repeat=false}={}){
     const value=loader.load(assets(name));
@@ -31,9 +31,9 @@ export function workshopArt({loader,sectorLight,regionIndex,mesh,webgl}){
   const bake=tex('workshop-irradiance');
   const labels=tex('decals',{color:true});
   const optics=tex('flash-cookie',{color:true});
-  let cement,normal,steel,roughness,env,pending=false,mode='low';
+  let steel,env,pending=false,mode='low';
   const fine=new Set(),showcase=new Set();
-  const cementUsers=new Set(),metalUsers=new Set(),reflections=new Set();
+  const metalUsers=new Set(),reflections=new Set();
   const pbr=(color,config={},baked=.48)=>{
     const mat=new T.MeshStandardMaterial({color,roughness:.61,...config});
     sectorLight.material(mat,{bake,baked});
@@ -42,7 +42,8 @@ export function workshopArt({loader,sectorLight,regionIndex,mesh,webgl}){
   const stone=(color,rough,baked,floor=false)=>{
     const material=pbr(color,{map:mobileCement,roughness:rough,normalMap:mobileNormal,normalScale:new T.Vector2(.26,.26)},baked);
     if(floor)sectorLight.material(material,{bake,baked,floor});
-    cementUsers.add(material);return material;
+    hq.adopt(material,'concrete');
+    return material;
   };
   const metal=(color,amount=.43,rough=.49)=>{
     const material=pbr(color,{metalness:amount,roughness:rough},.59);
@@ -273,18 +274,13 @@ export function workshopArt({loader,sectorLight,regionIndex,mesh,webgl}){
   function prepareFull(){
     if(pending)return;
     pending=true;
-    cement=tex('cement',{color:true,repeat:true});normal=tex('normal',{repeat:true});
-    steel=tex('steel',{color:true,repeat:true});roughness=tex('roughness',{repeat:true});
+    steel=tex('steel',{color:true,repeat:true});
     env=tex('strip-reflections',{color:true});env.mapping=T.EquirectangularReflectionMapping;
   }
   function settings(quality){
     mode=quality.surfaces;
     if(mode==='high'||mode==='ultra')prepareFull();
     const full=mode==='high'||mode==='ultra';
-    for(const material of cementUsers){
-      material.map=full?cement:mobileCement;material.normalMap=mode==='low'?null:full?normal:mobileNormal;
-      material.roughnessMap=mode==='ultra'?roughness:null;material.needsUpdate=true;
-    }
     for(const material of metalUsers){material.map=full?steel:null;material.needsUpdate=true;}
     for(const material of reflections){
       material.envMap=full&&quality.reflections!=='matte'?env:null;
