@@ -164,6 +164,7 @@
 #ad-home button:nth-child(2) { --stagger: .23s; }
 #ad-home button:nth-child(3) { --stagger: .44s; }
 #ad-home button:nth-child(4) { --stagger: .65s; }
+#ad-home button:nth-child(5) { --stagger: .82s; }
 .after-dark[data-intro]:focus-within #ad-home button:focus-visible { animation: none; }
 @keyframes ad-aperture { 0%, 45% { opacity: 0; } 100% { opacity: 1; } }
 @keyframes ad-admit { from { opacity: 0; transform: translateX(-9px); } }
@@ -195,6 +196,52 @@
 }
 .ad-sheet button:not(.ad-text):hover, .ad-sheet button.active, .ad-sheet button[aria-pressed=true] { border-color: var(--rust); background: #3c2321; }
 .ad-sheet button:disabled { cursor: default; opacity: .55; }
+#ad-reels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  gap: clamp(9px, 1.6vw, 20px);
+}
+#ad-reels .ad-reel {
+  position: relative;
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+}
+.ad-reel img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #211517;
+}
+.ad-reel strong { padding: .7rem .8rem; font-size: clamp(.76rem, 1.4vw, 1rem); }
+.ad-reel-icon {
+  position: absolute;
+  top: .5rem;
+  right: .5rem;
+  padding: .3rem .44rem;
+  border: 1px solid var(--hairline);
+  background: #100909de;
+  color: var(--amber);
+  font-size: .75rem;
+}
+#ad-reel-player {
+  box-sizing: border-box;
+  width: min(calc(100% - 28px), 994px);
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  padding: clamp(9px, 2vw, 18px);
+  border: 1px solid var(--hairline);
+  background: #140f10;
+  color: var(--bone);
+}
+#ad-reel-player::backdrop { background: #080707df; }
+#ad-reel-player header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0 .3rem .45rem; }
+#ad-reel-player h2 { font-size: clamp(1rem, 3vw, 1.55rem); }
+#ad-reel-player video { display: block; width: 100%; max-height: calc(100dvh - 120px); background: #000; }
+#ad-reel-player [role="status"] { padding: .65rem .3rem 0; color: var(--amber); }
 #ad-account, #ad-access { max-width: 520px; }
 #join-form { display: grid; grid-template-columns: minmax(100px, 220px) auto; justify-content: start; gap: 10px; }
 #join-form label { grid-column: 1/-1; }
@@ -245,6 +292,7 @@
   .archive-media { object-position: var(--mobile-focal); }
   .archive-shade { background: linear-gradient(90deg,#080707a0,transparent 76%),linear-gradient(0deg,#080707 2%,#080707f0 25%,#08070739 62%,#08070755); }
   #ad-cast, #seated #roster { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  #ad-reels { grid-template-columns: repeat(2,minmax(0,1fr)); }
   #ad-profile { grid-template-columns: 1fr; gap: 12px; }
   .cast-art :is(img,video) { width: min(75%, 290px); }
 }

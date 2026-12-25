@@ -6,7 +6,7 @@ const activeBuilds=new Map();
 function ownAsset(url){
   const path=url.pathname.slice(scope.pathname.length);
   return url.origin===scope.origin&&url.pathname.startsWith(scope.pathname)&&
-    (path.startsWith('assets/')||path==='lockdown.webmanifest');
+    ((path.startsWith('assets/')&&!path.startsWith('assets/behind-the-degens/'))||path==='lockdown.webmanifest');
 }
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 async function prepare(port,clientId){

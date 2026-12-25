@@ -15,7 +15,11 @@ export function shuffleArchive(list, random = Math.random) {
     next({ opening = false } = {}) {
       if (!bag.length) bag = list.slice();
       let pool = bag.filter(scene => scene.id !== previous);
-      if (opening && pool.some(scene => scene.category === 'character')) pool = pool.filter(scene => scene.category === 'character');
+      if (opening) {
+        const openings = pool.filter(scene => scene.opening);
+        if (openings.length) pool = openings;
+        else if (pool.some(scene => scene.category === 'character')) pool = pool.filter(scene => scene.category === 'character');
+      }
       if (!pool.length) pool = bag;
       const weights = pool.map(scene => {
         const viewed = (scene.characters ?? []).reduce((sum, id) => sum + (exposure.get(id) ?? 0), 0);
@@ -45,7 +49,7 @@ function visual(scene, limited) {
   if (scene.type === 'video' && !limited) {
     const video = document.createElement('video');
     video.className = 'archive-media';
-    video.muted = video.loop = video.playsInline = true;
+    video.muted = video.playsInline = true;
     if (scene.poster) video.poster = mediaURL(scene.poster);
     for (const entry of [scene.src].flat()) {
       const source = document.createElement('source');
@@ -98,7 +102,8 @@ export function createArchive(root, changed) {
   function queue() {
     if (!eligible() || pinned || prefs.animate === false || reduced.matches || prefs.motion === false) return;
     const next = deck.next();
-    if (next && next.type === 'image') standby = image(next.src, '');
+    const preload = next?.type === 'image' ? next.src : next?.poster;
+    if (preload) standby = image(preload, '');
     timer = setTimeout(() => { standby = null; void show(next); }, 1000 * Math.max(4, current?.duration ?? 9));
   }
   async function show(requested) {
@@ -120,9 +125,9 @@ export function createArchive(root, changed) {
     }
     if (job !== revision || !eligible()) return;
     clearTimeout(cleanup);
-    while (root.children.length > 1) root.firstElementChild.remove();
+    while (root.children.length > 1) removeFrame(root.firstElementChild);
     const before = root.lastElementChild;
-    for (const video of before?.querySelectorAll('video') ?? []) stopVideo(video);
+    for (const video of before?.querySelectorAll('video') ?? []) video.pause();
     const frame = document.createElement('div');
     frame.className = 'archive-frame';
     frame.dataset.category = scene.category;
@@ -144,12 +149,22 @@ export function createArchive(root, changed) {
         if (scene.poster) media.replaceWith(image(scene.poster, 'archive-media'));
         else media.remove();
       };
-      void media.play().catch(() => {});
+      void media.play().catch(() => {
+        if (!document.hidden && media.isConnected && scene.poster) {
+          stopVideo(media);
+          media.replaceWith(image(scene.poster, 'archive-media'));
+        }
+      });
     }
-    cleanup = setTimeout(() => before?.remove(), 1050);
+    cleanup = setTimeout(() => removeFrame(before), 1050);
     current = scene;
     changed(scene);
     queue();
+  }
+  function removeFrame(frame) {
+    if (!frame) return;
+    for (const video of frame.querySelectorAll('video')) stopVideo(video);
+    frame.remove();
   }
   function configure(next) {
     const newQuality = next.quality === 'auto' || !next.quality
@@ -183,7 +198,9 @@ export function createArchive(root, changed) {
     if (document.hidden) {
       for (const video of root.querySelectorAll('video')) video.pause();
     } else if (current) {
-      for (const video of root.querySelectorAll('video')) void video.play().catch(() => {});
+      for (const video of root.lastElementChild?.querySelectorAll('video') ?? []) {
+        if (!video.ended) void video.play().catch(() => {});
+      }
       queue();
     } else void show(pinned ?? deck.next({ opening: true }));
   });

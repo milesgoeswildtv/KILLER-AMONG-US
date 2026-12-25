@@ -384,6 +384,7 @@ const params=new URLSearchParams(location.search);
 if(params.has('code'))codeInput.value=params.get('code').slice(0,6).toUpperCase();
 const front=frontEnd({
   preferences:()=>prefs.cinema,
+  audioPreferences:()=>prefs.audio,
   openSettings:(tab,area)=>tab==='audio'?audioSettings(area,true):modes(area,tab),
   menuAudio:(active,scene)=>audio.setMenu(active,scene?.audio),
   menuCue:()=>{void audio.unlock().then(()=>audio.menuCue());},
