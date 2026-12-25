@@ -4,7 +4,7 @@ import {V6_RULES} from '../shared/config.js';
 import {APPROVED_KIT} from '../shared/kit-tuning.js';
 import {roster,kitFor} from '../shared/roster.js';
 import {FLOORS,GENERATORS,LOOT,lineClear,point,roomOpen,visibleTo} from '../shared/world.js';
-import {addSeat,command,createRealtime,damage,lobbyCommand,tick} from '../server/match.js';
+import {addSeat,command,createRealtime,damage,lobbyCommand,tick,upgradeInventory} from '../server/match.js';
 import {nextSkillAt} from '../server/blackout.js';
 import {setEffect} from '../server/kit-effects.js';
 import {route} from '../server/navigation.js';
@@ -36,6 +36,41 @@ const use=(match,player,kind,id)=>command(match,player,{act:'interact',kind,id})
 const place=(player,x,z,floor='L0')=>Object.assign(player,point(x,z,floor));
 const near=(player,position)=>place(player,position.x,position.z,position.floor);
 const power=(match,id)=>{match.generators[id].progress=match.rules.repair;};
+
+test('one item fits in the loadout through pickup, transfer and drop',()=>{
+  const [match,,player,teammate]=fixture(['occultist','queenpin','raven']);
+  near(teammate,player);
+  const location={floor:player.floor,x:player.x,z:player.z};
+  match.items.push({id:'first-item',type:'healthPack',...location},{id:'second-item',type:'lockpick',...location});
+  command(match,player,{act:'pickup',id:'first-item'});
+  assert.throws(()=>command(match,player,{act:'pickup',id:'second-item'}),/held item first/);
+  assert.deepEqual(view(match,player).me.inventory.map(item=>item?.id),['first-item']);
+  assert.ok(!view(match,player).contacts.some(contact=>contact.act==='pickup'));
+  command(match,teammate,{act:'pickup',id:'second-item'});
+  assert.throws(()=>command(match,player,{act:'transfer',target:teammate.id}),/already holding an item/);
+  command(match,teammate,{act:'drop'});
+  command(match,player,{act:'transfer',target:teammate.id});
+  command(match,player,{act:'pickup',id:'second-item'});
+  assert.deepEqual(player.inventory.map(item=>item.id),['second-item']);
+  assert.deepEqual(teammate.inventory.map(item=>item.id),['first-item']);
+  assert.equal(match.items.length,0);
+});
+
+test('an older room keeps its selected item and drops extras once',()=>{
+  const [match,,player]=fixture(['occultist','queenpin']);
+  match.rules={...match.rules,inventory:4};
+  player.inventory=[{id:'old-lockpick',type:'lockpick'},null,{id:'kept-pack',type:'healthPack'},null];
+  player.selected=2;
+  player.action={kind:'heal',slot:2,itemId:'kept-pack'};
+  assert.equal(upgradeInventory(match),true);
+  assert.equal(match.rules.inventory,1);
+  assert.deepEqual(player.inventory,[{id:'kept-pack',type:'healthPack'}]);
+  assert.equal(player.selected,0);
+  assert.equal(player.action.slot,0);
+  assert.deepEqual(match.items,[{id:'old-lockpick',type:'lockpick',floor:player.floor,x:player.x,z:player.z}]);
+  assert.equal(upgradeInventory(match),false);
+  assert.equal(match.items.length,1);
+});
 
 test('all twelve archetypes have distinct artwork references and all 72 named role slots',()=>{
   assert.equal(roster.length,12);

@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { GameError } from './lobby.js';
 import { randomToken } from './network-oauth.js';
-import { addSeat, command, createRealtime, input, seat, tick } from '../prototypes/vertical-slice-001/realtime/server/match.js';
+import { addSeat, command, createRealtime, input, seat, tick, upgradeInventory } from '../prototypes/vertical-slice-001/realtime/server/match.js';
 import { view } from '../prototypes/vertical-slice-001/realtime/server/view.js';
 import { V6_RULES } from '../prototypes/vertical-slice-001/realtime/shared/config.js';
 import { roster, rosterById } from '../prototypes/vertical-slice-001/realtime/shared/roster.js';
@@ -45,6 +45,7 @@ export class RealtimeRoom extends DurableObject {
     this.syncWindows = new Map();
     ctx.blockConcurrencyWhile(async () => {
       this.record = await this.storage.get('room');
+      if(this.record&&upgradeInventory(this.record.state))await this.storage.put('room',this.record);
       this.savedAt = this.record?.state.now ?? 0;
     });
   }

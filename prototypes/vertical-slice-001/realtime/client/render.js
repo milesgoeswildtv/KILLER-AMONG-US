@@ -409,13 +409,14 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     const role=roleKey(rec.role??(rec.revealed?'Killer':'Survivor'));
     const rig=rosterModels&&rosterById.get(rec.character)?.variants[role]?.rig;
     if(!rig)return;
-    const studio=artStudio&&['queenpin','hellbunny'].includes(rec.character);
+    const studio=!rig.master&&artStudio&&['queenpin','hellbunny'].includes(rec.character);
     const high=studio?`graphics4/${rec.character}-${role}.glb`:rig.lods.high;
     const mobile=studio?`graphics4/${rec.character}-${role}-mobile.glb`:rig.lods.lod2;
     const wasReduced=a.rigTarget===mobile;
     const distant=!local&&(pixels<(wasReduced?146:114)||range>(wasReduced?5.4:6.4));
     const reduced=studio?distant||portable&&pixels<128||options.preset==='low':portable||options.preset==='low'||distant;
-    const path=characterLod==='high'?high:characterLod==='lod2'||reduced?mobile:high;
+    const reducedLod=characterLod!=='high'&&(characterLod==='lod2'||reduced);
+    const path=rig.master??(reducedLod?mobile:high);
     if(a.rigTarget===path)return;
     a.rigTarget=path;
     if(!loadedRigs.has(path)){
@@ -427,8 +428,9 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
         return {gltf,clips,file};
       };
       loadedRigs.set(path,load(path).catch(()=>null).then(entry=>{
-        if(entry||!studio)return entry;
-        return load(path===mobile?rig.lods.lod2:rig.lods.high).catch(()=>null);
+        if(entry||!(studio||rig.master))return entry;
+        const fallback=rig.master||reducedLod?rig.lods.lod2:rig.lods.high;
+        return load(fallback).catch(()=>null);
       }));
     }
     void loadedRigs.get(path).then(entry=>{

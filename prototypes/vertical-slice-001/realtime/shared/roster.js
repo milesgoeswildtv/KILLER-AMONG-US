@@ -118,6 +118,7 @@ const entries = [
 const variant = (id,role) => Object.freeze({
   art:`archetypes/${id}-${role}.webp`,portrait:`archetypes/${id}-${role}-thumb.webp`,
   rig:Object.freeze({review:true,flashlightMount:'flashlight_mount',
+    master:role==='killer'?`killer-rigs/${id}-killer.glb`:null,
     lods:Object.freeze({high:`roster-rigs/${id}-${role}.glb`,lod2:`roster-rigs/${id}-${role}-mobile.glb`})}),
 });
 export const roster = Object.freeze(entries.map(([id,name,tint,survivor,killer]) => Object.freeze({

@@ -235,6 +235,27 @@ function cancel(s,p,voluntary=false){
   if(p.kit)p.kit.repairStacks=0;
   p.action=null;
 }
+export function upgradeInventory(s){
+  if(s.rules.inventory===RULES.inventory)return false;
+  s.rules={...s.rules,inventory:RULES.inventory};
+  for(const p of s.players){
+    if(!p.inventory?.length)continue;
+    const index=p.inventory[p.selected]?p.selected:p.inventory.findIndex(Boolean);
+    const kept=p.inventory[index]??null;
+    if(s.phase==='active'||s.phase==='loading'){
+      p.inventory.forEach((item,slot)=>{
+        if(item&&slot!==index)s.items.push({...item,...location(p)});
+      });
+      if(p.action?.itemId){
+        if(p.action.itemId===kept?.id)p.action.slot=0;
+        else cancel(s,p);
+      }
+    }
+    p.inventory=[kept];
+    p.selected=0;
+  }
+  return true;
+}
 const actor=(s,id)=>s.players.find(p=>p.id===id);
 const free=p=>p.inventory.findIndex(x=>!x);
 function start(s,p,kind,id,duration,extra={}){
@@ -396,8 +417,10 @@ export function command(s,p,c){
     const item=p.inventory[slot];
     if(c.act==='transfer'){
       const other=actor(s,c.target);
-      requireRule((!item.survivorOnly||other?.role==='Survivor')&&other!==p&&standing(other)&&near(s,p,other,s.rules.equipmentReach)&&free(other)>=0,'Recipient is out of reach or has no free slot.');
-      other.inventory[free(other)]=item;message(s,other,`Received ${ITEMS[item.type]}`);
+      requireRule((!item.survivorOnly||other?.role==='Survivor')&&other!==p&&standing(other)&&near(s,p,other,s.rules.equipmentReach),'No eligible recipient in reach.');
+      const slot=free(other);
+      requireRule(slot>=0,'Recipient is already holding an item.');
+      other.inventory[slot]=item;message(s,other,`Received ${ITEMS[item.type]}`);
     }else s.items.push({...item,...location(p)});
     p.inventory[slot]=null;
     if(!s.rules.blackout&&!owns(p,'flashlight'))p.flash=false;
@@ -415,9 +438,11 @@ export function command(s,p,c){
   }
   if(c.act==='pickup'){
     const item=s.items.find(t=>t.id===c.id);
-    requireRule((!item?.survivorOnly||p.role==='Survivor')&&near(s,p,item)&&free(p)>=0,'Loot is unavailable or your inventory is full.');
+    const slot=free(p);
+    requireRule((!item?.survivorOnly||p.role==='Survivor')&&near(s,p,item),'Loot is unavailable.');
+    requireRule(slot>=0,'Use, drop, or give away your held item first.');
     const {floor,x,z,...inventoryItem}=item;
-    p.inventory[free(p)]=inventoryItem;s.items=s.items.filter(t=>t!==item);
+    p.inventory[slot]=inventoryItem;s.items=s.items.filter(t=>t!==item);
     message(s,p,`Picked up ${ITEMS[item.type]}`);worldEvent(s,'loot',p);return;
   }
   if(c.act==='revive'){
