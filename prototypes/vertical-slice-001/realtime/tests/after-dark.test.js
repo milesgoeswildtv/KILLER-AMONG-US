@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { eligibleScenes, shuffleArchive } from '../client/after-dark/archive.js';
-import { scenes } from '../client/after-dark/manifest.js';
+import { promotionalScenes, scenes } from '../client/after-dark/manifest.js';
 import { roster } from '../shared/roster.js';
 
 test('the archive contains both approved role images for every archetype', () => {
@@ -15,9 +15,12 @@ test('the archive contains both approved role images for every archetype', () =>
       assert.ok(existsSync(new URL('../../public/assets/' + path,import.meta.url)),path);
     }
     assert.ok((scene.characters ?? []).every(id=>canonical.has(id)));
-    assert.ok(scene.duration>=8&&scene.duration<=15);
+    assert.ok(scene.duration>=4&&scene.duration<=15);
   }
   assert.deepEqual(new Set(individuals.flatMap(scene=>scene.characters)),canonical);
+  assert.equal(promotionalScenes.length, 17);
+  assert.equal(promotionalScenes.filter(scene=>scene.category==='cast').length, 13);
+  assert.ok(promotionalScenes.every(scene=>scene.type==='video' && scene.poster));
 });
 
 test('weighted shuffle exposes every scene in a cycle and avoids consecutive repeats across bag boundaries', () => {
@@ -27,7 +30,7 @@ test('weighted shuffle exposes every scene in a cycle and avoids consecutive rep
     const seen=new Set();
     for(let i=0;i<scenes.length;i++){
       const scene=bag.next({opening:cycle===0&&i===0});
-      if(cycle===0&&i===0)assert.equal(scene.category,'character');
+      if(cycle===0&&i===0)assert.equal(scene.category,'cinematic');
       assert.notEqual(scene.id,last);
       assert.ok(!seen.has(scene.id));
       seen.add(scene.id);

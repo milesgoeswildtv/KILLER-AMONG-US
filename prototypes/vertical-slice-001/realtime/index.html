@@ -18,6 +18,7 @@
         <button type="button" data-screen-target="create">CREATE LOBBY <span aria-hidden="true">↗</span></button>
         <button type="button" data-screen-target="join">JOIN LOBBY <span aria-hidden="true">↗</span></button>
         <button type="button" data-screen-target="roster">THE SHIT LIST <span aria-hidden="true">↗</span></button>
+        <button type="button" data-screen-target="gallery">Behind the Degens <span aria-hidden="true">↗</span></button>
         <button type="button" data-screen-target="settings">SETTINGS <span aria-hidden="true">↗</span></button>
       </nav>
       <section id="ad-access" class="ad-sheet" hidden>
@@ -33,6 +34,10 @@
       </section>
       <section id="ad-roster" class="ad-sheet" hidden><h2 tabindex="-1">The Shit List</h2><div id="ad-cast"></div></section>
       <section id="ad-profile" class="ad-sheet" hidden></section>
+      <section id="ad-gallery" class="ad-sheet" hidden>
+        <h2 tabindex="-1">Behind the Degens</h2>
+        <div id="ad-reels"></div>
+      </section>
       <section id="ad-settings" class="ad-sheet" hidden>
         <h2 tabindex="-1">Settings</h2>
         <nav id="ad-settings-nav" aria-label="Settings sections"></nav>
@@ -55,6 +60,14 @@
       <p id="lobby-message" role="status"></p>
     </div>
     <footer class="ad-footer"><span id="connection" role="status">Connecting to the match service…</span><span id="archive-caption" aria-hidden="true"></span></footer>
+    <dialog id="ad-reel-player" aria-labelledby="ad-reel-title">
+      <header>
+        <h2 id="ad-reel-title"></h2>
+        <form method="dialog"><button class="ad-text" type="submit" autofocus>Close</button></form>
+      </header>
+      <video controls playsinline preload="none"></video>
+      <p role="status" hidden></p>
+    </dialog>
   </section>
   <section id="game" hidden>
     <header id="match-header"><div class="identity"><b>FULL TILT HQ</b><small id="floor"></small></div><div id="phase"></div><div class="buttons"><button data-act="objectives" aria-label="Objectives and intelligence">Intel</button><button data-act="settings" aria-label="Settings">⚙</button></div></header>

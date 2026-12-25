@@ -1,5 +1,5 @@
 import { roster, rosterById } from '../../shared/roster.js';
-import { characterScene } from './manifest.js';
+import { characterScene, promotionalScenes } from './manifest.js';
 import { createArchive, mediaURL } from './archive.js';
 
 export const characterPortrait = (id, role = 'survivor') => {
@@ -21,19 +21,40 @@ function action(label, handler, className) {
   return el;
 }
 
-export function frontEnd({ preferences, openSettings, menuAudio, menuCue, deepLink }) {
+export function frontEnd({ preferences, audioPreferences, openSettings, menuAudio, menuCue, deepLink }) {
   const root = $('#lobby'), body = $('.ad-body'), back = $('#ad-back');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const panels = {
     home: $('#ad-home'), create: $('#ad-access'), join: $('#ad-access'), roster: $('#ad-roster'),
-    profile: $('#ad-profile'), settings: $('#ad-settings'), lobby: $('#seated'), loading: $('#ad-loading'), results: $('#results'),
+    profile: $('#ad-profile'), gallery: $('#ad-gallery'), settings: $('#ad-settings'),
+    lobby: $('#seated'), loading: $('#ad-loading'), results: $('#results'),
   };
   let current, phase = null, available = false, connected = false, busy = false, selected, tab = 'display', role = 'survivor';
   let scene, introTimer;
+  const reelDialog = $('#ad-reel-player');
+  const reelVideo = reelDialog.querySelector('video');
+  const reelStatus = reelDialog.querySelector('[role="status"]');
+  const useArchive = () => current !== 'game' && current !== 'gallery';
+  const useMenuAudio = () => useArchive() && current !== 'loading';
   const archive = createArchive($('#archive-frames'), next => {
     scene = next;
     $('#archive-caption').textContent = next && next.id !== 'fallback' ? next.name : '';
-    menuAudio(current !== 'game' && current !== 'loading', next);
+    menuAudio(useMenuAudio(), next);
+  });
+  reelDialog.addEventListener('close', () => {
+    if (reelDialog.open) return;
+    reelVideo.pause();
+    reelVideo.removeAttribute('src');
+    reelVideo.removeAttribute('poster');
+    reelVideo.load();
+  });
+  reelVideo.addEventListener('error', () => {
+    if (!reelDialog.open) return;
+    reelStatus.textContent = 'This clip couldn’t load.';
+    reelStatus.hidden = false;
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && reelDialog.open) reelVideo.pause();
   });
   function configure() {
     const options = preferences();
@@ -75,10 +96,15 @@ export function frontEnd({ preferences, openSettings, menuAudio, menuCue, deepLi
       manageAccess();
     } else if (next === 'roster') drawRoster();
     else if (next === 'profile') drawProfile();
+    else if (next === 'gallery') drawGallery();
     else if (next === 'settings') settings();
+    if (next !== 'gallery' && reelDialog.open) {
+      reelVideo.pause();
+      reelDialog.close();
+    }
     if (next !== 'profile') clearProfile();
-    archive.activate(next !== 'game', next === 'profile' ? profileBackdrop() : null);
-    menuAudio(next !== 'game' && next !== 'loading', scene);
+    archive.activate(useArchive(), next === 'profile' ? profileBackdrop() : null);
+    menuAudio(useMenuAudio(), scene);
     if (focus) (next === 'home' ? $('#ad-home button') : panels[next]?.querySelector('h2'))?.focus({preventScroll:true});
   }
   function drawRoster() {
@@ -101,6 +127,34 @@ export function frontEnd({ preferences, openSettings, menuAudio, menuCue, deepLi
   }
   function clearProfile() {
     $('#ad-profile').replaceChildren();
+  }
+  function drawGallery() {
+    const grid = $('#ad-reels');
+    if (grid.childElementCount) return;
+    grid.append(...promotionalScenes.map(clip => {
+      const cover = tag('img');
+      cover.alt = '';
+      cover.loading = 'lazy';
+      cover.decoding = 'async';
+      cover.src = mediaURL(clip.poster);
+      const play = action('', () => {
+        menuCue();
+        $('#ad-reel-title').textContent = clip.name;
+        reelStatus.hidden = true;
+        reelVideo.poster = mediaURL(clip.poster);
+        reelVideo.src = mediaURL(clip.src);
+        const audio = audioPreferences();
+        reelVideo.muted = audio.muted || audio.gains.master === 0;
+        reelVideo.volume = audio.gains.master;
+        reelDialog.showModal();
+        void reelVideo.play().catch(() => {});
+      }, 'ad-reel');
+      play.setAttribute('aria-haspopup','dialog');
+      const icon = tag('span', '▶', 'ad-reel-icon');
+      icon.setAttribute('aria-hidden','true');
+      play.append(cover, icon, tag('strong', clip.name));
+      return play;
+    }));
   }
   const profileBackdrop = () => characterScene(rosterById.get(selected),role);
   function drawProfile() {
@@ -177,6 +231,13 @@ export function frontEnd({ preferences, openSettings, menuAudio, menuCue, deepLi
   });
   window.addEventListener('keydown', event => {
     if (current === 'game' || root.hidden) return;
+    if (reelDialog.open) {
+      if (event.key === 'Escape' && !document.fullscreenElement) {
+        event.preventDefault();
+        reelDialog.close();
+      }
+      return;
+    }
     if (root.dataset.intro && (event.key === 'Escape' || event.key === 'Enter' && event.target === document.body)) {
       endIntro();
       $('#ad-home button')?.focus();
