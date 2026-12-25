@@ -8,7 +8,7 @@ const started=performance.now();
 const adapterPath='./webgpu-adapter.js';
 const createEngine=api==='webgpu'?(await import(/* @vite-ignore */ adapterPath)).createEngine:undefined;
 const rosterModels=settings.get('rigs')==='roster';
-const view=await renderer(document.querySelector('#world'),{createEngine,benchmark:true,rosterModels,
+const view=await renderer(document.querySelector('#world'),{createEngine,benchmark:true,rosterModels,artStudio:settings.get('art')!=='0',
   initial:{preset:settings.get('portable')==='1'?'low':quality},characterLod:settings.get('lod')||'lod2',flashBudget:Number(settings.get('flashBudget')||1)});
 const initializationMs=performance.now()-started;
 view.preset(quality);
@@ -35,6 +35,22 @@ function summarize(values){
 const wait=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 window.bench={
   adapter,api,initializationMs,probe:webgpuProbe,resourceBudget:()=>view.resourceBudget?.(),
+  async capture(scenario,tick=0){
+    const state=fixture(scenario,4)(tick);
+    const start=performance.now();
+    const step=scenario.startsWith('hq-room-')?1:1/30;
+    let current;
+    do{
+      await wait();
+      current=view.render(state,null,step,1/30);
+    }while(performance.now()-start<2500||rosterModels&&current.actorRigs<Math.min(4,(state.me?1:0)+state.actors.length)&&performance.now()-start<15000);
+    if(view.materialReadiness){
+      await view.materialReadiness();
+      await wait();
+      current=view.render(state,null,step,1/30);
+    }
+    return current;
+  },
   async recycle(count=3){
     const sample=fixture('casino-6');
     const cycles=[];
@@ -56,8 +72,9 @@ window.bench={
     return cycles;
   },
   async run(scenario,measureMs=2750,warmMs=3200){
-    const count=scenario==='empty'?0:Number(scenario.match(/^casino-(\d+)$/)?.[1]||6);
-    const sample=fixture(scenario,count);
+    const requested=scenario==='empty'?0:Number(scenario.match(/^casino-(\d+)$/)?.[1]||6);
+    const sample=fixture(scenario,requested);
+    const initial=sample(0),count=(initial.me?1:0)+initial.actors.length;
     const frames=[],cpu=[],gpu=[],pending=[],calls=[],triangles=[],regions=[],sections={},memory=[];
     const start=await wait();
     let previous=start,metrics,memoryAt=start;

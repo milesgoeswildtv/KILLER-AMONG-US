@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adaptiveResolution,graphicsOptions,renderClock } from '../client/graphics.js';
+import { adaptiveResolution,graphicsOptions,playable30,renderClock } from '../client/graphics.js';
 import { frameMeter } from '../client/diagnostics.js';
 import { blackoutLighting } from '../client/blackout-light.js';
 import { buildRegions } from '../client/region.js';
@@ -47,6 +47,14 @@ test('adaptive scaling degrades on sustained slow frames, limits scale, and reco
   assert.equal(controller.update(28600,slow),.5);
   for(let i=12;i<=14;i++)assert.equal(controller.update(2600*i,fast),.5);
   assert.equal(controller.update(39000,fast),.55);
+});
+
+test('the 30 FPS benchmark requires low frame times as well as average FPS',()=>{
+  assert.equal(playable30({fps:30,p95Ms:34,p99Ms:44}),true);
+  assert.equal(playable30({fps:40,p95Ms:46,p99Ms:66}),false);
+  assert.equal(playable30({fps:30,p95Ms:34,p99Ms:60}),false);
+  assert.equal(playable30({fps:28,p95Ms:35,p99Ms:50}),false);
+  assert.equal(playable30({fps:null,p95Ms:null,p99Ms:null}),false);
 });
 
 test('frame reports keep stalls, calculate 1% lows and clear across context recovery',()=>{

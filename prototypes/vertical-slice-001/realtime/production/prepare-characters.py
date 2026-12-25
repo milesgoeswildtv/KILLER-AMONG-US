@@ -17,13 +17,18 @@ ORDER = ('occultist', 'queenpin', 'hellbunny', 'raven', 'wildcard', 'opportunist
 BACKGROUND_GAPS = {
     ('occultist', 'killer'): ((.6377, .4082),),
     ('occultist', 'survivor'): ((.3789, .3301), (.3682, .3587), (.6465, .4154), (.3184, .4473), (.3037, .5221)),
-    ('hellbunny', 'killer'): ((.6510, .2880), (.2836, .3115), (.3011, .5773), (.6750, .5829)),
-    ('raven', 'killer'): ((.6547, .4233), (.3287, .4675)),
+    ('hellbunny', 'killer'): ((.6510, .2880), (.2836, .3115), (.3011, .5773), (.6750, .5829), (.30847, .29420)),
+    ('hellbunny', 'survivor'): ((.60497, .09807),),
+    ('raven', 'killer'): ((.6547, .4233), (.3287, .4675), (.32597, .30041), (.61786, .12362),
+                         (.38398, .08564), (.41621, .05110), (.32873, .22997), (.33794, .21478)),
+    ('raven', 'survivor'): ((.33149, .14157), (.38122, .06077), (.59300, .12155), (.35912, .10635),
+                           (.34162, .11395), (.59669, .10428), (.37017, .08218), (.41068, .03246)),
     ('wildcard', 'killer'): ((.3779, .4427),),
-    ('toxicologist', 'killer'): ((.3611, .4128), (.3611, .5176), (.3455, .5124)),
-    ('toxicologist', 'survivor'): ((.3889, .4023),),
+    ('toxicologist', 'killer'): ((.3611, .4128), (.3611, .5176), (.3455, .5124), (.33160, .19010), (.68576, .15625)),
+    ('toxicologist', 'survivor'): ((.3889, .4023), (.35503, .18294)),
     ('delinquent', 'killer'): ((.6823, .4669),),
-    ('disruptor', 'killer'): ((.6326, .4233), (.6344, .4972)),
+    ('firestarter', 'survivor'): ((.29557, .33594),),
+    ('disruptor', 'killer'): ((.6326, .4233), (.6344, .4972), (.38122, .12845), (.56169, .07942)),
     ('disruptor', 'survivor'): ((.6252, .4620), (.3425, .4613), (.3140, .5200), (.6363, .5228)),
 }
 
@@ -74,11 +79,15 @@ def matte(source, gaps=()):
     rgb[background] = 0
     return Image.fromarray(np.dstack((rgb, np.rint(opaque*255))).astype(np.uint8), 'RGBA')
 
-def derive(archive, output):
+def derive(archive, output, png_output=None, include=None):
     output.mkdir(parents=True, exist_ok=True)
+    if png_output:
+        png_output.mkdir(parents=True, exist_ok=True)
     with ZipFile(archive) as source:
         for index, character in enumerate(ORDER, 1):
             for role in ('survivor', 'killer'):
+                if include and f'{character}-{role}' not in include:
+                    continue
                 prefix=f'{index:02}_{character.upper()}/{index:02}_{character.upper()}_{role.upper()}.'
                 matches=[name for name in source.namelist() if name.startswith(prefix)]
                 if len(matches)!=1:
@@ -87,6 +96,8 @@ def derive(archive, output):
                     result=matte(ImageOps.exif_transpose(image),BACKGROUND_GAPS.get((character,role),()))
                 if not result.getbbox():
                     raise ValueError(f'Empty art for {character} {role}')
+                if png_output:
+                    result.save(png_output/f'{character}-{role}.png', optimize=True)
                 content=result.crop(result.getbbox())
                 for suffix,width,height in (('',768,1056),('-thumb',256,352)):
                     drawing=ImageOps.contain(content,(width*24//25,height*24//25),Image.Resampling.LANCZOS)
@@ -98,5 +109,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive',type=Path)
     parser.add_argument('--output', type=Path, default=ROOT/'public/assets/archetypes')
+    parser.add_argument('--png-output', type=Path, help='Optional full-size transparent derivatives')
+    parser.add_argument('--only', action='append', choices=[f'{name}-{role}' for name in ORDER for role in ('survivor','killer')])
     args=parser.parse_args()
-    derive(args.archive,args.output)
+    derive(args.archive,args.output,args.png_output,args.only)

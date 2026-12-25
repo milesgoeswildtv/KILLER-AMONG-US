@@ -13,6 +13,7 @@ await new Promise((ready,fail)=>server.once('error',fail).listen(0,'127.0.0.1',r
 const url=`http://127.0.0.1:${server.address().port}/realtime/`;
 const report={connectedSeats:0,sessions:[]};
 const later={timeout:90000};
+const artStudio=process.env.KAU_ART_STUDIO==='1';
 let heartbeat,browser;
 
 async function send(action,body,token){
@@ -41,13 +42,19 @@ try{
   assert.ok(seats.every(seat=>seat.state.phase==='active'&&seat.state.me.inventory));
   report.connectedSeats=seats.length;
   heartbeat=setInterval(()=>{for(const seat of seats)void sync(seat).catch(()=>{});},2500);
-  const clients=[seats.find(seat=>seat.state.me.role==='Killer'),seats.find(seat=>seat.state.me.role==='Survivor')];
+  const killer=seats.find(seat=>seat.state.me.role==='Killer');
+  const survivors=seats.filter(seat=>seat.state.me.role==='Survivor');
+  const primary=artStudio?survivors.find(seat=>['hellbunny','queenpin'].includes(seat.state.me.character)):survivors[0];
+  const clients=[killer,primary];
   for(const [index,seat] of clients.entries()){
     const mobile=index===1,mobileWebKit=mobile&&process.env.OVERDRIVE_WEBKIT==='1';
     browser=mobileWebKit?await webkit.launch():await chromium.launch({executablePath:process.env.CHROMIUM??'/usr/bin/chromium',
       args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-    const page=await browser.newPage(mobile?{...devices['iPhone 13'],reducedMotion:'reduce'}:
-      {viewport:{width:960,height:620},deviceScaleFactor:1,reducedMotion:'reduce'});
+    const page=await browser.newPage({
+      ...(mobile?{...devices['iPhone 13'],reducedMotion:'reduce'}:
+        {viewport:{width:960,height:620},deviceScaleFactor:1,reducedMotion:'reduce'}),
+      ...(artStudio?{recordVideo:{dir:output,size:mobile?{width:390,height:664}:{width:960,height:620}}}:{}),
+    });
     const errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',entry=>{if(entry.type()==='error'&&/WebGLProgram|VALIDATE_STATUS|GL_INVALID/.test(entry.text()))errors.push(entry.text());});
@@ -58,7 +65,8 @@ try{
     const started=Date.now();
     await page.goto(url+'?dev=1',{timeout:90000});
     const {character,role}=seat.state.me;
-    const expected=`roster-rigs/${character}-${role.toLowerCase()}-mobile.glb`;
+    const folder=artStudio&&['queenpin','hellbunny'].includes(character)?'graphics4':'roster-rigs';
+    const expected=`${folder}/${character}-${role.toLowerCase()}-mobile.glb`;
     await page.waitForFunction(model=>window.realtime?.state?.phase==='active'&&window.realtime.stats.modelFile===model,expected,later);
     const readyMs=Date.now()-started;
     if(mobile)await page.locator('#touch-actions [data-act="flash"]').tap({timeout:45000});
@@ -104,6 +112,12 @@ try{
       await page.waitForFunction(()=>realtime.state.me.attack||realtime.state.me.cooldowns.attack>realtime.state.now,null,later);
     }
     const image=mobile?'gameplay-mobile.png':'gameplay-killer.png';
+    if(artStudio&&!mobile){
+      await page.keyboard.down('d');
+      await wait(1900);
+      await page.keyboard.up('d');
+      await wait(950);
+    }
     await page.screenshot({path:resolve(output,image),timeout:90000});
     assert.deepEqual(errors,[]);
     report.sessions.push({browser:mobileWebKit?'WebKit':'Chromium',viewport:page.viewportSize(),mobile,rig:expected,readyMs,

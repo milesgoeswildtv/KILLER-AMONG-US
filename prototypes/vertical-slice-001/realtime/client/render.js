@@ -15,12 +15,11 @@ import { cinematicGrade } from './grade.js';
 import { rosterClips, strikeMotion } from './roster-motion.js';
 import { attackCue, kitMarkers } from './kit-visuals.js';
 import { headquartersFinishes } from './hq-finishes.js';
+import { casinoStudio } from './casino-studio.js';
+import { vaultStudio } from './vault-studio.js';
+import { headquartersMaterials } from './hq-materials.js';
+import { wallSide } from './hq-style.js';
 
-const palettes={
-  vault:[0x33403f,0x485758],control:[0x29383b,0x416566],high:[0x302528,0x6e303a],
-  after:[0x282432,0x5a3042],casino:[0x3b312b,0x59453c],kitchen:[0x364245,0x596a6c],
-  workshop:[0x38403a,0x586059],office:[0x3a3029,0x61443b],back:[0x313735,0x4e5544],
-};
 const steps=['idle','walk','run','turn','start','stop','injured_idle','injured_walk','crawl','repair','search','switch','flashlight_hold','flashlight_walk','sam_burn_container','pickup','heal'];
 const actionClip={repair:'repair',extract:'repair',loot:'search',clue:'search',switch:'switch',identify:'switch',field:'heal',secondary:'repair',
   hatch:'pickup',ignite:'sam_burn_container',heal:'heal',detect:'search',disarm:'repair',override:'repair',pickLock:'repair',sabotage:'repair'};
@@ -55,7 +54,7 @@ function signAtlas(){
   return {signs,material:new T.MeshBasicMaterial({map:texture,side:T.DoubleSide})};
 }
 
-export async function renderer(element,{benchmark=false,rosterModels=!benchmark,initial={},onContextChange,createEngine,characterLod,flashBudget=1}={}){
+export async function renderer(element,{benchmark=false,rosterModels=!benchmark,artStudio=true,initial={},onContextChange,createEngine,characterLod,flashBudget=1}={}){
   const portable=initial.preset==='low'||(!benchmark&&matchMedia('(pointer:coarse)').matches);
   const webgl=createEngine?await createEngine():new T.WebGLRenderer({antialias:!portable,powerPreference:portable?'default':'high-performance'});
   webgl.setClearColor(0x121719);
@@ -84,30 +83,25 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     lost=false;resizeQueued=true;meter.reset();onContextChange?.('restored');
   });
   const loader=new T.TextureLoader(),grade=cinematicGrade(webgl);
-  const marble=loader.load(asset('hq-marble.webp'));marble.wrapS=marble.wrapT=T.RepeatWrapping;marble.colorSpace=T.SRGBColorSpace;
+  const hq=headquartersMaterials({loader,sectorLight,maxAnisotropy:webgl.capabilities?.getMaxAnisotropy?.()});
   const scheme={
-    floor:material(0x817c76,{map:marble,shininess:34,specular:0x282522}),
-    below:material(0x4e5650,{shininess:6}),
-    wall:material(0x5c5550,{shininess:12}),
-    tunnelWall:material(0x777b70,{shininess:5}),
-    trim:material(0x685947,{shininess:24}),
-    black:material(0x262b29,{shininess:12}),
-    metal:material(0x828888,{shininess:52,specular:0x514e47}),
-    brushed:new T.MeshStandardMaterial({color:0x969f9e,roughness:.58,metalness:.31}),
-    wood:material(0x634237,{shininess:19}),
-    velvet:material(0x54323b,{shininess:7}),
-    felt:material(0x3e5748,{shininess:9}),
+    trim:hq.make('brass',{color:0x947e66,sheen:.64}),
+    black:hq.make('steel',{color:0x5b5651}),
+    metal:hq.make('steel'),
+    brushed:hq.make('steel',{color:0xb7c5bc}),
+    wood:hq.make('wood'),
+    velvet:hq.make('leather'),
+    felt:hq.make('felt'),
     lamp:new T.MeshBasicMaterial({color:0xe2b77e}),
+    warmLamp:new T.MeshBasicMaterial({color:0xffcb87}),
+    coolLamp:new T.MeshBasicMaterial({color:0xb9d4cf}),
+    redLamp:new T.MeshBasicMaterial({color:0xfe827d}),
     green:new T.MeshBasicMaterial({color:0x82c295}),
     red:new T.MeshBasicMaterial({color:0xcc6749}),
   };
-  const roomPaint=Object.fromEntries(Object.entries(palettes).map(([id,[floor,finish]])=>[id,{
-    floor:material(floor,{map:marble,shininess:31,specular:0x1b1b1b}),
-    finish:material(finish,{shininess:17}),
-  }]));
-  for(const mat of [...Object.values(scheme).filter(m=>!m.isMeshBasicMaterial),scheme.lamp,
-    ...Object.values(roomPaint).flatMap(Object.values)])sectorLight.material(mat);
-  for(const mat of [scheme.floor,scheme.below,...Object.values(roomPaint).map(paint=>paint.floor)])sectorLight.material(mat,{beam:true});
+  const roomPaint=hq.rooms;
+  sectorLight.material(scheme.lamp);
+  for(const glass of [scheme.warmLamp,scheme.coolLamp,scheme.redLamp])sectorLight.material(glass,{switched:true});
   const chunk=regionIndex.chunk;
   function mesh(group,geometry,mat,x,y,z,w,h,d,yaw=0){
     const item=new T.Mesh(geometry,mat);
@@ -116,14 +110,20 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   function piece(floor,mat,x,y,z,w,h,d,shape=unit,detail=false,casts=false){
     regionIndex.piece(chunk(floor,x,z),mat,shape,[x,y,z,w,h,d,0],{detail,casts});
   }
-  const finishes=headquartersFinishes({loader,scheme,section:chunk,piece,mesh,cube:unit,cylinder});
-  const workshop=workshopArt({loader,sectorLight,regionIndex,mesh,webgl});
+  const finishes=headquartersFinishes({loader,scheme,section:chunk,piece,mesh,cube:unit,cylinder,hq});
+  const workshop=workshopArt({loader,sectorLight,regionIndex,mesh,webgl,hq});
+  const [casino,vault]=await Promise.all([
+    artStudio?casinoStudio(sectorLight):null,
+    gl?vaultStudio({loader,sectorLight,occlusion:finishes.occlusion,hq}):null,
+  ]);
   const staticDoors=[];
   const locationProps=[];
   for(const [floor,data] of Object.entries(FLOORS)){
     for(const r of data.tiles){
       const x=(r.x1+r.x2)/2,z=(r.z1+r.z2)/2;
-      const paint=floor==='B1'?scheme.below:roomPaint[roomAt(floor,x,z)]?.floor??scheme.floor;
+      const room=roomAt(floor,x,z);
+      const style=floor==='B1'?'underbelly':room??'gallery';
+      const paint=vault&&room==='vault'?vault.paint.floor:roomPaint[style].floor;
       const ref=floor==='L0'&&workshopSurface(x,z);
       regionIndex.slab(chunk(floor,x,z),ref?workshop.paints[ref==='shop'?'floor':'link']:paint,r);
     }
@@ -134,25 +134,16 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       const parent=chunk(floor,x,z);
       const edge=new T.Group();edge.visible=false;parent.group.add(edge);
       const style=floor==='L0'&&workshopSurface(x,z);
-      const wallMat=style?workshop.paints[style==='shop'?'wall':'linkWall']:floor==='B1'?scheme.tunnelWall:scheme.wall;
+      const vaultWall=floor==='L0'&&vault?.containsWall(wall);
+      const surface=wallSide(floor,wall);
+      const wallMat=vaultWall?vault.paint.wall:style?workshop.paints[style==='shop'?'wall':'linkWall']:roomPaint[surface.room].wall;
       const panelMesh=mesh(edge,unit,wallMat,x,h/2,z,w-.002,h,d-.002);
       const trimMesh=mesh(edge,unit,scheme.trim,x,.34,z,w+.034,.08,d+.034);
-      const cladding=style?workshop.decorateWall(wall,edge,style):null;
+      const cladding=vaultWall?vault.wall(wall,parent.group):style?workshop.decorateWall(wall,edge,style):null;
       parent.walls.push({edge,cladding,meshes:[panelMesh,trimMesh],base:[wallMat,scheme.trim],alpha:1,parent,
         panel:[x,h/2,z,w-.002,h,d-.002,0],trim:[x,.34,z,w+.034,.08,d+.034,0],
         box:new T.Box3(new T.Vector3(x-w/2,0,z-d/2),new T.Vector3(x+w/2,h,z+d/2))});
-      if(!style&&length>1.4){
-        finishes.wall(floor,wall);
-        const faceOffset=aligned?.13:0;
-        piece(floor,floor==='B1'?scheme.metal:scheme.black,x,h-.35,z+faceOffset,aligned?length:.12,.075,aligned?.065:length,unit,true);
-        if(floor==='B1'){
-          piece(floor,scheme.metal,x+(aligned?0:.09),1.73,z+faceOffset,aligned?length:.12,.095,aligned?.095:length,unit,true);
-        }else{
-          const notchX=aligned?x-.17:x,notchZ=aligned?z:z-.17;
-          piece(floor,scheme.black,notchX,1.74,notchZ,aligned?.34:.20,.44,aligned?.20:.34);
-          piece(floor,scheme.lamp,notchX,1.74,notchZ,aligned?.045:.22,.29,aligned?.22:.045);
-        }
-      }
+      if(!vaultWall&&!style&&length>1.4)finishes.wall(floor,wall,surface);
     }
   }
   const signage=signAtlas();
@@ -166,22 +157,30 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       const parent=region.group;
       const door=new T.Group();door.position.set(x,0,z);door.rotation.y=sideX?Math.PI*.5:0;
       parent.add(door);
-      const jamb=room.id==='workshop'?workshop.paints.steel:scheme.trim;
-      for(const edge of [-1,1]){
-        mesh(door,unit,jamb,edge*1.03,1.45,0,.13,2.9,.24);
-        if(room.id==='workshop')mesh(door,unit,workshop.paints.oxide,edge*1.03,.31,0,.17,.60,.27);
+      const jamb=room.id==='workshop'?workshop.paints.steel:scheme.metal;
+      if(vault&&room.id==='vault')vault.portal(door);
+      else if(casino&&room.id==='casino')casino.portal(door);
+      else {
+        finishes.portal(door,jamb);
       }
-      mesh(door,unit,jamb,0,2.85,0,2.18,.17,.24);
       const plaque=mesh(door,signage.signs.get(room.id),signage.material,0,2.53,nearMin?-.135:.135,1,1,1);
       if(nearMin)plaque.rotation.y=Math.PI;
-      const plate=mesh(door,unit,scheme.black,0,1.19,0,1.94,2.37,.19);
+      let plate;
+      if(vault&&room.id==='vault'){
+        plate=new T.Group();
+        door.add(plate);
+        vault.panel(plate);
+      }else plate=finishes.door(door);
       plate.visible=false;plate.castShadow=true;staticDoors.push({id:room.id,plate});
     }
-    locationProps.push({x:(b.x1+b.x2)/2,z:(b.z1+b.z2)/2,floor:'L0',color:palettes[room.id][1]});
+    locationProps.push({x:(b.x1+b.x2)/2,z:(b.z1+b.z2)/2,floor:'L0'});
   }
   workshop.floorDetails();
+  vault?.layout(chunk);
   for(const p of PROPS){
+    if(vault&&p.room==='vault'){vault.furniture(p,chunk('L0',p.x,p.z).group);continue;}
     if(p.room==='workshop'){workshop.furniture(p);continue;}
+    if(casino&&p.room==='casino'){casino.furniture(p,chunk('L0',p.x,p.z).group);continue;}
     finishes.prop(p);
     const {x,z,w,h,d,type}=p,paint=roomPaint[p.room].finish;
     if(h>1.5){
@@ -197,7 +196,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       piece('L0',scheme.velvet,x,.66,z,w-.16,.21,d-.14);
       piece('L0',scheme.velvet,x,1.01,z-d*.33,w-.13,.69,d*.27);
     }else{
-      const top=/gaming|poker|roulette/.test(type)?scheme.felt:/prep|machine|bench/.test(type)?scheme.metal:scheme.wood;
+      const top=/gaming|poker|roulette/.test(type)?scheme.felt:p.room==='kitchen'||p.room==='back'?scheme.brushed:scheme.wood;
       piece('L0',top,x,h-.095,z,w,.19,d,type==='roulette'?cylinder:unit);
       piece('L0',scheme.trim,x,h-.194,z,w+.01,.035,d+.01,type==='roulette'?cylinder:unit);
       for(const i of [-1,1])for(const j of [-1,1])piece('L0',paint,x+i*w*.36,.45,z+j*d*.34,.13,.9,.14);
@@ -225,8 +224,10 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     let indicator=null;
     switch(t.kind){
       case 'repair':
+        if(vault&&t.id==='NW'){indicator=vault.generator(node);break;}
         if(t.id==='SW'){
           indicator=workshop.generator(node);
+          casino?.generator(node);
           break;
         }
         small(scheme.black,0,.27,0,1.18,.54,.83);
@@ -238,13 +239,19 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
         regionIndex.piece(region,scheme.metal,cylinder,[t.x+.43,.5,t.z-.31,.24,1.12,.26,0],{shadow:false});
         break;
       case 'loot':
+        if(vault&&t.room==='vault'){indicator=vault.supplyCase(node);break;}
         if(t.room==='workshop'){
           indicator=workshop.supplyCase(node);
           break;
         }
-        small(scheme.wood,0,.20,0,.59,.40,.44);
-        indicator=dynamic(scheme.trim,0,.416,0,.62,.055,.47);
-        small(scheme.metal,.03,.31,.23,.18,.061,.023);
+        small(scheme.black,0,.202,0,.59,.398,.44);
+        small(scheme.metal,0,.113,0,.614,.119,.456);
+        for(const side of [-1,1]){
+          small(scheme.metal,side*.255,.257,0,.045,.286,.456);
+          small(scheme.trim,side*.158,.337,.225,.058,.091,.025);
+        }
+        indicator=dynamic(scheme.metal,0,.416,0,.62,.055,.47);
+        small(scheme.trim,.03,.249,.232,.17,.039,.023);
         break;
       case 'clue':
         small(scheme.black,0,.35,0,.42,.70,.34);
@@ -298,6 +305,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     }
   }
   regionIndex.finish();
+  hq.prepare(regionIndex.floors);
   function freezeStatic(object,animatedParent=false){
     const moves=object.userData.moves===true;
     const animated=animatedParent||moves;
@@ -352,6 +360,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     a.group.remove(a.model);
   }
   function releaseMatch(){
+    hq.release();
     for(const a of avatar.values()){
       removeActorModel(a);
       mover.remove(a.group);
@@ -397,25 +406,35 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     Object.assign(a,{model,device,lens,mixer:new T.AnimationMixer(model),materials:materials.values(),clips,clip:null,action:null,poseElapsed:0});
   }
   function selectRig(a,rec,local,pixels,range){
-    const rig=rosterModels&&rosterById.get(rec.character)?.variants[roleKey(rec.role??(rec.revealed?'Killer':'Survivor'))]?.rig;
+    const role=roleKey(rec.role??(rec.revealed?'Killer':'Survivor'));
+    const rig=rosterModels&&rosterById.get(rec.character)?.variants[role]?.rig;
     if(!rig)return;
-    const wasReduced=a.rigTarget===rig.lods.lod2;
-    const reduced=portable||options.preset==='low'||!local&&(pixels<(wasReduced?146:114)||range>(wasReduced?5.4:6.4));
-    const path=rig.lods[characterLod??(reduced?'lod2':'high')]??rig.lods.high;
+    const studio=artStudio&&['queenpin','hellbunny'].includes(rec.character);
+    const high=studio?`graphics4/${rec.character}-${role}.glb`:rig.lods.high;
+    const mobile=studio?`graphics4/${rec.character}-${role}-mobile.glb`:rig.lods.lod2;
+    const wasReduced=a.rigTarget===mobile;
+    const distant=!local&&(pixels<(wasReduced?146:114)||range>(wasReduced?5.4:6.4));
+    const reduced=studio?distant||portable&&pixels<128||options.preset==='low':portable||options.preset==='low'||distant;
+    const path=characterLod==='high'?high:characterLod==='lod2'||reduced?mobile:high;
     if(a.rigTarget===path)return;
     a.rigTarget=path;
     if(!loadedRigs.has(path)){
-      loadedRigs.set(path,characterLoader.loadAsync(asset(path)).then(gltf=>{
+      const load=async file=>{
+        const gltf=await characterLoader.loadAsync(asset(file));
         if(!['root','hips','head',rig.flashlightMount].every(name=>gltf.scene.getObjectByName(name)?.isBone))return null;
-        const clips=rosterClips(gltf.scene,library);
+        const clips=rosterClips(gltf.scene,library,studio?rec.character:null,role);
         for(const clip of gltf.animations)clips.set(clip.name,clip);
-        return {gltf,clips};
-      }).catch(()=>null));
+        return {gltf,clips,file};
+      };
+      loadedRigs.set(path,load(path).catch(()=>null).then(entry=>{
+        if(entry||!studio)return entry;
+        return load(path===mobile?rig.lods.lod2:rig.lods.high).catch(()=>null);
+      }));
     }
     void loadedRigs.get(path).then(entry=>{
-      if(!entry||avatar.get(rec.id)!==a||a.rigTarget!==path||a.rigPath===path)return;
+      if(!entry||avatar.get(rec.id)!==a||a.rigTarget!==path||a.rigPath===entry.file)return;
       installRig(a,entry.gltf,entry.clips,rig.flashlightMount,local);
-      a.rigPath=path;
+      a.rigPath=entry.file;
     });
   }
   function actorNode(rec,local){
@@ -440,8 +459,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   const cameraRise=14*Math.tan(CAMERA_ELEVATION*Math.PI/180);
   let lastRenderAt=0,reportAt=0,adaptiveAt=0,lastStats={},detailed=benchmark;
   let textureTicket=0,textureTier='standard',textureFallback=false,ktxLoader;
-  const reflectionMaterials=[scheme.floor,...Object.values(roomPaint).map(room=>room.floor)];
-  const baseSpecular=reflectionMaterials.map(mat=>mat.specular.clone());
+  let surfaceEpoch=-1;
   function project(){
     Object.assign(camera,cameraBounds(innerWidth/Math.max(1,innerHeight),magnification),{near:.1,far:65});
     camera.updateProjectionMatrix();
@@ -495,7 +513,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
         generators:Object.fromEntries(Object.entries(s.generators).map(([id,v])=>[id,{progress:v.online?1:0}])),
         rules:{repair:1,blackout:s.blackout},now:s.now,contracted:s.contracted,outcome:s.outcome,afterOpen:s.afterOpen,kitWorld:s.worldLocks};
       sight.opticsTopology=JSON.stringify([s.gates.map(g=>g.state),s.quadrants,s.rooms,s.contracted,s.outcome,s.afterOpen,
-        s.worldLocks?.cut,Object.keys(s.worldLocks?.barricades??{}).sort()]);
+        s.worldLocks?.cut,Object.keys(s.worldLocks?.locks??{}).sort(),Object.keys(s.worldLocks?.barricades??{}).sort()]);
     }
     return sight;
   }
@@ -577,10 +595,15 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   function updateAppearance(s){
     if(appearanceSnapshot===s)return;
     appearanceSnapshot=s;
-    for(const door of staticDoors)door.plate.visible=s?.rooms?.[door.id]===false;
+    for(const door of staticDoors)door.plate.visible=s?.rooms?.[door.id]===false||
+      (door.id==='vault'&&!!s?.worldLocks?.locks?.vault);
     const loot=new Map(s?.loot?.map(item=>[item.id,item]));
     for(const {t,indicator,node} of objectNodes){
-      if(t.kind==='repair')indicator.material=s?.generators?.[t.id]?.online?scheme.green:scheme.red;
+      if(t.kind==='repair'){
+        const online=s?.generators?.[t.id]?.online;
+        indicator.material=vault&&t.id==='NW'?(online?vault.poweredDisplay:vault.offlineDisplay):
+          (online?scheme.green:scheme.red);
+      }
       if(t.kind==='extract'){
         indicator.material=s?.exits?.[t.id]?.open?scheme.green:scheme.red;
         node.visible=t.id==='A'||s?.exits?.B?.eligible===true;
@@ -591,8 +614,13 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       }
       if(t.kind==='loot'){
         const box=loot.get(t.id);
+        if(vault&&t.room==='vault'){
+          indicator.rotation.x=box?.searched?-.72:0;
+          indicator.visible=!box?.burn;
+          continue;
+        }
         indicator.rotation.x=box?.searched?.48:0;
-        indicator.material=box?.burn?scheme.black:t.room==='workshop'?workshop.paints.casePaint:scheme.trim;
+        indicator.material=box?.burn?scheme.black:t.room==='workshop'?workshop.paints.casePaint:scheme.metal;
       }
     }
   }
@@ -682,6 +710,8 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     camera.position.set(follow.x+Math.sin(yaw)*14,follow.y+cameraRise,follow.z+Math.cos(yaw)*14);
     camera.lookAt(follow);camera.updateMatrixWorld();
     const activeRegions=regionIndex.select(currentFloor,camera,x,z,options.detail,options.surfaces);
+    if(me)hq.update(activeRegions,currentFloor,x,z);
+    if(surfaceEpoch!==hq.epoch){surfaceEpoch=hq.epoch;hq.syncWalls(fading);}
     updateWalls(activeRegions,currentFloor,x,z,dt);
     split('cameraAndRegions');
     const visible=actorsShown;visible.clear();
@@ -747,6 +777,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     stageLight.position.set(interior?x*.6+fixture.x*.4:x-.75,hall?2.15:3,interior?z*.6+fixture.z*.4:z-1.3);
     updateAppearance(s);
     shopFixture.visible=me?.floor==='L0'&&Boolean(workshopSurface(x,z))&&Boolean(s.quadrants?.SW)&&options.surfaces!=='low';
+    const vaultLights=vault?.update(s,currentFloor,x,z)??0;
     workshop.animate(s,dt);
     finishes.animate(s,start/1000);
     workshopMotes(s,me,start,options.haze);
@@ -848,7 +879,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       const timing=refresh?meter.summary():{fps:lastStats.fps,average:lastStats.average,low:lastStats.low,cpu:lastStats.cpu,history:lastStats.history};
       lastStats={calls:webgl.info.render.calls??webgl.info.render.drawCalls,triangles:webgl.info.render.triangles,textures:webgl.info.memory.textures,
         geometries:webgl.info.memory.geometries,programs:webgl.info.programs?.length,cost,actors:visible.size,actorRigs,poseUpdates,effects:effects+kitVisuals.count,
-        quality:options.preset,regions:activeRegions.length,activeLights:2+Number(stageLight.visible)+Number(shopFixture.visible)+Number(flash.visible)+Number(patchLight.visible)+Number(fxLight.visible)+beamCount+Math.min(kitLight,kitLights.length),
+        quality:options.preset,regions:activeRegions.length,activeLights:2+Number(stageLight.visible)+Number(shopFixture.visible)+Number(flash.visible)+Number(patchLight.visible)+Number(fxLight.visible)+vaultLights+beamCount+Math.min(kitLight,kitLights.length),
         shadowPasses,gradePasses,gradeBytes:grade.bytes,surfaces:options.surfaces,flashlights:Number(flash.visible||projectedBeam)+beamCount,modelFile:avatar.get(me?.id)?.rigPath??modelFile,textureTier,textureFallback,frameTime:elapsed,api,adapter,dpr:webgl.getPixelRatio(),
         gpu:gpuTimer.value,...timing,width:webgl.domElement.width,height:webgl.domElement.height};
     }
@@ -859,9 +890,10 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     options=graphicsOptions(next);
     scale=adjustment.reset(performance.now(),options.scale);
     workshop.settings(options);
-    finishes.settings(options);
-    for(const wall of fading){
-      if(!wall.materials)continue;
+    vault?.settings(options);
+    hq.settings(options);
+    sectorLight.reflections(options.reflections);
+    for(const wall of fading)if(wall.materials){
       wall.materials[0].normalMap=wall.base[0].normalMap;
       wall.materials[0].needsUpdate=true;
     }
@@ -870,10 +902,6 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
       flash.shadow.mapSize.set(shadowSize,shadowSize);
       flash.shadow.map?.dispose();flash.shadow.map=null;flash.shadow.needsUpdate=true;
     }
-    reflectionMaterials.forEach((material,i)=>{
-      material.specular.copy(baseSpecular[i]).multiplyScalar(options.reflections==='matte'?.25:options.reflections==='high'?1.24:1);
-      material.shininess=options.reflections==='matte'?10:options.reflections==='high'?46:(material===scheme.floor?34:31);
-    });
     void switchTextures(options.textures);
     resizeQueued=true;
   }
@@ -882,7 +910,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     textureFallback=false;
     if(tier===textureTier)return;
     const images=[flameFx,smokeFx,sparkFx];
-    const names=['hq-marble.webp',...images.map(fx=>'fx/'+fx.name+'.png')];
+    const names=images.map(fx=>'fx/'+fx.name+'.png');
     const release=results=>results.forEach(result=>{if(result.status==='fulfilled')result.value.dispose();});
     let loaded;
     if(tier==='compressed'&&gl){
@@ -906,17 +934,8 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     loaded??=await Promise.allSettled(names.map(name=>loader.loadAsync(asset(tier==='reduced'?'reduced/'+name:name))));
     const maps=loaded.flatMap(item=>item.status==='fulfilled'?[item.value]:[]);
     if(job!==textureTicket||maps.length!==names.length){release(loaded);return;}
-    const [floor,...effects]=maps;
-    floor.wrapS=floor.wrapT=T.RepeatWrapping;floor.colorSpace=T.SRGBColorSpace;
-    const floorMaterials=reflectionMaterials;
-    const old=floorMaterials[0].map;
-    for(const mat of floorMaterials)mat.map=floor;
-    for(const regions of Object.values(regionIndex.floors))for(const region of regions.values()){
-      for(const wall of region.walls)if(wall.materials&&floorMaterials.includes(wall.base[0]))wall.materials[0].map=floor;
-    }
-    old.dispose();
     for(const [i,fx] of images.entries()){
-      const map=effects[i];map.repeat.set(.25,.25);map.colorSpace=T.SRGBColorSpace;
+      const map=maps[i];map.repeat.set(.25,.25);map.colorSpace=T.SRGBColorSpace;
       fx.texture.dispose();fx.texture=map;
       for(const sprite of fx.sprites)sprite.material.map=map;
     }
@@ -975,7 +994,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   }
   settings(initial);
   return {
-    render,resourceBudget,releaseMatch,prepare(){return webgl.compileAsync(scene,camera);},get yaw(){return yaw;},adapter,rotate(side){desired+=side*Math.PI/2;},
+    render,resourceBudget,releaseMatch,materialReadiness:hq.readiness,prepare(){return webgl.compileAsync(scene,camera);},get yaw(){return yaw;},adapter,rotate(side){desired+=side*Math.PI/2;},
     preset(next){settings({preset:next});},settings,
     diagnostics(active){detailed=benchmark||active;if(!detailed)gpuTimer.clear();},
     resetTiming(){lastRenderAt=0;reportAt=0;adaptiveAt=performance.now();meter.reset();},

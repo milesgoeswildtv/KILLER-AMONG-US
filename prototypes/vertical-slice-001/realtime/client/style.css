@@ -16,6 +16,20 @@ html.in-match body{position:fixed;inset:0;width:auto;height:auto}
 #world,#joystick,#touch-actions{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #match-role{white-space:pre-line}
 #rig-status{margin-top:.15rem;font-size:.56rem;color:var(--muted)}
+.settings-link{display:block;width:fit-content;padding:.36rem 0;color:var(--gold);text-underline-offset:.27em}
+#match-header{background:linear-gradient(90deg,#101415f5,#171516ea 53%,#101415f5);border-bottom-color:#3f342b}
+#phase{font-variant-numeric:tabular-nums}
+#game button:focus-visible{outline:2px solid #f4ca85;outline-offset:3px}
+#hud .identity{background:linear-gradient(105deg,#171b1ce8,#222020e8);border-color:#4b4036;border-left:2px solid #bd9a6c}
+#portrait{object-fit:contain;object-position:50% 18%}
+#life{font-weight:650;letter-spacing:.035em}
+#inventory button{border-radius:2px;background:#14181ce8;border-color:#4b4036}
+#inventory button.active{background:#3c3024;border-color:#cca876}
+#generators span{background:#14181ce8;border-radius:2px;font-variant-numeric:tabular-nums;letter-spacing:.035em}
+#context{background:#151719ed;border-top-color:#c7a574}
+.touch #joystick{background:radial-gradient(circle,#22242788 42%,#11171bc2 44%,#1c1c1fb8 73%);border-color:#8b785c}
+.touch #stick{background:#786145a8;border-color:#c8a977}
+.touch #touch-actions button{font-weight:650;letter-spacing:.03em}
 .touch #touch-actions button[data-act]{touch-action:manipulation}
 .touch #touch-actions [data-act="flash"].needed{border-color:#c7a574;color:#fff1d6}
 @media(max-width:620px){

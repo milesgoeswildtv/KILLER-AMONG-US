@@ -31,6 +31,7 @@ try{
     lod:process.env.LOCKDOWN_LOD??'lod2',flashBudget:process.env.LOCKDOWN_FLASH_BUDGET??'1',
     rigs:process.env.LOCKDOWN_RIGS??'legacy',portable:process.env.LOCKDOWN_VIEWPORT==='touch'?'1':'0'});
   if(process.env.LOCKDOWN_SHADOW)query.set('shadow',process.env.LOCKDOWN_SHADOW);
+  if(process.env.LOCKDOWN_ART)query.set('art',process.env.LOCKDOWN_ART);
   await page.goto(`http://127.0.0.1:${shell.httpServer.address().port}/realtime/performance/benchmark.html?${query}`);
   await page.waitForFunction(()=>window.bench,{},{timeout:15000});
   data=await page.evaluate(async()=>({api:bench.api,adapter:bench.adapter,webgpu:await bench.probe(),initializationMs:bench.initializationMs,ua:navigator.userAgent,options:location.search}));
