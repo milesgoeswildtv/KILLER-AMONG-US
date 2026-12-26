@@ -409,14 +409,14 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
     const role=roleKey(rec.role??(rec.revealed?'Killer':'Survivor'));
     const rig=rosterModels&&rosterById.get(rec.character)?.variants[role]?.rig;
     if(!rig)return;
-    const studio=!rig.master&&artStudio&&['queenpin','hellbunny'].includes(rec.character);
+    const studio=role==='survivor'&&artStudio&&['queenpin','hellbunny'].includes(rec.character);
     const high=studio?`graphics4/${rec.character}-${role}.glb`:rig.lods.high;
     const mobile=studio?`graphics4/${rec.character}-${role}-mobile.glb`:rig.lods.lod2;
-    const wasReduced=a.rigTarget===mobile;
+    const wasReduced=a.rigTarget===(rig.masterMobile??mobile);
     const distant=!local&&(pixels<(wasReduced?146:114)||range>(wasReduced?5.4:6.4));
     const reduced=studio?distant||portable&&pixels<128||options.preset==='low':portable||options.preset==='low'||distant;
     const reducedLod=characterLod!=='high'&&(characterLod==='lod2'||reduced);
-    const path=rig.master??(reducedLod?mobile:high);
+    const path=(reducedLod?rig.masterMobile:null)??rig.master??(reducedLod?mobile:high);
     if(a.rigTarget===path)return;
     a.rigTarget=path;
     if(!loadedRigs.has(path)){
