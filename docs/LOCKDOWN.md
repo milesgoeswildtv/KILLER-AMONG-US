@@ -12,12 +12,12 @@ From this worktree, run `npm ci` and `npm run dev:lockdown`, then open `http://1
 
 ## Implemented gameplay
 
-- Six to eight players use the existing readiness, identities, character assignments, boards, D6 turns and server-authoritative routes. One Killer receives private controls. Survivor and Killer ability slots use the existing character roster. Movement allowances and trap damage can use role-specific modifiers. The private card uses approved art for the current role.
+- Six to eight players use the existing readiness, identities, character assignments, boards, D6 turns and server-authoritative routes. One Killer receives private controls. Degen and Killer ability slots use the existing character roster. Movement allowances and trap damage can use role-specific modifiers. The private card uses approved art for the current role.
 - Independent stations power Vault, High Roller, Workshop and Back Room. The four intermediate rooms display partial supply and open their implemented services at full supply. The Casino uses all four feeds. Permanent restoration and temporary disruption have separate state. The renderer blends quadrant lighting with the personal lantern and preserves the existing board geometry and orientation.
 - Standard health starts at two HP. A trap removes one HP. Downed players choose a directional Yell or a crawl of one to three cells. The countdown is private. A first death can be revived in a powered Afterhours with one Health Pack. A second death is permanent. Dead and escaped players receive no live power, route, player-position, note or radio feed.
 - Shared room caches contain the five item types. Health Packs heal one HP or fund a revival. The powered Kitchen has a finite medical supply. Flashlights grant directional visibility in place of peripheral light. Walkie holders share one channel regardless of role. Notes can be read only from eligible nearby positions. Lockpicks have a defined inventory type with interaction rules pending.
 - The Killer can spend an action to place a single-use trap. The mover stops on the first eligible trap in their route. A witness receives a private verified observation only with authorized line of sight. Ordinary actions and lighting never disclose a player's role. The viewer's local visibility also determines which occupants can block a corridor destination, avoiding a hidden-position side channel.
-- Survivors use the marked Casino hatch tile after the fourth station is activated. The engine records individual escapes. The host can end the development match and reopen its lobby. The engine also closes the playtest when no Survivor can continue. The summary reports outcomes without assigning winners or identifying the Killer.
+- Degens use the marked Casino hatch tile after the fourth station is activated. The engine records individual escapes. The host can end the development match and reopen its lobby. The engine also closes the playtest when no Degen can continue. The summary reports outcomes without assigning winners or identifying the Killer.
 
 ## Provisional rules and approvals
 
@@ -25,12 +25,12 @@ All prototypes are local to this ruleset. The values in `server/lockdown/config.
 
 | Area | Playtest behavior | Awaiting design approval |
 | --- | --- | --- |
-| Turns and medical care | Existing 45-second turn, five own Downed turns, adjacent Survivor rescue to one HP, and first revival to full health. Kitchen has two one-HP treatments. | Turn and countdown timing, rescue conditions, revival HP, other-player Health Pack use, and Kitchen supply. |
+| Turns and medical care | Existing 45-second turn, five own Downed turns, adjacent Degen rescue to one HP, and first revival to full health. Kitchen has two one-HP treatments. | Turn and countdown timing, rescue conditions, revival HP, other-player Health Pack use, and Kitchen supply. |
 | Inventory | One search per person per room, configured per-population caches, capacity four. Dead players retain a sealed inventory until revival. | Item discovery, quantities, durability, transfers, dropping, replenishment, and death handling. |
-| Killer | Four traps in reserve, up to three active, placement on the player's tile, immediate arming, single use, no stacking, no trigger for the Killer or a Downed Survivor, and no placement on the hatch tile. | Trap economy, range, detection, arming, disarming, effects, and character-specific variations. |
+| Killer | Four traps in reserve, up to three active, placement on the player's tile, immediate arming, single use, no stacking, no trigger for the Killer or a Downed Degen, and no placement on the hatch tile. | Trap economy, range, detection, arming, disarming, effects, and character-specific variations. |
 | Electrical and room services | Deterministic room action after the D6 roll. Secret passages toggle at a fully powered Control Room. Door routing starts on A. Powered geometry changes ambient light. | Activation requirements, partial-power services, alternative routing, Lockpicks, Back Office surveillance and Flood Lights, sabotage, and how additional illumination affects player visibility. |
 | Visibility and communication | Conservative grid sightlines across open doors, a configurable flashlight cone, directional distress without coordinates, nearby anonymous notes, and Walkie history from acquisition. | Health visibility, exact aura and beam tuning, note policy, radio history, dead communication, proximity chat, and spectator rules. |
-| Endgame and expansions | Hatch opens at full power, one eligible Survivor physically escapes at a time, and results remain descriptive. | Activation and timing of the hatch, Killer interference, victory rules, stalemate prevention, scoring, character abilities, and Lockdown events. |
+| Endgame and expansions | Hatch opens at full power, one eligible Degen physically escapes at a time, and results remain descriptive. | Activation and timing of the hatch, Killer interference, victory rules, stalemate prevention, scoring, character abilities, and Lockdown events. |
 
 ## Retired on the Lockdown path
 

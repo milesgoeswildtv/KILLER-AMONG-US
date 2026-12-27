@@ -1,4 +1,4 @@
-# KILLEЯ AMØNG US · LØCKDØWN v0.2
+# Degen Killers Club · LØCKDØWN v0.2
 
 A playable visual prototype of the Workshop, the FULL TILT HQ service gallery, and the Underbelly. The expanded 65 × 61 HQ drawings cover all nine planned areas. The three reference environments are the playable implementation.
 

@@ -1,6 +1,6 @@
 # V6 roster rig review
 
-The review build contains a distinct Survivor and Killer mesh for each of the 12 archetypes. Each variant has an editable Blender source, a standard GLB and a lower-detail mobile GLB. The 24 approved art masters supplied the outfit silhouettes, palettes and accessory references. The sculpts are interpreted 3D review assets. Likeness, surface detail, individual proportions, hands, and costume deformation need art review against the masters.
+The review build contains a distinct Degen and Killer mesh for each of the 12 archetypes. Each variant has an editable Blender source, a standard GLB and a lower-detail mobile GLB. The 24 approved art masters supplied the outfit silhouettes, palettes and accessory references. The sculpts are interpreted 3D review assets. Likeness, surface detail, individual proportions, hands, and costume deformation need art review against the masters.
 
 ## Runtime integration
 
@@ -18,8 +18,8 @@ The authored attack poses and shared locomotion support playtesting. Artist-auth
 ## Runtime checks
 
 - The realtime suite passed 93 tests and the repository suite passed 12 tests. The Vite gameplay build completed.
-- A six-seat local multiplayer match verified role assignment and reconnect. Two Chromium sessions verified that the actual match renderer loaded the assigned Survivor and Killer models. The Killer exercised the basic attack through the gameplay controls.
-- WebKit with an emulated iPhone 13 viewport loaded the HELLBUNNY Survivor mobile rig and exercised the in-game flashlight. Physical iPhone performance and a six-character simultaneous rendering budget remain unmeasured.
+- A six-seat local multiplayer match verified role assignment and reconnect. Two Chromium sessions verified that the actual match renderer loaded the assigned Degen and Killer models. The Killer exercised the basic attack through the gameplay controls.
+- WebKit with an emulated iPhone 13 viewport loaded the HELLBUNNY Degen mobile rig and exercised the in-game flashlight. Physical iPhone performance and a six-character simultaneous rendering budget remain unmeasured.
 
 The archive contains editable meshes and review renders. The included gameplay captures were taken during BLACKØUT and reflect actual visibility. The neutral Blender contact sheets are intended for closer costume, silhouette, and rig review.
 

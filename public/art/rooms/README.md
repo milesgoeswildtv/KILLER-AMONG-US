@@ -1,4 +1,4 @@
-# KILLER AMONG US — Room Art
+# Degen Killers Club — Room Art
 
 Upload approved room artwork here using these exact filenames:
 

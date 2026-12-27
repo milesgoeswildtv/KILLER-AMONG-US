@@ -6,7 +6,7 @@ import { movementDie } from './die.js';
 import { lockdownControls, updatePowerPanel } from './lockdown.js';
 import { mountSuspects } from './suspects.js';
 import { mountSettings } from './settings.js';
-import { $, button, el, labeledSelect, submit } from './ui.js';
+import { $, button, el, labeledSelect, submit, roleLabel, systemFeedback } from './ui.js';
 
 const app = $('#app');
 const notice = $('#notice');
@@ -138,7 +138,7 @@ function home() {
   app.replaceChildren(el('div', { class: 'opening' },
     el('div', { class: 'opening-copy' },
       el('div', { class: 'kicker' }, el('span', { class: 'rule' }), 'FULL TILT PRESENTS'),
-      el('h1', {}, 'KILLER', el('br'), el('em', {}, 'AMONG US')),
+      el('h1', {}, 'DEGEN', el('br'), el('em', {}, 'KILLERS CLUB')),
       el('p', { class: 'intro' }, session?.mode === 'lockdown' ? 'Restore the power. Trust nobody. Get out alive.' :
         'Search the headquarters, build your case, and expose the killer before they cover their tracks.'),
       actions, localNotice,
@@ -253,14 +253,14 @@ function privateFeedback(effect) {
   const check = view.me.roomCheck;
   const tone = check ? (check.success ? ' confirmed' : ' missed') : '';
   return el('p', { class: 'private-feedback' + tone + (effect === 'room' ? ' action-confirmation' : '') },
-    view.me.feedback);
+    systemFeedback(view.me.feedback));
 }
 
 function turnControls(effect) {
   const mine = view.active === view.me.id;
   const room = board.roomAt(view.me.position);
   const output = [heading('TURN IN PROGRESS', mine ? 'Your turn' : displayedUser(view.active) + '’s turn'),
-    el('div', { class: 'role-strip' }, el('span', { class: 'role ' + view.me.role.toLowerCase() }, view.me.role),
+    el('div', { class: 'role-strip' }, el('span', { class: 'role ' + view.me.role.toLowerCase() }, roleLabel(view.me.role)),
       el('span', { class: room && effect === 'move' ? 'entry-cue' : '' }, room ?? 'Corridor'))];
   if (mine) {
     const destinations = Object.entries(view.me.routes);

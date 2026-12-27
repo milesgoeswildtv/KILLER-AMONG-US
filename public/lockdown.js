@@ -1,6 +1,6 @@
 import { suspects } from './characters.js';
 import { movementDie } from './die.js';
-import { button, el, labeledSelect, roomNames, submit } from './ui.js';
+import { button, el, labeledSelect, roomNames, submit, roleLabel, systemFeedback } from './ui.js';
 
 const labels = {
   activatePower: 'Activate power', operateGenerator: 'Operate generator',
@@ -36,10 +36,10 @@ function privateCard(me) {
     me.status === 'downed' ? `Downed · ${me.downedRemaining} turns left` :
       `${me.status === 'injured' ? 'Injured' : 'Healthy'} · ${me.hp} of ${me.maxHp} HP`;
   return el('div', { class: 'lockdown-identity' },
-    el('div', { class: 'role-strip' }, el('span', { class: 'role ' + me.role.toLowerCase() }, me.role), el('strong', {}, health)),
+    el('div', { class: 'role-strip' }, el('span', { class: 'role ' + me.role.toLowerCase() }, roleLabel(me.role)), el('strong', {}, health)),
     el('details', {}, el('summary', {}, `${me.character} · Private card`),
       suspect ? el('img', { src: me.role === 'Killer' ? suspect.killerCard : suspect.goldCard,
-        alt: `${me.character} ${me.role} card`, loading: 'lazy' }) : null,
+        alt: `${me.character} ${roleLabel(me.role)} card`, loading: 'lazy' }) : null,
       me.characterClass ? [
         el('p', {}, el('b', {}, me.characterClass.signature.name), ' · ' + me.characterClass.signature.description,
           me.characterClass.signatureReady ? '' : ' · Design preview'),
@@ -88,8 +88,8 @@ export function lockdownControls(view, { send, displayedUser, roomAt, movementFo
         view.players.filter(player => player.id !== me.id).map(player => player.id), displayedUser, send) : null,
       me.signatureTargets?.length ? targetForm(me.characterClass.signature.name, 'healingSignature',
         me.signatureTargets, displayedUser, send, 'healingSignature') : null,
-      me.actions.includes('rescue') ? targetForm('Rescue Survivor', 'rescue', me.rescueTargets, displayedUser, send) : null,
-      me.actions.includes('revive') ? targetForm('Revive Survivor', 'revive', me.reviveTargets, displayedUser, send) : null,
+      me.actions.includes('rescue') ? targetForm('Rescue Degen', 'rescue', me.rescueTargets, displayedUser, send) : null,
+      me.actions.includes('revive') ? targetForm('Revive Degen', 'revive', me.reviveTargets, displayedUser, send) : null,
       me.actions.includes('leaveNote') ? messageForm('Leave a note on this tile', 'note', me.noteLength,
         text => send('room', { option: 'leaveNote', text })) : null,
       me.actions.includes('flashlight') ? el('form', { class: 'form-stack', onsubmit: event => {
@@ -101,7 +101,7 @@ export function lockdownControls(view, { send, displayedUser, roomAt, movementFo
   }
   if (me.reveal) output.push(el('p', { class: 'note' }, `Killer revealed · ${displayedUser(me.reveal.killer)}`,
     me.reveal.region ? el('small', { class: 'muted' }, ' · Killer area: ' + me.reveal.region) : null));
-  if (me.feedback) output.push(el('p', { class: 'private-feedback', role: 'status' }, me.feedback));
+  if (me.feedback) output.push(el('p', { class: 'private-feedback', role: 'status' }, systemFeedback(me.feedback)));
   if (typeof me.trapStock === 'number' && view.active) output.push(el('p', { class: 'muted' },
     `${me.trapStock} traps in reserve · ${me.traps.length} armed`));
   if (view.kitchenSupply !== null) output.push(el('p', { class: 'muted' }, `${view.kitchenSupply} Kitchen treatments remaining`));

@@ -1,5 +1,5 @@
 import { suspects } from './characters.js';
-import { button, el } from './ui.js';
+import { button, el, roleLabel } from './ui.js';
 
 function disclosure(title, contents, className) {
   return el('details', { class: className },
@@ -41,7 +41,7 @@ export function updateGameplayShell(shell, view, displayedUser, room) {
   const active = view.active === view.me.id;
   const concurrent = view.rulesVersion === 3;
   const turnText = concurrent && view.phase === 'playing' ?
-    ({ pre: 'Pre-Lockdown', survivor: 'Survivor advantage', killer: 'Killer advantage' })[view.status] : view.phase === 'turn' ? active ? 'Your turn' :
+    ({ pre: 'Pre-Lockdown', survivor: 'Degen advantage', killer: 'Killer advantage' })[view.status] : view.phase === 'turn' ? active ? 'Your turn' :
     view.active ? displayedUser(view.active) + '’s turn' : 'Waiting' :
     ({ discussion: 'Discussion', testimony: 'Testimony', voting: 'Voting',
       reveal: 'Reveal ceremony', finished: 'Match complete' })[view.phase] ?? view.phase;
@@ -60,7 +60,7 @@ export function updateGameplayShell(shell, view, displayedUser, room) {
   const movement = active && (me.remaining ?? me.die)
     ? `${me.remaining ?? me.die} move` : null;
   shell.identity.replaceChildren(el('strong', {}, me.character),
-    el('span', { title: room ?? 'Corridor' }, [me.role, health, movement].filter(Boolean).join(' · ')),
+    el('span', { title: room ?? 'Corridor' }, [roleLabel(me.role), health, movement].filter(Boolean).join(' · ')),
     concurrent && me.downed ? el('time', { 'data-concurrent-downed': true, class: 'muted' }) : null);
   shell.secondary.querySelector('summary').textContent = concurrent || view.power ? 'Objectives' : 'Case files';
 

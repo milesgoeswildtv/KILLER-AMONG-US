@@ -1,4 +1,4 @@
-# KILLEЯ AMØNG US · LØCKDØWN
+# Degen Killers Club · LØCKDØWN
 
 FULL TILT HQ v0.3–v0.4 is an isolated six-seat development build. It uses the existing browser engine, HUD direction, provisional humanoid assets, and roster. The original game backend and production account data are outside this build.
 
@@ -30,7 +30,7 @@ npm run serve:realtime
 
 - **Desktop** uses WASD or arrows, Shift to sprint, E to interact, F for the flashlight, Q for the signature ability, R for the Killer toolkit, V for a revealed Killer's directional strike, 1–4 to select inventory, Z/C to rotate, Tab for intelligence, and Esc for settings. Right-drag the world to aim.
 - **Touch** uses the lower-left analog stick and right-side controls. Aim by facing the target or holding and dragging the gameplay area. Intel opens objectives and clues. Gear opens alternate interactions, item use, item transfer, and eligible communication. The revealed Killer gets a separate strike control.
-- **Everyone** can repair and search. Survivors must power all generators and open Escape A, with an optional identification route to Escape B. The Killer places fictional game traps during the concealed phase and can commit a narrow directional attack against injured Survivors after Lockdown.
+- **Everyone** can repair and search. Degens must power all generators and open Escape A, with an optional identification route to Escape B. The Killer places fictional game traps during the concealed phase and can commit a narrow directional attack against injured Degens after Lockdown.
 - The display exposes only the state authorized for the current seat. A dead or escaped player waits for the result. Reconnection uses a session token in the same tab. Refresh retains the token.
 
 [Development report](DEVELOPMENT.md)

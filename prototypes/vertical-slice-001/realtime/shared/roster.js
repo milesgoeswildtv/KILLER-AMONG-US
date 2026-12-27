@@ -12,23 +12,23 @@ const entries = [
   ],[
     passive('senseSigils','ØCCULTIST','Sense sigils throughout HQ. Nearby sigils glow.'),
     strike('PENANCE','Strike with the ritual dagger for 1 DMG.'),
-    slot('unholyGround','UNHØLY GRØUND','sigil','Bind nearby Survivors to a sigil and exhaust them. They cannot leave its radius until it is destroyed.'),
+    slot('unholyGround','UNHØLY GRØUND','sigil','Bind nearby Degens to a sigil and exhaust them. They cannot leave its radius until it is destroyed.'),
   ]],
   ['queenpin','QUEENPIN',0xa99a70,[
     passive('doorSense','QUEENPIN','Read HQ door states and tunnel availability.'),
     slot('myHouse','MY HØUSE','room','Operate a selected room’s doors without power. Ability locks still apply.',shared),
     slot('ceo','CEØ','hatch','Enter the tunnels without power and start the normal TUNNEL LØCKØUT window.',shared),
   ],[
-    passive('doorAlerts','QUEENPIN','Receive a notice when Survivors override a locked door or enter the tunnels.'),
+    passive('doorAlerts','QUEENPIN','Receive a notice when Degens override a locked door or enter the tunnels.'),
     strike('ATTACK','Strike with the retractable blade gloves for 1 DMG.'),
-    slot('lockIn','LØCK-IN','room-or-tunnel','Lock one room or the tunnels until Survivors complete a manual override.'),
+    slot('lockIn','LØCK-IN','room-or-tunnel','Lock one room or the tunnels until Degens complete a manual override.'),
   ]],
   ['hellbunny','HELLBUNNY',0xa66f81,[
-    passive('rabbitFoot','RABBITS FØØT','Move faster than other Survivors.'),
+    passive('rabbitFoot','RABBITS FØØT','Move faster than other Degens.'),
     slot('problemChild','PRØBLEM CHILD','self','Drop a concealed trap that briefly binds the Killer.'),
     slot('hareTrigger','HARE TRIGGER','self','Crouch to build up to three stacks at five-second intervals. Reactivate for one second of speed per stack.'),
   ],[
-    passive('bunnyTrap','BUNNY TRAP','Trap a crate. A Survivor who searches it is bound until they remove the trap.','crate'),
+    passive('bunnyTrap','BUNNY TRAP','Trap a crate. A Degen who searches it is bound until they remove the trap.','crate'),
     strike('CUTE AGGRESSIØN','Strike with the paw gauntlets for 1 DMG.'),
     slot('bunnyHop','BUNNY HOP','ground','Build up to three crouch stacks. Leap and deal 1 DMG on a hit. Hits keep your stacks and allow another leap.'),
   ]],
@@ -37,27 +37,27 @@ const entries = [
     slot('lightNight','LIGHT UP THE NIGHT','ground','Throw a GLØWSTICK that illuminates the area. Destruction leaves a brief pool of its light.'),
     slot('afterglow','AFTERGLØW','self','Place an enhanced GLØWSTICK. Allies in its radius move faster and resist blindness.'),
   ],[
-    passive('ultraviolet','ULTRAVIØLET','Follow temporary fluorescent footprints left by Survivors passing through your neon light.'),
-    strike('NEØN STRIKE','Strike with the neon baton for 1 DMG and mark the Survivor with NEØN.'),
-    slot('blacklight','BLACKLIGHT','ground','Throw a UV light. Survivors inside are tracked for as long as they stay in its coverage.'),
+    passive('ultraviolet','ULTRAVIØLET','Follow temporary fluorescent footprints left by Degens passing through your neon light.'),
+    strike('NEØN STRIKE','Strike with the neon baton for 1 DMG and mark the Degen with NEØN.'),
+    slot('blacklight','BLACKLIGHT','ground','Throw a UV light. Degens inside are tracked for as long as they stay in its coverage.'),
   ]],
   ['wildcard','WILDCARD',0x89966d,[
     passive('jackOfAll','JACK ØF ALL TRADES','Repair, revive, override, search and disarm slightly faster.'),
-    slot('gotYou','I GØT YØU','ally','Carry a DØWNED Survivor at reduced speed. Their DØWNED timer continues.'),
+    slot('gotYou','I GØT YØU','ally','Carry a DØWNED Degen at reduced speed. Their DØWNED timer continues.'),
     slot('fiveFingers','FIVE FINGER DISCØUNT','crate','Recover a one-charge upgrade of a searched crate’s original item. Each crate supports one upgrade.'),
   ],[
     passive('masterOfNone','MASTER ØF NØNE','Sabotage, destroy and override faster. Basic attacks recover slightly faster.'),
-    strike('DIRTY WØRK','Hit with the knuckle weapon for 1 DMG and make the Survivor drop their held item.'),
-    slot('shutUp','SHUT UP','ally','Muffle a DØWNED Survivor’s YELL without affecting revival or their DØWNED timer.'),
+    strike('DIRTY WØRK','Hit with the knuckle weapon for 1 DMG and make the Degen drop their held item.'),
+    slot('shutUp','SHUT UP','ally','Muffle a DØWNED Degen’s YELL without affecting revival or their DØWNED timer.'),
   ]],
   ['opportunist','ØPPØRTUNIST',0x728cb0,[
     passive('opportunist','ØPPØRTUNIST','Successful DØNT SLIP checks build up to two repair-speed stacks. Stopping repair clears them.'),
     slot('onTime','ØN TIME','self','Place a timer. After 10 seconds, its flash blinds anyone nearby for 3 seconds.',shared),
     slot('borrowedTime','BØRRØWED TIME','generator','Add 3 seconds to checks on this generator until completion, sabotage or a missed check.',shared),
   ],[
-    passive('failedCheck','ØPPØRTUNIST','See the room where a Survivor missed a DØNT SLIP check.'),
+    passive('failedCheck','ØPPØRTUNIST','See the room where a Degen missed a DØNT SLIP check.'),
     strike('CLØCK ØUT','Strike at short range with the pocket watch for 1 DMG.'),
-    slot('tickTock','TICK TØCK, BITCH','door','Trap a room entrance. Survivors have 15 seconds to override its lock before taking 1 DMG.'),
+    slot('tickTock','TICK TØCK, BITCH','door','Trap a room entrance. Degens have 15 seconds to override its lock before taking 1 DMG.'),
   ]],
   ['remnant','REMNANT',0x66819f,[
     passive('keepingTabs','KEEPING TABS','Briefly retain the Killer’s last seen location after losing sight.'),
@@ -66,14 +66,14 @@ const entries = [
   ],[
     passive('paperTrail','PAPER TRAIL','See indicators on recently used crates, doors and generators.'),
     strike('PERSØN ØF INTEREST','Fire a launcher projectile for 1 DMG on impact.','projectile'),
-    slot('panopticon','PANØPTICØN','ground','Place a concealed device that tracks moving Survivors in range. Survivors can destroy it.'),
+    slot('panopticon','PANØPTICØN','ground','Place a concealed device that tracks moving Degens in range. Degens can destroy it.'),
   ]],
   ['toxicologist','TØXICØLØGIST',0x977e68,[
     passive('compound','TØXICØLØGIST','Find CØMPØUND Ø in crates. Hold at most one vial.'),
     slot('doubleDose','DØUBLE DØSE','ally','Mix and throw a vial. A hit restores 1 HP to an injured ally.',shared),
     slot('inhibitor','INHIBITØR','ground','Mix and throw a vial that creates an EXHAUSTED field.',shared),
   ],[
-    passive('crossContamination','CRØSS CØNTAMINATIØN','Ordinary cleansing cannot remove EXHAUSTED from a Survivor with ØVERDØSE.'),
+    passive('crossContamination','CRØSS CØNTAMINATIØN','Ordinary cleansing cannot remove EXHAUSTED from a Degen with ØVERDØSE.'),
     strike('PØISØN DARTS','Prepare and fire a straight dart that deals 1 DMG and applies ØVERDØSE.','projectile'),
     slot('molotoxic','MØLØTØXIC','ground','Mix and throw a 30-second toxin pool. It causes EXHAUSTED and inflicts ØVERDØSE after more than four seconds of exposure.'),
   ]],
@@ -84,16 +84,16 @@ const entries = [
   ],[
     passive('recklessKiller','RECKLESS','Build speed faster in chase. Losing a chase briefly slows you.'),
     strike('AGGRAVATED BATTERY','Strike with the baseball bat for 1 DMG.'),
-    slot('publicDisturbance','PUBLIC DISTURBANCE','self','Players close to the cue become SHOOK. Survivors farther out in its radius become EXHAUSTED.'),
+    slot('publicDisturbance','PUBLIC DISTURBANCE','self','Players close to the cue become SHOOK. Degens farther out in its radius become EXHAUSTED.'),
   ]],
   ['ghost','GHØST',0x598a76,[
     passive('deadSilent','DEAD SILENT','Footsteps and injured breathing go silent in complete darkness.'),
     slot('phantom','PHANTØM','self','Move silently at reduced speed for a short time.'),
-    slot('echo','ECHØ','self','Place a decoy that mimics the cues of an injured Survivor until destroyed or 30 seconds pass.'),
+    slot('echo','ECHØ','self','Place a decoy that mimics the cues of an injured Degen until destroyed or 30 seconds pass.'),
   ],[
     passive('silentDeadly','SILENT AND DEADLY','Reduce the PARANØIA radius. It falls to zero in complete darkness.'),
     strike('MUTE PØINT','Throw a card in a straight line for 1 DMG on impact.','projectile'),
-    slot('quadrantBlackout','BLACKØUT','generator','Cut a completed generator. A trapped Survivor must pass one DØNT SLIP to restore access.'),
+    slot('quadrantBlackout','BLACKØUT','generator','Cut a completed generator. A trapped Degen must pass one DØNT SLIP to restore access.'),
   ]],
   ['firestarter','FIRESTARTER',0xb55854,[
     passive('crateIgnite','FIRESTARTER','Ignite a crate once, destroying its contents and creating an extinguishable light.','crate'),
@@ -109,9 +109,9 @@ const entries = [
     slot('crossedWires','CRØSSED WIRES','generator','Rig a generator to briefly stun the Killer if they sabotage it.'),
     slot('hotBox','HØT BØX','room','Fill a room with smoke that hides allies moving inside it.'),
   ],[
-    passive('staticChecks','STATIC BØX','Nearby repairing Survivors get more frequent DØNT SLIP checks.'),
+    passive('staticChecks','STATIC BØX','Nearby repairing Degens get more frequent DØNT SLIP checks.'),
     strike('SHØRT CIRCUIT','Strike with the electrical tool for 1 DMG.'),
-    slot('noiseComplaint','NØISE CØMPLAINT','room','Arm a room for 30 seconds. An entering Survivor is briefly stunned, then exhausted until leaving.'),
+    slot('noiseComplaint','NØISE CØMPLAINT','room','Arm a room for 30 seconds. An entering Degen is briefly stunned, then exhausted until leaving.'),
   ]],
 ];
 

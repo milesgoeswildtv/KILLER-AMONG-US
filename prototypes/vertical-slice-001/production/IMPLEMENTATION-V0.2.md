@@ -36,7 +36,7 @@ The projected flashlight starts at the animated lens. Mouse hold or touch drag t
 
 The v0.1 audit covered the supplied twelve production VFX packs. v0.2 reuses the Fire, Atmosphere, and Electrical atlases, Workshop machinery, corridor air, metal and marble steps, generator sounds, and door sounds. The Underbelly adds the supplied ventilation, hum, alarm and distant-metal cues. Nearby source sounds attenuate and pan relative to camera orientation. Obstructed cues are damped, and the Underbelly has a short filtered echo. Its distant clank is an environmental cue. There is no remote-player audio transport.
 
-Fire timing is driven by the ignition action, the lighter position and the container burn state. A short smoke tail and a generator completion pulse add feedback while floor and wall observation still gate their presentation. Green and crimson identify the Survivor and Killer advantage presentations through restrained fixture color and the phase HUD.
+Fire timing is driven by the ignition action, the lighter position and the container burn state. A short smoke tail and a generator completion pulse add feedback while floor and wall observation still gate their presentation. Green and crimson identify the Degen and Killer advantage presentations through restrained fixture color and the phase HUD.
 
 ## Samoxic
 

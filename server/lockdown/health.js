@@ -32,7 +32,7 @@ export function expireDowned(state, current, config) {
     if (--player.downedRemaining > 0) continue;
     player.dead = true;
     player.deaths++;
-    player.feedback = revivable(player) ? 'You died. A Survivor may revive you at powered Afterhours.' : 'Your second death is permanent.';
+    player.feedback = revivable(player) ? 'You died. A Degen may revive you at powered Afterhours.' : 'Your second death is permanent.';
     player.distress = [];
     player.observations = [];
     player.radioSince = state.radio.nextId;

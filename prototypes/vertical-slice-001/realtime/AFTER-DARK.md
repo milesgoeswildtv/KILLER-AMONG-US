@@ -41,13 +41,13 @@ Menu audio uses existing project ventilation, transformer hum, relay, distant me
 
 | Category | Count | Sources |
 | --- | ---: | --- |
-| Individual characters | 12 | Artwork cropped from the repository's canonical Survivor cards, including Highsmokezz |
+| Individual characters | 12 | Artwork cropped from the repository's canonical Degen cards, including Highsmokezz |
 | Cast | 4 | Editorial contact sheets assembled from existing card portraits, three characters per sheet |
 | HQ surveillance | 4 | Actual V0.4 gameplay captures from the Vault, Workshop, High Roller and Casino Floor |
 | BLACKØUT | 4 | Actual runtime frames from the gate, Underbelly, flashlight gameplay and Control Room |
 | Details | 6 | Crops of Samoxic, Kass, Greatlegs, Leda, John Wick and aNDu |
 
-The shipped stills are approximately 1.7 MiB in total and use WebP. Profiles offer canonical Survivor and Killer cards and open approved composite artwork where available. Eleven composite dossiers are available. Highsmokezz has both role cards and a cinematic crop, with no additional source dossier. Draft mechanics printed on original production artwork are art references. Active gameplay remains governed by the existing runtime character data.
+The shipped stills are approximately 1.7 MiB in total and use WebP. Profiles offer canonical Degen and Killer cards and open approved composite artwork where available. Eleven composite dossiers are available. Highsmokezz has both role cards and a cinematic crop, with no additional source dossier. Draft mechanics printed on original production artwork are art references. Active gameplay remains governed by the existing runtime character data.
 
 ### Missing production assets
 

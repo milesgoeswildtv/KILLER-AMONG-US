@@ -25,9 +25,9 @@ The isolated branch is `development/lockdown-realtime`, based on v0.2 commit `2d
 
 - Six-seat private lobby codes, unique selection from 12 approved identities, readiness, private role assignment and synchronized initial spawn. Results and host return to lobby. The guest adapter uses portable high-entropy session tokens. CrashØut sign-in and cross-process session persistence are open.
 - Four cooperative physical generators with up to three contributors. An occupied maintenance area preserves incomplete progress. Cardinal circuits protect eligible generators and unlock the correct room. The Killer can sabotage isolated powered generators before Lockdown.
-- Local randomized clue searches, complementary evidence, anonymous room-scoped dissemination, optional one-time confidential submissions and the three-correct/three-incorrect Survivor majority safeguard. The Killer gets the same submission receipt.
+- Local randomized clue searches, complementary evidence, anonymous room-scoped dissemination, optional one-time confidential submissions and the three-correct/three-incorrect Degen majority safeguard. The Killer gets the same submission receipt.
 - Independent Escape A/B contribution, Survivor-only progress preservation, location-based escape and early match completion. Post-power and natural deadlines contract the map, free tunnel gates and retain emergency egress. The normal 20/30-minute natural/hard timeline and 15/10-minute outcome allowances use the server clock.
-- Two-health life economy, field revival, first DOWN transfer to Afterhours, secondary revival and Last Chance, second DOWN and permanent death. Active rescue begun before its deadline may finish if uninterrupted. Lockdown resolves Afterhours patients to DEAD. Healthy Survivors are immune to ordinary direct strikes. A narrow telegraphed attack locks aim on commitment, checks walls and floors and consumes cooldown on a miss.
+- Two-health life economy, field revival, first DOWN transfer to Afterhours, secondary revival and Last Chance, second DOWN and permanent death. Active rescue begun before its deadline may finish if uninterrupted. Lockdown resolves Afterhours patients to DEAD. Healthy Degens are immune to ordinary direct strikes. A narrow telegraphed attack locks aim on commitment, checks walls and floors and consumes cooldown on a miss.
 - Status durations, one-hit protection framework, eight fictional trap definitions with detection and disarm, inventory instance ownership, pick-up/drop/transfer, Tilt Juice, Health Pack, Flashlight, Lockpick, Walkie and Notepad. Walkie is text relay between eligible equipped users. Ground notes give no authorship guarantee. No voice service was added.
 - The north circuit opens seven ordinary tunnel hatches. A dedicated emergency hatch becomes available from below during evacuation. Five gates have open, opening, closing, closed and override states. Both sides provide control; override is available after closure. Gates and room contraction are server-authoritative.
 
@@ -42,8 +42,8 @@ The isolated branch is `development/lockdown-realtime`, based on v0.2 commit `2d
 | Claimed interactions | 120 player-seconds per generator and 140 per extraction. Up to three contributors. 12 s clue, 5 s ordinary loot, 6 s Health Pack |
 | Recovery | 240 s first DOWN, 120 s recovery lock, 240 s secondary rescue window, 60 s rescue. Field revival 8 s and second DOWN 120 s |
 | Trap and attack | 4 traps, 30 s standard cooldown, 4 s arming, 300 s lifespan. 5 m attack range, 1.35 s commitment, 30 s cooldown |
-| Match clocks | 300 s post-power, 1200 s natural, 1800 s absolute. Allowances 900 s Survivor advantage or 600 s Killer advantage |
-| Contraction | Earliest post-power and natural deadline. Back Office stays open if Survivor advantage keeps Escape B eligible. |
+| Match clocks | 300 s post-power, 1200 s natural, 1800 s absolute. Allowances 900 s Degen advantage or 600 s Killer advantage |
+| Contraction | Earliest post-power and natural deadline. Back Office stays open if Degen advantage keeps Escape B eligible. |
 | Graphics | Low caps DPR at 1 and simplifies FX and spotlight shadows. Standard caps DPR at 1.25. High caps DPR at 1.6 and uses a higher floor for adaptive resolution. |
 
 ## Architecture measurements
