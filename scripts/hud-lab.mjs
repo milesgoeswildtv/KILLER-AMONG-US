@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createFixture, fixtures } from './hud-preview/fixtures.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const publicRoot = resolve(here, '../public');
+const publicRoot = resolve(here, '../.site-assets');
 const port = Number(process.argv[2] ?? 3017);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp',
   '.png': 'image/png', '.glb': 'model/gltf-binary', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
