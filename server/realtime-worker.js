@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { GameError } from './lobby.js';
 import { randomToken } from './network-oauth.js';
-import { addSeat, command, createRealtime, input, seat, tick, upgradeInventory } from '../prototypes/vertical-slice-001/realtime/server/match.js';
+import { addSeat, command, createRealtime, prepareHq, input, seat, tick, upgradeInventory } from '../prototypes/vertical-slice-001/realtime/server/match.js';
 import { view } from '../prototypes/vertical-slice-001/realtime/server/view.js';
 import { V6_RULES } from '../prototypes/vertical-slice-001/realtime/shared/config.js';
 import { roster, rosterById } from '../prototypes/vertical-slice-001/realtime/shared/roster.js';
@@ -45,10 +45,71 @@ export class RealtimeRoom extends DurableObject {
     this.syncWindows = new Map();
     ctx.blockConcurrencyWhile(async () => {
       this.record = await this.storage.get('room');
-      if(this.record&&upgradeInventory(this.record.state))await this.storage.put('room',this.record);
+      if(this.record){
+        const state=this.record.state;
+        const inventoryChanged=upgradeInventory(state);
+        const needsHq=['lobby','loading'].includes(state.phase)&&!state.lobbyEvents;
+        if(needsHq){upgradeLobby(state);prepareHq(state);state.lobbyEvents=true;}
+        if(inventoryChanged||needsHq)await this.storage.put('room',this.record);
+      }
       this.savedAt = this.record?.state.now ?? 0;
     });
   }
+
+  // Hibernation-compatible sockets carry no player data. Clients use the
+  // authenticated HTTP route to read their own projection after an event.
+  #notify() {
+    for(const socket of this.ctx.getWebSockets()){
+      if(socket.readyState===WebSocket.OPEN){
+        try{socket.send('refresh');}catch{socket.close(1011,'Reconnect');}
+      }
+    }
+  }
+
+  #online(id,except) {
+    return this.ctx.getWebSockets(id).some(socket=>socket!==except&&socket.readyState===WebSocket.OPEN);
+  }
+
+  async fetch(req) {
+    const record=this.record,subject=req.headers.get('X-Seat-Subject');
+    if(!record||!subject||record.grants.get(subject)!==req.headers.get('authorization')){
+      return new Response(null,{status:403});
+    }
+    const state=record.state,now=clock();
+    if(state.phase!=='lobby'||expiry(state)<=now)return new Response(null,{status:409});
+    this.#advance(state,record.grants,now);
+    const player=seat(state,subject);
+    if(!player)return new Response(null,{status:403});
+    const pair=new WebSocketPair(),online=this.#online(player.id);
+    this.ctx.acceptWebSocket(pair[1],[player.id]);
+    pair[1].serializeAttachment({id:player.id});
+    player.seenAt=now;
+    player.socketOffline=false;
+    await this.#save();
+    await this.#schedule();
+    if(online)pair[1].send('refresh');
+    else this.#notify();
+    return new Response(null,{status:101,webSocket:pair[0],headers:{'Sec-WebSocket-Protocol':'hq-v1'}});
+  }
+
+  webSocketMessage(ws){ws.close(1008,'Notifications only');}
+
+  async webSocketClose(ws) {
+    const id=ws.deserializeAttachment()?.id;
+    ws.close();
+    const state=this.record?.state;
+    if(!id||state?.phase!=='lobby'||this.#online(id,ws))return;
+    const player=state.players.find(p=>p.id===id);
+    if(!player||player.socketOffline)return;
+    player.seenAt=clock();
+    player.socketOffline=true;
+    player.ready=false;
+    await this.#save();
+    await this.#schedule();
+    this.#notify();
+  }
+
+  webSocketError(ws){return this.webSocketClose(ws);}
 
   async #save() {
     const { state } = this.record;
@@ -70,12 +131,23 @@ export class RealtimeRoom extends DurableObject {
 
   async #schedule() {
     const pending = await this.storage.list({ prefix: outboxPrefix, limit: 1 });
-    if (pending.size) await this.storage.setAlarm(Date.now() + retryMs);
-    else if (this.record) await this.storage.setAlarm(Math.ceil(expiry(this.record.state) * 1000));
+    const deadlines=[];
+    if(pending.size)deadlines.push(Date.now()+retryMs);
+    if(this.record){
+      const state=this.record.state;
+      deadlines.push(expiry(state)*1000);
+      if(state.phase==='lobby'){
+        for(const p of state.players){
+          if(!p.bot&&!this.#online(p.id))deadlines.push((p.seenAt+state.rules.reconnect)*1000+1);
+        }
+      }
+    }
+    if(deadlines.length)await this.storage.setAlarm(Math.ceil(Math.min(...deadlines)));
     else await this.storage.deleteAlarm();
   }
 
   async #remove() {
+    for(const ws of this.ctx.getWebSockets())ws.close(1000,'Room closed');
     this.record = undefined;
     this.syncWindows.clear();
     await this.storage.delete('room');
@@ -102,14 +174,24 @@ export class RealtimeRoom extends DurableObject {
     }
     if (remove.length) await this.storage.delete(remove);
     if (this.record && expiry(this.record.state) <= clock()) await this.#remove();
-    else await this.#schedule();
+    else if(this.record?.state.phase==='lobby'){
+      const {state,grants}=this.record;
+      const count=state.players.length;
+      this.#advance(state,grants,clock());
+      if(!state.host){await this.#remove();return;}
+      if(state.players.length!==count){await this.#save();this.#notify();}
+      await this.#schedule();
+    }else await this.#schedule();
   }
 
   async create(code, identity) {
     const now = clock();
     if (this.record && expiry(this.record.state) > now) return null;
     this.syncWindows.clear();
+    if(this.record)await this.#remove();
     const state = createRealtime(code, identity, now, V6_RULES);
+    prepareHq(state);
+    state.lobbyEvents=true;
     const player = seat(state, identity.subject);
     player.seenAt = now;
     const token = code + '.' + randomToken();
@@ -131,6 +213,7 @@ export class RealtimeRoom extends DurableObject {
     if (state.phase === 'lobby' || state.phase === 'finished') state.now = now;
     if (state.phase !== 'lobby') return;
     state.players = state.players.filter(player => {
+      if(!player.bot&&this.#online(player.id))player.seenAt=now;
       if (player.bot || now - player.seenAt <= state.rules.reconnect) return true;
       grants.delete(player.subject);
       this.syncWindows.delete(player.subject);
@@ -184,6 +267,7 @@ export class RealtimeRoom extends DurableObject {
       grants.set(identity.subject, grant);
       player.seenAt = now;
       await this.#save();
+      if(state.phase==='lobby'){await this.#schedule();this.#notify();}
       return response({ token: grant, state: view(state, player) }, 201);
     }
 
@@ -195,13 +279,15 @@ export class RealtimeRoom extends DurableObject {
       }
       state.players = state.players.filter(other => other !== player);
       grants.delete(identity.subject);
+      for(const ws of this.ctx.getWebSockets(player.id))ws.close(1000,'Seat left');
       this.syncWindows.delete(identity.subject);
       if (state.host === player.subject) state.host = state.players.find(other => !other.bot)?.subject;
       await (state.host ? this.#save() : this.#remove());
+      if(state.host){await this.#schedule();this.#notify();}
       return response({ left: true });
     }
 
-    player.seenAt = now;
+    if(!player.socketOffline||state.phase!=='lobby')player.seenAt=now;
     const current = data.matchId === state.matchId;
     if (current && data.input) input(state, player, data.input);
     let notice;
@@ -215,7 +301,10 @@ export class RealtimeRoom extends DurableObject {
         notice = error.message;
       }
     }
-    if (applied || checkpoint(state) !== before || state.now - this.savedAt >= 1) await this.#save();
+    if(state.phase==='lobby'&&!state.lobbyEvents){prepareHq(state);state.lobbyEvents=true;}
+    if(applied||checkpoint(state)!==before||(state.phase!=='lobby'&&state.now-this.savedAt>=1))await this.#save();
+    if(phase!==state.phase)await this.#schedule();
+    if(applied&&(phase==='lobby'||state.phase==='lobby'))this.#notify();
     return response({ state: view(state, player), notice });
   }
 }

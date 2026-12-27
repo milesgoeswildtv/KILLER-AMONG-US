@@ -5,7 +5,7 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, randomInt } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { createRealtime, addSeat, seat, input, command, tick, ROSTER } from './match.js';
+import { createRealtime, prepareHq, addSeat, seat, input, command, tick, ROSTER } from './match.js';
 import { view } from './view.js';
 import { BLACKOUT_RULES, V6_RULES, RULES } from '../shared/config.js';
 
@@ -118,6 +118,7 @@ export function makeServer({rules=V6_RULES,fast=false,desktopRoot=root,legacyRoo
           if(rooms.size>=160)throw rejection('Preview at capacity.',503);
           do{code=Array.from({length:6},()=>alphabet[randomInt(alphabet.length)]).join('');}while(rooms.has(code));
           state=createRealtime(code,identity,now(),rules);
+          if(rules.kitVersion===6)prepareHq(state);
           rooms.set(code,state);
         }else{
           if(!state)throw rejection('Lobby code unavailable.',404);
