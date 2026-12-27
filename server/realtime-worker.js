@@ -138,7 +138,7 @@ export class RealtimeRoom extends DurableObject {
       deadlines.push(expiry(state)*1000);
       if(state.phase==='lobby'){
         for(const p of state.players){
-          if(!p.bot&&!this.#online(p.id))deadlines.push((p.seenAt+state.rules.reconnect)*1000+1);
+          if(!p.bot&&(p.socketOffline||!this.#online(p.id)))deadlines.push((p.seenAt+state.rules.reconnect)*1000+1);
         }
       }
     }
@@ -210,7 +210,7 @@ export class RealtimeRoom extends DurableObject {
     if (state.phase !== 'lobby') return;
     const count=state.players.length;
     state.players = state.players.filter(player => {
-      if(!player.bot&&this.#online(player.id))player.seenAt=now;
+      if(!player.bot&&!player.socketOffline&&this.#online(player.id))player.seenAt=now;
       if (player.bot || now - player.seenAt <= state.rules.reconnect) return true;
       grants.delete(player.subject);
       this.syncWindows.delete(player.subject);
