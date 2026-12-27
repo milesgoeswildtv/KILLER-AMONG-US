@@ -29,7 +29,7 @@
 #hq-picker { margin-block:10px; }
 #hq-picker summary { cursor:pointer; color:#f1dbcd; font-weight:700; min-height:32px; }
 #seated #roster { grid-template-columns:repeat(auto-fit,minmax(76px,1fr)); gap:4px; }
-#seated #roster img { height:clamp(44px,7vh,72px); }
+#seated #roster img { height:clamp(44px,7vh,72px); object-position:center top; }
 #seated #roster button { font-size:10px; }
 @media(max-width:650px){
   #seated #seats { grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-flow:row; }
