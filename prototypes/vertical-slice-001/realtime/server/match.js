@@ -39,22 +39,47 @@ export function createRealtime(code,identity,now,rules=RULES){
   state.players[0].seenAt=now;
   return Object.assign(state,{rules,now,createdAt:now,eventId:0,matchId:randomUUID()});
 }
+// Persist the hidden slot before anyone selects a character. A replacement
+// takes a vacant slot without changing the sides of players already in HQ.
+export function prepareHq(s,random=randomInt){
+  const used=new Set(s.players.map(p=>p.hqSlot).filter(Number.isInteger));
+  for(const p of s.players){
+    if(Number.isInteger(p.hqSlot))continue;
+    let slot=0;
+    while(used.has(slot))slot++;
+    p.hqSlot=slot;used.add(slot);
+  }
+  if(s.killerSlot===undefined){
+    const assigned=s.phase==='loading'&&s.players.find(p=>p.role==='Killer');
+    s.killerSlot=assigned?assigned.hqSlot:random(s.rules.seats);
+  }
+}
+const hqKiller=(s,p)=>s.killerSlot!==undefined&&p.hqSlot===s.killerSlot;
+const sameSide=(s,a,b)=>hqKiller(s,a)===hqKiller(s,b);
+const connected=(s,p)=>p.bot||(!p.socketOffline&&s.now-(p.seenAt??s.createdAt)<9);
 export function addSeat(state,identity){
   joinMatch(state,identity,state.rules.seats);
   findPlayer(state,identity.subject).seenAt=state.now;
+  if(state.killerSlot!==undefined)prepareHq(state);
 }
 export function seat(state,subject){return findPlayer(state,subject);}
 export function publicLobby(state,player){
+  const hq=state.killerSlot!==undefined&&['lobby','loading'].includes(state.phase);
+  const killer=hqKiller(state,player);
+  const visible=hq&&!killer?state.players.filter(p=>!hqKiller(state,p)):state.players;
   return {
+    ...(hq&&{lobbyRole:killer?'Killer':'Survivor',occupied:state.players.length,
+      readyCount:state.players.filter(p=>p.ready&&connected(state,p)).length,
+      hasBots:state.players.some(p=>p.bot),lobbyEvents:state.lobbyEvents===true}),
     code:state.code, phase:state.phase, matchId:state.matchId, now:state.now,
     startAt:state.startAt, host:player.subject===state.host, meId:player.id,
-    seats:state.players.map(p=>({...publicSeat(state,p),connected:p.bot||state.now-(p.seenAt??state.createdAt)<9})),
+    seats:visible.map(p=>({...publicSeat(state,p),connected:connected(state,p)})),
   };
 }
 function beginMatch(s,random){
   const candidates=SPAWNS.filter(p=>!blocked({rules:s.rules,gates:{},generators:{},contracted:false},p,p.x,p.z));
   const legacySpawns=s.rules.blackout?null:shuffle(candidates,random).slice(0,s.rules.seats);
-  const killer=random(s.rules.seats);
+  const killer=s.killerSlot===undefined?random(s.rules.seats):s.players.findIndex(p=>hqKiller(s,p));
   const spawns=s.rules.blackout?blackoutSpawns(s.rules,killer,random):legacySpawns;
   requireRule(spawns?.length===s.rules.seats,'The map does not have enough separated valid spawns.');
   s.phase='loading';
@@ -93,6 +118,21 @@ export function lobbyCommand(s,p,c,random=randomInt){
     requireRule(p.subject===s.host&&s.phase==='finished','Only the host can reopen a finished lobby.');
     s.phase='lobby';s.epoch++;s.createdAt=s.now;
     s.revealed=null;
+    if(s.killerSlot!==undefined){
+      delete s.killerSlot;
+      prepareHq(s,random);
+      // A previous Killer and Degen may have worn different variants of the
+      // same character. Resolve collisions after the next round's side draw.
+      const claimed=new Set();
+      for(const player of [...s.players].sort((a,b)=>Number(a.bot)-Number(b.bot))){
+        if(hqKiller(s,player)||!player.character)continue;
+        if(claimed.has(player.character)){
+          player.character=player.bot?ROSTER.find(c=>!s.players.some(p=>!hqKiller(s,p)&&p.character===c.id)).id:null;
+          if(player.bot)player.name=ROSTER.find(c=>c.id===player.character).name;
+        }
+        if(player.character)claimed.add(player.character);
+      }
+    }
     for(const player of s.players){player.ready=player.bot;delete player.role;}
     return;
   }
@@ -101,22 +141,25 @@ export function lobbyCommand(s,p,c,random=randomInt){
     requireRule(s.host===p.subject,'Only the host can manage bots.',403);
     if(c.act==='removeBots')s.players=s.players.filter(other=>!other.bot);
     else{
-      const available=ROSTER.filter(c=>!s.players.some(other=>other.character===c.id));
       while(s.players.length<s.rules.seats){
-        const {id:character,name}=available.shift();
-        s.players.push({subject:'bot:'+randomUUID(),id:randomUUID(),name,character,bot:true,ready:true});
+        const bot={subject:'bot:'+randomUUID(),id:randomUUID(),bot:true,ready:true};
+        s.players.push(bot);
+        if(s.killerSlot!==undefined)prepareHq(s,random);
+        const available=ROSTER.filter(c=>!s.players.some(other=>sameSide(s,bot,other)&&other.character===c.id));
+        const chosen=s.killerSlot!==undefined?available[random(available.length)]:available[0];
+        Object.assign(bot,{name:chosen.name,character:chosen.id});
       }
     }
     return;
   }
   if(c.act==='choose'){
     requireRule(characterIds.has(c.character),'Choose a roster character.');
-    const occupant=s.players.find(other=>other!==p&&other.character===c.character);
+    const occupant=s.players.find(other=>other!==p&&sameSide(s,p,other)&&other.character===c.character);
     requireRule(!occupant||occupant.bot,'Character already selected.');
     const previous=p.character;
     p.character=c.character;p.ready=false;
     if(occupant){
-      const replacement=ROSTER.find(c=>c.id===previous)??ROSTER.find(c=>!s.players.some(other=>other.character===c.id));
+      const replacement=ROSTER.find(c=>c.id===previous)??ROSTER.find(c=>!s.players.some(other=>sameSide(s,p,other)&&other.character===c.id));
       Object.assign(occupant,{character:replacement.id,name:replacement.name});
     }
   }else if(c.act==='ready'){
@@ -124,7 +167,7 @@ export function lobbyCommand(s,p,c,random=randomInt){
     p.ready=Boolean(c.ready);
   }else if(c.act==='start'){
     requireRule(s.host===p.subject,'Only the host can start.');
-    requireRule(s.players.length===s.rules.seats&&s.players.every(other=>other.ready&&other.character&&(other.bot||s.now-other.seenAt<9)),'Six connected and ready players are required.');
+    requireRule(s.players.length===s.rules.seats&&s.players.every(other=>other.ready&&other.character&&connected(s,other)),'Six connected and ready players are required.');
     beginMatch(s,random);
   }else requireRule(false,'Unknown lobby action.');
 }
@@ -520,7 +563,7 @@ export function command(s,p,c){
       start(s,p,'tunnelSwitch',t.id,.65);break;
     case 'afterOverride':
       requireRule(s.rules.blackout&&s.contracted&&!s.afterOpen&&p.role==='Survivor'&&!insideAfterhours(p),
-        'An active Survivor must override from outside Afterhours.');
+        'An active Degen must override from outside Afterhours.');
       start(s,p,'afterOverride',t.id,s.rules.afterhoursOverride);break;
     default: requireRule(false,'Use the confidential terminal to select a suspect.');
   }
@@ -587,7 +630,7 @@ function complete(s,p,a,t){
     }
     case 'hatch':
       if(a.mode==='override'&&hatchMode(s,p,t)==='override'){
-        s.tunnel={state:'overridden',until:null};worldEvent(s,'tunnelOverride',t);doorNotice(s,p,'A Survivor overrode a tunnel entrance',kitHooks);
+        s.tunnel={state:'overridden',until:null};worldEvent(s,'tunnelOverride',t);doorNotice(s,p,'A Degen overrode a tunnel entrance',kitHooks);
       }else if(hatchAvailable(s,p,t)||(a.mode==='emergency'&&hatchMode(s,p,t)==='emergency')){
         uncarry(s,p);p.floor=p.floor==='L0'?'B1':'L0';p.x=t.x;p.z=t.z;p.input=readyState();
         if(p.floor==='B1')doorNotice(s,p,'A Survivor entered the tunnels',kitHooks);
@@ -602,7 +645,7 @@ function complete(s,p,a,t){
       break;
     case 'afterOverride':
       if(s.contracted&&!s.afterOpen&&p.role==='Survivor'&&!insideAfterhours(p)){
-        s.afterOpen=true;worldEvent(s,'afterOverride',t);doorNotice(s,p,'A Survivor overrode AFTERHØURS',kitHooks);
+        s.afterOpen=true;worldEvent(s,'afterOverride',t);doorNotice(s,p,'A Degen overrode AFTERHØURS',kitHooks);
       }
       break;
     case 'switch':
@@ -867,7 +910,7 @@ export function tick(s,now,dt=s.rules.step){
     const killer=s.players.find(p=>p.role==='Killer');
     const survivors=s.players.filter(p=>p.role==='Survivor');
     if(!s.outcome&&!fullPower(s)&&survivors.length===s.rules.seats-1&&survivors.every(afterhoursPatient)){
-      return finish(s,'Killer','All Survivors incapacitated in AFTERHØURS');
+      return finish(s,'Killer','All Degens incapacitated in AFTERHØURS');
     }
     advanceChase(s,killer,survivors);
     for(const p of survivors){

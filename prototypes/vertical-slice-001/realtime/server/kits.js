@@ -150,7 +150,7 @@ const abilities = {
     validate(near(s,p,t),'Find a nearby sigil.');
     validate(!s.kitWorld.fields.some(f=>f.sigil===t.id),'This sigil is already bonded.');
     const victims=s.players.filter(v=>survivor(v)&&standing(v)&&near(s,t,v,tuning(s).sigilRadius-.25));
-    validate(victims.length,'No Survivor is in the sigil’s radius.');
+    validate(victims.length,'No Degen is in the sigil’s radius.');
     const link=field(s,p,'unholy',t,{sigil:t.id,radius:tuning(s).sigilRadius,expires:Infinity,targets:victims.map(v=>v.id)});
     for(const v of victims){
       setEffect(s,v,'EXHAUSTED',Infinity,p,link.id);
@@ -166,7 +166,7 @@ const abilities = {
     const hatch=HATCHES.find(x=>x.id===c.target&&!x.egress);
     validate(!s.contracted&&!s.kitWorld.locks.tunnels&&s.tunnel.state!=='locked'&&near(s,p,hatch&&point(hatch.x,hatch.z,p.floor))&&p.floor==='L0','The tunnel entrance is unavailable.');
     if(s.tunnel.state!=='open')s.tunnel={state:'open',until:s.now+s.rules.tunnelOpenTime};
-    Object.assign(p,point(hatch.x,hatch.z,'B1'));doorNotice(s,p,'Survivor entered the tunnels',h);
+    Object.assign(p,point(hatch.x,hatch.z,'B1'));doorNotice(s,p,'Degen entered the tunnels',h);
   },
   lockIn(s,p,c){
     const key=c.target==='tunnels'?'tunnels':roomChoice(s,p,c.target).id;
@@ -204,7 +204,7 @@ const abilities = {
   },
   shutUp(s,p,c,h,skill,commit){
     const v=actor(s,c.target);
-    validate(v?.health==='DOWN'&&near(s,p,v,s.rules.equipmentReach),'No DØWNED Survivor in reach.');
+    validate(v?.health==='DOWN'&&near(s,p,v,s.rules.equipmentReach),'No DØWNED Degen in reach.');
     if(!commit)return intoChannel(s,p,skill,c,h);
     v.kit.muffledUntil=s.now+tuning(s).muffledLife;
   },
@@ -483,7 +483,7 @@ export function kitCounter(s,p,c,h,commit=false){
     validate(survivor(p)&&(c.target==='tunnels'?near(s,p,t,tuning(s).doorReach)||hatch:atEntrance(s,p,t))&&(w.locks[key]||s.contracted&&key!=='after'&&key!=='tunnels'&&['control','kitchen','office'].includes(key)&&!w.released[key]&&here(p)!==key),'Find a locked door or tunnel control.');
     if(!commit)return h.start(s,p,'kitCounter',c.target,tuning(s).manualOverride,{cast:c});
     if(w.locks[key])delete w.locks[key];else w.released[key]=true;
-    doorNotice(s,p,'Survivor overrode a locked door',h);return;
+    doorNotice(s,p,'Degen overrode a locked door',h);return;
   }
   const t=physicalTarget(s,p,c.target);
   validate(t?.kind==='barricade'?atEntrance(s,p,t):near(s,p,t,tuning(s).doorReach),'No eligible object in reach.');
@@ -694,7 +694,7 @@ export function activeKitView(s,p){
   }
   for(const v of s.players)if(p!==v&&survivor(v)&&v.floor===p.floor&&visibleTo(s,p,v)&&
     (v.health==='DOWN'||v.hp===1)&&distance(p,v)<=tuning(s).throwDistance){
-    add('ally',v,rosterById.get(v.character)?.name??'Survivor');
+    add('ally',v,rosterById.get(v.character)?.name??'Degen');
   }
   const contacts=available.filter(x=>['remove','unlock','sigil'].includes(x.type))
     .map(x=>({act:'kitCounter',mode:x.type==='unlock'?'unlock':'remove',target:x.id,label:x.type==='sigil'?'Break '+x.label:x.label,alternate:true}));

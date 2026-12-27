@@ -147,6 +147,6 @@ $('export').onclick=()=>{
   if (!report) return;
   const href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
   const link=document.createElement('a');
-  link.href=href;link.download='kau-device-benchmark.json';link.click();
+  link.href=href;link.download='degen-killers-club-device-benchmark.json';link.click();
   setTimeout(()=>URL.revokeObjectURL(href),1500);
 };

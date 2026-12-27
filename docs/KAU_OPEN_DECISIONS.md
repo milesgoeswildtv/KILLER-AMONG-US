@@ -1,4 +1,4 @@
-# Killeя Amøng Us V6 open decisions
+# Degen Killers Club V6 open decisions
 
 The master prompt and the 24 supplied images govern this branch. The full handoff ZIP, Character Production Bible V6, and both official promotional posters were absent from the workspace. Dropbox search returned no matches. Resolve undocumented mechanics against the Bible when it is available.
 
@@ -7,8 +7,8 @@ The accepted two-heart economy, one-damage basic attacks, three-second DØNT SLI
 | Open decision | Development behavior |
 | --- | --- |
 | Ability balance | DEV_KIT centralizes provisional cooldowns, reaches, movement modifiers, field sizes, charge counts and timings. Default cooldown 24 s, channel 2 s, manual counter-override 6 s, general throwing reach 6 m, field radius 2.5 m and five active fields per owner. Projectile attacks use 7 m, 0.54 m lateral tolerance and 0.75 s windup. CLØCK ØUT has 1.65 m reach. |
-| TICK TØCK lock release | The 15 s deadline deals one normal hit to eligible occupants once. The lock stays closed until a Survivor performs a manual override at an entrance. |
-| Lock precedence | Ability locks take precedence over power and MY HØUSE. An outside Survivor can reopen north, east or south after general LØCKDØWN. AFTERHØURS retains its existing outside override and circuit requirement. |
+| TICK TØCK lock release | The 15 s deadline deals one normal hit to eligible occupants once. The lock stays closed until a Degen performs a manual override at an entrance. |
+| Lock precedence | Ability locks take precedence over power and MY HØUSE. An outside Degen can reopen north, east or south after general LØCKDØWN. AFTERHØURS retains its existing outside override and circuit requirement. |
 | Tunnels | QUEENPIN's manual lock is independent of the 45-second timer and ordinary tunnel lockout. The emergency egress remains usable from below. |
 | SHUT UP | YELL is suppressed for 35 s or until the DOWN state ends. YELL is local audio with a four-second repeat interval. Revive, walkies and the DOWN timer retain their ordinary behavior. |
 | WILDCARD upgrades | The first valid upgrade uses the recorded original ordinary item and adds one charge. Exclusive resources are outside the provisional upgrade pool. |

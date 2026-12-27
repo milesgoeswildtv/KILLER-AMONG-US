@@ -232,21 +232,21 @@ function roomAction(state, player, command, board, config, now, random) {
       break;
     case 'revive': {
       const recipient = state.players.find(other => other.id === command.target && revivable(other));
-      requireRule(recipient, 'Choose an eligible Survivor to revive.');
+      requireRule(recipient, 'Choose an eligible Degen to revive.');
       if (config.roomCapacity) requireRule(hasRoomCapacity(state, recipient, 'after', board, config),
         'There is no recovery space in Afterhours.');
       consume(player, 'healthPack');
       recover(recipient, config.reviveHp);
       recipient.position = board.anchor('after');
-      recipient.feedback = 'A Survivor revived you at Afterhours.';
+      recipient.feedback = 'A Degen revived you at Afterhours.';
       player.feedback = 'Revival complete.';
       break;
     }
     case 'rescue': {
       const recipient = rescueTargets(state, player, board, config).find(other => other.id === command.target);
-      requireRule(recipient, 'Choose an adjacent Downed Survivor.');
+      requireRule(recipient, 'Choose an adjacent Downed Degen.');
       recover(recipient, 1);
-      recipient.feedback = 'A Survivor helped you up.';
+      recipient.feedback = 'A Degen helped you up.';
       player.feedback = 'Rescue complete.';
       break;
     }

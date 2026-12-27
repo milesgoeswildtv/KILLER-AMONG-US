@@ -1,5 +1,5 @@
 import { suspects } from './characters.js';
-import { button, el, roomNames } from './ui.js';
+import { button, el, roomNames, roleLabel, systemFeedback } from './ui.js';
 import { costText, formatTime, healthDisplay, itemDetails, matchTime, phases, primaryActions, symbols } from './hud-model.js';
 import { createHudModal } from './lockdown-hud-modal.js';
 
@@ -57,7 +57,7 @@ function renderObjectives(view) {
         el('li', {}, `Still Here · ${event.name} detected ${event.direction} of your marker`))) : null),
     subsection('extraction', 'Extraction', el('ul', { class: 'lkd-world-list' }, exits),
       el('p', { class: 'lkd-objective-hint' }, me.role === 'Killer' ?
-        'Prevent Survivor extraction.' : 'Restore all four generators to enable escape.')),
+        'Prevent Degen extraction.' : 'Restore all four generators to enable escape.')),
     me.floor === 'B1' ? subsection('tunnel', 'Underbelly', el('p', { class: 'lkd-objective-hint' },
       view.shutdown ? 'Shutdown in effect. Use emergency egress.' : 'Northern circuit online.'),
     view.gates.length ? el('ul', { class: 'lkd-world-list' }, view.gates.map(gate => el('li', {},
@@ -168,7 +168,7 @@ export function createLockdownHUD(board, { send, navigation, returnHome }) {
         el('div', { class: 'lkd-identity-copy' }, el('strong', {}, me.character ?? account?.name),
           account?.name && account.name !== me.character ? el('span', { class: 'lkd-seat-name' }, account.name) : null,
           el('span', { class: 'lkd-location' }, location)),
-        el('small', { class: 'lkd-role', title: 'Your private role' }, me.role));
+        el('small', { class: 'lkd-role', title: 'Your private role' }, roleLabel(me.role)));
     });
     const hp = healthDisplay(me);
     changes('health', [hp, me.hp, me.maxHP, me.downUntil, hud.recovery?.endsAt], () => {
@@ -263,7 +263,7 @@ export function createLockdownHUD(board, { send, navigation, returnHome }) {
       me.intelligence, hud.identification, hud.extractionNearby, me.observations],
     () => details.replaceChildren(...renderObjectives(view)));
 
-    const message = me.feedback?.toLowerCase() === 'submission received.' ? '' : me.feedback ?? '';
+    const message = me.feedback?.toLowerCase() === 'submission received.' ? '' : systemFeedback(me.feedback) ?? '';
     feedback.hidden = !message;
     set(feedback, message);
     if (before && before.status !== view.status && view.status !== 'pre' && view.phase === 'playing') {

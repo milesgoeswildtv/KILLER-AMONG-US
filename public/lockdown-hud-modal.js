@@ -92,7 +92,7 @@ export function createHudModal({ getView, run, move, navigation }) {
       signature: 'This signature is unavailable in the current build or state.',
       exclusive: data?.state === 'locked' ? 'This slot unlocks for the Killer after Løckdøwn.' :
         'This exclusive ability is unavailable in the current build.',
-      attack: 'Healthy Survivors cannot be directly attacked. The post-Løckdøwn skillshot and its cost are unavailable in this build.',
+      attack: 'Healthy Degens cannot be directly attacked. The post-Løckdøwn skillshot and its cost are unavailable in this build.',
     })[key];
     return [
       el('p', { class: 'lkd-terminal-meta' }, summary),

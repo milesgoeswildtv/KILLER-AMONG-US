@@ -52,7 +52,7 @@ LOCKDOWN_APP_DIST="$PWD/public/realtime" npm --prefix prototypes/vertical-slice-
 
 Open `http://localhost:3000/realtime/`, create a lobby, choose a character, fill the empty seats with bots and start. The Workshop is in the southwest. Restore Generator SW to see its powered lighting. Choose the desired graphics tier under Settings.
 
-The capture harness creates six seats on the real standalone server and uses valid movement inputs to walk a Survivor into the Workshop and corridor. It uses an eight-second repair duration for the capture session. GPU features and visibility are evaluated from normal game state. With the baseline passed, one build substitution intercepts only static asset fetches. Both builds use the same live match server and player, location and camera.
+The capture harness creates six seats on the real standalone server and uses valid movement inputs to walk a Degen into the Workshop and corridor. It uses an eight-second repair duration for the capture session. GPU features and visibility are evaluated from normal game state. With the baseline passed, one build substitution intercepts only static asset fetches. Both builds use the same live match server and player, location and camera.
 
 ```sh
 GRAPHICS_BUILD=/path/to/current/realtime-dist \

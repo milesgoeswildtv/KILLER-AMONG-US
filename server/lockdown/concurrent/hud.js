@@ -41,7 +41,7 @@ function personalAbility(player, state, config, actions, observing) {
   const authored = signature(player);
   const choice = actions.find(action => action.action === 'signature' || action.action === 'marker');
   const costs = {
-    greatlegs: 'Free. Adjacent Downed Survivor.',
+    greatlegs: 'Free. Adjacent Downed Degen.',
     squeaky: 'One HP to you or an adjacent injured player. Uses your current resource cycle.',
     highsmokezz: '1 AP. Your marker privately reports its first nearby detection.',
   };
@@ -54,7 +54,7 @@ function personalAbility(player, state, config, actions, observing) {
     authored.id === 'highsmokezz' && !player.ap ? 'Requires 1 AP.' :
       authored.id === 'squeaky' && (player.spentMovement || player.ap < config.actions.general) ?
         'Requires your unused resource cycle.' :
-        authored.id === 'greatlegs' ? 'Reach an adjacent Downed Survivor.' : null;
+        authored.id === 'greatlegs' ? 'Reach an adjacent Downed Degen.' : null;
   return {
     passive: { state: 'unavailable' },
     signature: {

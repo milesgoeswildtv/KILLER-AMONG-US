@@ -16,7 +16,7 @@ Native buttons, selects and dialogs support mouse, touch and keyboard. **E** inv
 
 ## Visual language
 
-Charcoal and smoked glass keep the map dominant. Brass is neutral, subdued green identifies Survivor advantage and subdued crimson identifies Killer advantage. Amber emphasizes the final minute. Each state has a text label. The public reveal uses a short banner and an optional sound in the Match menu. The HUD honors reduced-motion settings.
+Charcoal and smoked glass keep the map dominant. Brass is neutral, subdued green identifies Degen advantage and subdued crimson identifies Killer advantage. Amber emphasizes the final minute. Each state has a text label. The public reveal uses a short banner and an optional sound in the Match menu. The HUD honors reduced-motion settings.
 
 | Symbol | Meaning |
 | --- | --- |

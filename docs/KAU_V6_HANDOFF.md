@@ -1,11 +1,11 @@
-# Killeя Amøng Us V6 implementation handoff
+# Degen Killers Club V6 implementation handoff
 
 Development starts from production revision ee6f27d on development/v6-overhaul. The game runs at /realtime/. No production deployment was performed.
 
 ## Implementation checklist
 
 - [x] Read the master assignment and inspect all 24 supplied original images.
-- [x] Use a single 12-archetype registry across real-time selection, lobby, role reveal, archive, THE SHIT LIST and the gameplay HUD.
+- [x] Use a single 12-archetype registry across real-time selection, lobby, role reveal, archive, The Degen List and the gameplay HUD.
 - [x] Package full and thumbnail derivatives for both roles while retaining the original ZIP separately.
 - [x] Add the authoritative kit runtime, source-tagged effects, role checks, targeting, ownership, cooldowns and counterplay. Verify the covered cases below.
 - [x] Expand the canonical HQ and exercise navigation, collision, LOS, objective connectivity and egress.
@@ -28,7 +28,7 @@ The paths below are relative to prototypes/vertical-slice-001 unless otherwise s
 
 **Verified** means an automated test exercised the named mechanic. **Integrated** means there is a server and presentation path and specific playtest cases remain. All 72 slots use provisional presentation. Unique role-specific prop and animation production remains outstanding.
 
-| Archetype | Survivor passive | Survivor ability one | Survivor ability two | Killer passive | Basic attack | Killer special |
+| Archetype | Degen passive | Degen ability one | Degen ability two | Killer passive | Basic attack | Killer special |
 | --- | --- | --- | --- | --- | --- | --- |
 | ØCCULTIST | ØCCULTIST sensing · integrated | DISTØRTIØN · integrated | BLØØD BØND · one-hit transfer verified | ØCCULTIST sensing · integrated | PENANCE · verified | UNHØLY GRØUND · integrated |
 | QUEENPIN | QUEENPIN door states · integrated | MY HØUSE · integrated | CEØ · integrated | QUEENPIN door notifications · integrated | ATTACK · verified | LØCK-IN · override verified |
@@ -89,7 +89,7 @@ The last command is a Wrangler dry run. No separate lint or typecheck script is 
 
 ## Observed validation
 
-- Root test suite passed all 11 entry points. Realtime suite passed all 69 tests, including 30 V6 cases. The six-seat V6 HTTP case verified private loading, synchronized reveal, kit snapshots and flashlight input. The authoritative outcome fixtures verified all-five AFTERHØURS and a Survivor extraction win.
+- Root test suite passed all 11 entry points. Realtime suite passed all 69 tests, including 30 V6 cases. The six-seat V6 HTTP case verified private loading, synchronized reveal, kit snapshots and flashlight input. The authoritative outcome fixtures verified all-five AFTERHØURS and a Degen extraction win.
 - Both Chromium automation cases passed. The two-browser case ran desktop keyboard and emulated iPhone landscape touch against one real room with four bots. The touch drag moved the player without moving the page. This was viewport and input emulation, not a physical iPhone.
 - Vite and Wrangler dry-run builds passed. The role-art derivatives total about 3 MB, the menu smoke loaded just two archive assets initially and did not load the 3D renderer until pregame. Vite reported an existing large lazy-loaded rendering chunk.
 - One software WebGL smoke sample from Chromium + SwiftShader with two active browser clients observed 3.66 FPS, a 273 ms frame interval, 89 draw calls, 8,502 triangles and a 966 × 604 render buffer under AUTO. The sample showed 52 ms localhost request round-trip time. GPU timing was unavailable. These figures characterize the software test environment and do not establish device or release performance.

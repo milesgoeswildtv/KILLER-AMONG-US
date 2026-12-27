@@ -1,4 +1,4 @@
-# KILLER AMONG US
+# Degen Killers Club
 
 A multiplayer investigation game set inside Full Tilt Headquarters. Six to eight players investigate the same case. One is secretly the Killer and must reconstruct their own crime before an Investigator solves it.
 
@@ -47,7 +47,7 @@ The implementation retains Cloudflare Workers, per-match Durable Objects, lobby 
 
 The hosted issuer is `https://qcmfnkuyinhfdxnuvneb.supabase.co/auth/v1`. Its discovery document advertises authorization-code and refresh grants, S256 PKCE, and asymmetric OIDC verification keys. The adapter uses the same confidential client flow as the existing Network integrations. Game sign-out clears the server session and leaves the central CrashØut account signed in.
 
-The hosted project has clients for Poker and SHYST. KILLER AMONG US needs its own confidential `client_secret_basic` client with the exact production callback `https://killer-among-us.afterdarklabs.workers.dev/api/auth/network/callback`. Supply its client ID, secret and callback through Worker configuration as `CRASHOUT_OIDC_CLIENT_ID`, `CRASHOUT_OIDC_CLIENT_SECRET`, and `CRASHOUT_OIDC_REDIRECT_URI`. Use platform secret storage for the secret. A real Network browser round trip requires that registration and a disposable account.
+The hosted project has clients for Poker and SHYST. Degen Killers Club needs its own confidential `client_secret_basic` client with the exact production callback `https://killer-among-us.afterdarklabs.workers.dev/api/auth/network/callback`. Supply its client ID, secret and callback through Worker configuration as `CRASHOUT_OIDC_CLIENT_ID`, `CRASHOUT_OIDC_CLIENT_SECRET`, and `CRASHOUT_OIDC_REDIRECT_URI`. Use platform secret storage for the secret. A real Network browser round trip requires that registration and a disposable account.
 
 `wrangler.toml` targets the existing `killer-among-us` Worker. The v1 migration records its legacy `MatchLobby` namespace. The additive v2 migration creates separate `GameRoom` and `GameIdentity` namespaces and keeps legacy match data intact. Existing lobbies do not transfer to v0.3. Drain active legacy matches before the cutover. Cloudflare requires a direct deployment for this migration, so plan the cutover after login configuration and live sign-in verification. CI runs verification and has no deploy step. The existing Worker configuration opts into the approved hosted playtest with provisional rules using `HOSTED_PLAYTEST=true`. Hosted play uses the real CrashØut login. The loopback development identity stays local. The project version and lockfile are independent of CrashØut Network.
 

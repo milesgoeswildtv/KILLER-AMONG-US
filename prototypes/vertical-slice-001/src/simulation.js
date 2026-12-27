@@ -17,7 +17,7 @@ for(const [hatch, positions] of Object.entries(HATCHES)){
   }
 }
 TARGETS.push({id:'tunnelGate',floor:'underbelly',label:'Service gate',x:4.75,z:-14,useX:4.75,useZ:-13.12,height:1.4});
-export const LIGHTING = ['NORMAL POWER', 'SURVIVOR ADVANTAGE', 'KILLER ADVANTAGE', 'BLACKOUT'];
+export const LIGHTING = ['NORMAL POWER', 'DEGEN ADVANTAGE', 'KILLER ADVANTAGE', 'BLACKOUT'];
 export function createState() {
   return {
     floor:'surface', tunnelGate:false, aim:null, x: -1.67, z: .95, vx: 0, vz: 0, facing: -.4, health: 'healthy', elapsed: 0, lighting: 0,

@@ -2,10 +2,10 @@ import { suspects } from '../../public/characters.js';
 
 const concepts = {
   kass: ['Follow My Lead', 'Rally nearby players for +2 movement next turn.',
-    'Royal Decree', 'Compromise an interaction so the next eligible Survivor takes one damage.'],
+    'Royal Decree', 'Compromise an interaction so the next eligible Degen takes one damage.'],
   sam: ['Light It Up', 'Place temporary shared illumination in an unpowered area.',
     'Burn It Down', 'Arm a one-damage trap that temporarily extinguishes the victim’s personal light.'],
-  greatlegs: ['Party’s Not Over', 'Restore an adjacent Downed Survivor to 1 HP without a Health Pack or ordinary rescue.',
+  greatlegs: ['Party’s Not Over', 'Restore an adjacent Downed Degen to 1 HP without a Health Pack or ordinary rescue.',
     'Party Crasher', 'Arm a one-damage trap that prevents movement next turn.'],
   wescoastin: ['I’ll Go First', 'Temporarily mark detected nearby traps for approaching teammates.',
     'Wrong Turn', 'Place a false trap marker at a harmless location.'],

@@ -1,6 +1,6 @@
-# Vault and Survivor pair review
+# Vault and Degen pair review
 
-This branch builds the QUEENPIN and HELLBUNNY Survivor variants, applies a Vault-only finish pass and exercises both in a six-seat local match. The playable map and its interactions, the camera, the multiplayer rules and the Killer variants inherit revision `1c7b39e`. The Vault is the only environment in this review.
+This branch builds the QUEENPIN and HELLBUNNY Degen variants, applies a Vault-only finish pass and exercises both in a six-seat local match. The playable map and its interactions, the camera, the multiplayer rules and the Killer variants inherit revision `1c7b39e`. The Vault is the only environment in this review.
 
 ## Character review
 
@@ -8,10 +8,10 @@ The approved illustrations were used for hair silhouettes, garments, complexion,
 
 | Variant | Triangles | Materials | Embedded images | GLB size | Joints |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| QUEENPIN Survivor | 37,765 | 21 | 8 | 1.79 MB | 32 |
-| QUEENPIN Survivor mobile | 26,271 | 20 | 8 | 1.33 MB | 32 |
-| HELLBUNNY Survivor | 36,365 | 25 | 11 | 1.99 MB | 32 |
-| HELLBUNNY Survivor mobile | 25,539 | 24 | 11 | 1.56 MB | 32 |
+| QUEENPIN Degen | 37,765 | 21 | 8 | 1.79 MB | 32 |
+| QUEENPIN Degen mobile | 26,271 | 20 | 8 | 1.33 MB | 32 |
+| HELLBUNNY Degen | 36,365 | 25 | 11 | 1.99 MB | 32 |
+| HELLBUNNY Degen mobile | 25,539 | 24 | 11 | 1.56 MB | 32 |
 
 All four GLBs validate with zero errors. HELLBUNNY exports have 10 validator warnings each and QUEENPIN exports have eight each. The review package includes diagnostic renders, editable packed Blender files, comparison sheets and the original approved references for these two roles. Unseen garment and hair surfaces were reconstructed conservatively from the front illustrations.
 
@@ -23,7 +23,7 @@ The Vault adds separate limestone floor and black marble counter finishes, each 
 
 | Fixed-camera capture | Medium before draws / triangles | Medium candidate draws / triangles | Ultra candidate draws / triangles |
 | --- | ---: | ---: | ---: |
-| Powered with both Survivors | 152 / 86,726 | 169 / 111,794 | 170 / 111,796 |
+| Powered with both Degens | 152 / 86,726 | 169 / 111,794 | 170 / 111,796 |
 | BLACKØUT with flashlight | 153 / 86,738 | 170 / 111,806 | 208 / 154,488 |
 
 Matched images use the same actor coordinates, canonical camera, 1,024 × 576 viewport and 819 × 460 internal render resolution. These are rendered frame counters. The higher Ultra flashlight workload includes additional shadow work. Current surface detail is an incremental pass on the existing room. The wider reference's lighting depth, fixture and prop detail, and character realism remain outstanding.
@@ -31,7 +31,7 @@ Matched images use the same actor coordinates, canonical camera, 1,024 × 576 vi
 ## Verification
 
 - Realtime tests passed 96 of 96, root tests passed 12 of 12 and prototype simulation tests passed eight of eight. The production Realtime Vite build passed with an existing large-bundle advisory.
-- A local authoritative match used six occupied seats, with a rendered player and protocol clients for the other seats. It crossed both Vault entrances, verified flashlight operation, restored only NW power, loaded both new Survivor rigs together and searched `loot:vault:1`. A second browser instance rejoined the same seat with an emulated iPhone viewport and drove the existing joystick without scrolling. Match and comparable capture runs reported no browser errors.
+- A local authoritative match used six occupied seats, with a rendered player and protocol clients for the other seats. It crossed both Vault entrances, verified flashlight operation, restored only NW power, loaded both new Degen rigs together and searched `loot:vault:1`. A second browser instance rejoined the same seat with an emulated iPhone viewport and drove the existing joystick without scrolling. Match and comparable capture runs reported no browser errors.
 - The recording is approximately 41 seconds of actual play. The local test uses the server's accelerated repair and loot timing. Its recorded video cadence is independent of the frame-rate benchmark.
 - The shipped Quick Vault benchmark completed on Cloud Chromium using ANGLE SwiftShader software rendering at Medium and 921 × 518 internal resolution. It loaded all expected rigs in each scene. It measured 1.20 FPS powered (10 intervals), 2.12 FPS with flashlight (17 intervals), and 1.04 FPS with six moving characters (nine intervals). The Cloud run missed the 30 FPS gate. This sample is too small for a useful tail-latency comparison, and the software renderer cannot establish the phone result. The exported report includes actual intervals and display settings.
 - The physical-device benchmark of revision `734d397` predates these assets. The 30 FPS floor for this branch still needs a physical-device run. The local preview exposes the existing benchmark at `/realtime/benchmark.html?scene=vault`, with powered, flashlight and six-character scenes.

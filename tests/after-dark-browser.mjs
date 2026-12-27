@@ -43,13 +43,13 @@ test('AFTER DARK presents the intro, archive, canonical roster, and persistent s
     assert.equal(await page.locator('[data-intro]').count(),0);
     await page.waitForTimeout(950);
     await screenshot(page,'01-desktop-home');
-    assert.deepEqual(await page.locator('#ad-home button').allTextContents(),['CREATE LOBBY ↗','JOIN LOBBY ↗','THE SHIT LIST ↗','Behind the Degens ↗','SETTINGS ↗']);
+    assert.deepEqual(await page.locator('#ad-home button').allTextContents(),['CREATE LOBBY ↗','JOIN LOBBY ↗','THE DEGEN LIST ↗','Behind the Degens ↗','SETTINGS ↗']);
     assert.equal(await page.locator('#world canvas').count(),0);
     assert.ok(!requests.some(url=>/render-.*\.js|\.glb$/.test(url)));
     const arts = requests.filter(url=>url.includes('/assets/behind-the-degens/'));
     assert.ok(arts.length > 0 && arts.length <= 3, 'home should only request active and upcoming art');
     assert.equal(await page.locator('#archive-frames video').evaluate(video=>video.muted), true);
-    await nav(page,'THE SHIT LIST').click();
+    await nav(page,'THE DEGEN LIST').click();
     assert.equal(await page.locator('#ad-cast .cast-entry').count(),12);
     await page.waitForTimeout(350);
     await screenshot(page,'02-desktop-roster');
@@ -59,7 +59,7 @@ test('AFTER DARK presents the intro, archive, canonical roster, and persistent s
     await page.waitForTimeout(1100);
     await screenshot(page,'03-desktop-profile');
     const first = await page.locator('.cast-art img').getAttribute('src');
-    await page.getByRole('button',{name:'killer',exact:true}).click();
+    await page.getByRole('button',{name:'Killer',exact:true}).click();
     await page.waitForFunction(() => document.querySelector('.cast-art img').naturalWidth > 0);
     assert.notEqual(await page.locator('.cast-art img').getAttribute('src'),first);
     await page.keyboard.press('Escape');
@@ -125,7 +125,7 @@ test('desktop and touch clients share a real lobby, handle join errors, and ente
     assert.equal(await phone.locator('#world canvas').count(),0);
     await phone.waitForTimeout(400);
     await screenshot(phone,'05-mobile-home');
-    await nav(phone,'THE SHIT LIST').tap();
+    await nav(phone,'THE DEGEN LIST').tap();
     await phone.waitForTimeout(400);
     await screenshot(phone,'06-mobile-roster');
     await phone.getByRole('button',{name:'Home',exact:true}).tap();
@@ -151,7 +151,7 @@ test('desktop and touch clients share a real lobby, handle join errors, and ente
     await phone.waitForFunction(() => document.querySelectorAll('#roster button').length === 12);
     await phone.unroute('**/api/roster',delayRoster);
     assert.equal(await phone.locator('#current-code').textContent(),code);
-    await page.waitForFunction(() => document.querySelectorAll('#seats span').length === 2);
+    await page.waitForFunction(() => window.realtime?.state.occupied === 2);
     await screenshot(page,'07-desktop-lobby');
     await phone.setViewportSize({width:844,height:390});
     await screenshot(phone,'08-mobile-landscape-lobby');

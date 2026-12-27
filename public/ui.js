@@ -33,3 +33,7 @@ export const roomNames = {
   vault: 'The Vault', control: 'Control Room', high: 'High Roller Room', after: 'Afterhours',
   casino: 'Casino Floor', kitchen: 'Kitchen', workshop: 'Workshop', office: 'Back Office', back: 'Back Room',
 };
+
+// Existing room records store the original role and may include older system messages.
+export const roleLabel = role => role === 'Survivor' ? 'Degen' : role;
+export const systemFeedback = text => text?.replace(/\bSurvivor(s?)\b/g, 'Degen$1');

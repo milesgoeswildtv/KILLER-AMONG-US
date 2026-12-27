@@ -147,13 +147,13 @@ async function handleAPI(req, env, url) {
 
 async function handleRealtime(req, env, url) {
   const action = url.pathname.slice('/realtime/api/'.length);
-  if (!['roster', 'create', 'join', 'sync', 'leave'].includes(action)) {
+  if (!['roster', 'create', 'join', 'sync', 'leave', 'events'].includes(action)) {
     return json({ error: 'Unknown route.' }, 404);
   }
-  if (req.method !== (action === 'roster' ? 'GET' : 'POST')) {
+  if (req.method !== (['roster', 'events'].includes(action) ? 'GET' : 'POST')) {
     return json({ error: 'Method not allowed.' }, 405);
   }
-  if (req.method === 'POST') requireOrigin(req, url);
+  if (req.method === 'POST' || action === 'events') requireOrigin(req, url);
   const local = isLocal(url, env);
   const identity = await authenticate(req, env);
   if (action === 'roster') {
@@ -163,9 +163,20 @@ async function handleRealtime(req, env, url) {
     });
   }
   if (!identity) return json({ error: 'Sign in to access the game.' }, 401);
+  const room = candidate => env.REALTIME_MATCHES.getByName(`${local ? 'local' : 'release'}:${candidate}`);
+  if (action === 'events') {
+    if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return json({error:'WebSocket required.'},426);
+    const [protocol, grant] = (req.headers.get('sec-websocket-protocol') ?? '').split(',').map(s=>s.trim());
+    const [candidate, secret, extra] = (grant ?? '').split('.');
+    if (protocol !== 'hq-v1' || extra!==undefined || !lobbyCodeFormat.test(candidate) || !tokenFormat.test(secret??'')) {
+      return json({error:'Invalid seat.'},401);
+    }
+    return room(candidate).fetch(new Request('https://room/events',{headers:{
+      Upgrade:'websocket','X-Seat-Subject':identity.subject,Authorization:grant,
+    }}));
+  }
   const data = await commandBody(req);
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new GameError('Invalid command.', 400);
-  const room = candidate => env.REALTIME_MATCHES.getByName(`${local ? 'local' : 'release'}:${candidate}`);
   if (action === 'create') {
     for (let attempt = 0; attempt < 4; attempt++) {
       const candidate = code();

@@ -1,6 +1,6 @@
 export const phases = {
   pre: { label: 'Pre-Løckdøwn', tone: 'neutral' },
-  survivor: { label: 'Survivor Løckdøwn', tone: 'survivor', message: 'Escape B can be opened once all generators are online.' },
+  survivor: { label: 'Degen Løckdøwn', tone: 'survivor', message: 'Escape B can be opened once all generators are online.' },
   killer: { label: 'Killer Løckdøwn', tone: 'killer', message: 'Escape A is the only extraction point.' },
 };
 
@@ -49,7 +49,7 @@ export function costText(cost) {
 
 export const itemDetails = {
   tiltJuice: { label: 'Tilt Juice', icon: '∿', description: 'Refills movement to your current maximum. Bad decisions require energy.' },
-  healthPack: { label: 'Health Pack', icon: '✚', description: 'Restore 1 HP to an eligible nearby player. A Survivor can also revive an ally at powered Afterhours.' },
+  healthPack: { label: 'Health Pack', icon: '✚', description: 'Restore 1 HP to an eligible nearby player. A Degen can also revive an ally at powered Afterhours.' },
   flashlight: { label: 'Flashlight', icon: '◈', description: 'Switch to a directional beam. Aim it from your contextual actions.' },
   lockpick: { label: 'Lockpick', icon: '⌁', description: 'Shorten an emergency release at an eligible closed gate.' },
   walkie: { label: 'Walkie', icon: '◖', description: 'Talk to players carrying a Walkie.' },

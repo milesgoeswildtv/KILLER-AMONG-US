@@ -3,7 +3,7 @@ import test from 'node:test';
 import { BLACKOUT_RULES } from '../shared/config.js';
 import { AFTER_OVERRIDE, GENERATORS, HATCHES, PANEL, RECOVERY, TERMINAL, blocked, distance,
   illuminated, lineClear, point, roomOpen, visibleTo } from '../shared/world.js';
-import { createRealtime, addSeat, ROSTER, lobbyCommand, command, damage, input, paceFor, tick } from '../server/match.js';
+import { createRealtime, prepareHq, addSeat, ROSTER, lobbyCommand, command, damage, input, paceFor, tick } from '../server/match.js';
 import { view } from '../server/view.js';
 import { route } from '../server/navigation.js';
 import { blackoutSpawns } from '../server/blackout.js';
@@ -36,6 +36,21 @@ function put(p,at){Object.assign(p,at,{vx:0,vz:0,inputAt:0,stepDistance:0});}
 function power(s,...ids){for(const id of ids)s.generators[id].progress=s.rules.repair;}
 const use=(s,p,kind,id)=>command(s,p,{act:'interact',kind,id});
 const attack=(s,p)=>command(s,p,{act:'attack'});
+
+test('migrating a countdown in progress keeps the assigned Killer private until play starts',()=>{
+  const s=create();
+  lobbyCommand(s,s.players[0],{act:'start'},()=>0);
+  const killer=s.players.find(p=>p.role==='Killer');
+  prepareHq(s,()=>{throw Error('The existing assignment must survive migration');});
+  for(const p of s.players){
+    const snapshot=view(s,p);
+    assert.equal(snapshot.lobbyRole,p.role);
+    assert.equal(snapshot.seats.length,p===killer?6:5);
+    if(p!==killer)assert.ok(!JSON.stringify(snapshot).includes(killer.id));
+  }
+  clock(s,3.04);
+  assert.equal(view(s,s.players[1]).killer.id,killer.id);
+});
 
 test('the lobby never discloses roles and all seats receive the same authoritative reveal when the match initializes',()=>{
   const s=create();

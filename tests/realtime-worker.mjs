@@ -26,7 +26,23 @@ async function signIn(cookie) {
   return response.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
 }
 
-test('the hosted High FPS path preserves the existing game and supports six authenticated seats', async () => {
+async function subscribe(cookie, token) {
+  const url=new URL(realtime+'events',base);
+  url.protocol=url.protocol==='https:'?'wss:':'ws:';
+  const socket=new WebSocket(url,{
+    protocols:['hq-v1',token],headers:{Origin:base,Cookie:cookie},
+  });
+  const messages=[];
+  socket.addEventListener('message',event=>messages.push(event.data));
+  await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('Timed out opening HQ events')),5000);
+    socket.addEventListener('open',()=>{clearTimeout(timer);resolve();},{once:true});
+    socket.addEventListener('error',()=>{clearTimeout(timer);reject(Error('HQ subscription refused'));},{once:true});
+  });
+  return {socket,messages};
+}
+
+test('the hosted High FPS path preserves the existing game and supports six authenticated seats', async t => {
   const legacy = await fetch(base + '/');
   assert.equal(legacy.status, 200);
   assert.equal((await fetch(base + '/api/health')).status, 200);
@@ -38,7 +54,7 @@ test('the hosted High FPS path preserves the existing game and supports six auth
   const html = await page.text();
   assert.doesNotMatch(html, /Display name|id="name"/i);
   assert.match(html, /Sign in with CrashØut NetwØrk/);
-  const script = html.match(/src="(\/realtime\/assets\/index-[^"]+\.js)"/)?.[1];
+  const script = html.match(/src="(\/realtime\/assets\/(?:game|index)-[^"]+\.js)"/)?.[1];
   assert.ok(script);
   assert.equal((await fetch(base + script)).status, 200);
 
@@ -65,17 +81,57 @@ test('the hosted High FPS path preserves the existing game and supports six auth
   await check(await join(outsider, another.state.code), 404);
 
   const lobbyCommand = (index, command) => sync(index, { matchId: host.state.matchId, command });
-  await check(await lobbyCommand(0, { act: 'choose', character: roster[0].id }), 200);
-  assert.match((await check(await lobbyCommand(1, { act: 'choose', character: roster[0].id }), 200)).notice, /already selected/i);
-  await Promise.all(seats.slice(1).map(async (_, index) =>
-    check(await lobbyCommand(index + 1, { act: 'choose', character: roster[index + 1].id }), 200)));
-  await Promise.all(seats.map(async (_, index) => check(await lobbyCommand(index, { act: 'ready', ready: true }), 200)));
-  const { state: loading } = await check(await lobbyCommand(0, { act: 'start' }), 200);
-  assert.equal(loading.phase, 'loading');
-  assert.ok(loading.seats.every(seat => !('role' in seat) && !('subject' in seat)));
+  const watchers=await Promise.all(seats.map((entry,i)=>subscribe(cookies[i],entry.token)));
+  t.after(()=>watchers.forEach(({socket})=>socket.close()));
+  await assert.rejects(subscribe(cookies[1],seats[0].token),/refused/);
+  const states=await Promise.all(seats.map(async(_,i)=>(await check(await sync(i,{}),200)).state));
+  const killer=states.findIndex(s=>s.lobbyRole==='Killer');
+  const degens=states.map((_,i)=>i).filter(i=>i!==killer);
+  const killerIdBefore=states[killer].meId;
+  assert.equal(states.filter(s=>s.lobbyRole==='Killer').length,1);
+  for(const [i,s] of states.entries()){
+    assert.equal(s.lobbyEvents,true);
+    assert.equal(s.occupied,6);
+    assert.equal(s.seats.length,i===killer?6:5);
+    if(i!==killer)assert.ok(!JSON.stringify(s).includes(killerIdBefore));
+  }
+  const pick=async(i,character)=>check(await lobbyCommand(i,{act:'choose',character}),200);
+  const ready=async(i,value)=>check(await lobbyCommand(i,{act:'ready',ready:value}),200);
+  await pick(killer,roster[0].id);
+  await ready(killer,true);
+  assert.equal((await pick(degens[0],roster[0].id)).notice,undefined);
+  assert.equal((await check(await sync(killer,{}),200)).state.seats.find(s=>s.id===killerIdBefore).ready,true);
+  assert.match((await pick(degens[1],roster[0].id)).notice,/already selected/i);
+  for(const [index,i] of degens.entries())await pick(i,roster[index].id);
+  for(const i of degens)await ready(i,true);
+  const index=degens[0],otherTab=await subscribe(cookies[index],seats[index].token);
+  otherTab.socket.close();
+  await wait(100);
+  assert.equal((await check(await sync(0,{}),200)).state.readyCount,6);
+  watchers[index].socket.close();
+  await wait(150);
+  assert.equal((await check(await sync(0,{}),200)).state.readyCount,5);
+  assert.match((await check(await lobbyCommand(0,{act:'start'}),200)).notice,/ready/i);
+  watchers[index]=await subscribe(cookies[index],seats[index].token);
+  await ready(index,true);
+  await wait(200);
+  const counts=watchers.map(w=>w.messages.length);
+  assert.ok(watchers.every(w=>w.messages.length>0&&w.messages.every(m=>m==='refresh')));
+  await wait(11000);
+  assert.deepEqual(watchers.map(w=>w.messages.length),counts,'No idle socket traffic');
+  const {state:loading}=await check(await lobbyCommand(0,{act:'start'}),200);
+  assert.equal(loading.phase,'loading');
+  assert.ok(loading.seats.every(s=>!('role' in s)&&!('subject' in s)));
+  assert.equal((await check(await lobbyCommand(0,{act:'start'}),200)).state.matchId,loading.matchId);
+  for(const i of degens){
+    const s=(await check(await sync(i,{}),200)).state;
+    assert.equal(s.phase,'loading');
+    assert.ok(!JSON.stringify(s).includes(killerIdBefore));
+  }
   await wait(3200);
   const initial = await Promise.all(seats.map(async (_, index) => (await check(await sync(index, {}), 200)).state));
   const killerId = initial.find(state => state.me.role === 'Killer').me.id;
+  assert.equal(killerId,killerIdBefore);
   assert.ok(initial.every(state => state.phase === 'active' && state.revealed === killerId && state.killer.id === killerId));
   assert.equal(initial.filter(state => state.me.role === 'Killer').length, 1);
   assert.equal(new Set(initial.map(state => state.me.x + ',' + state.me.z)).size, 6);
@@ -107,7 +163,9 @@ test('a signed-in host can start a match with five playable bots', async () => {
   const sync = async (matchId, command) => check(await post(realtime + 'sync', { cookie, token, data: { matchId, command } }), 200);
   const { state: filled } = await sync(lobby.matchId, { act: 'fillBots' });
   const bots = filled.seats.filter(seat => seat.bot && seat.ready && seat.connected);
-  assert.equal(bots.length, 5);
+  assert.equal(filled.occupied,6);
+  assert.equal(filled.readyCount,5);
+  assert.equal(bots.length,lobby.lobbyRole==='Killer'?5:4);
   await sync(lobby.matchId, { act: 'choose', character: bots[0].character });
   await sync(lobby.matchId, { act: 'ready', ready: true });
   const { state: loading } = await sync(lobby.matchId, { act: 'start' });
@@ -117,4 +175,38 @@ test('a signed-in host can start a match with five playable bots', async () => {
   assert.equal(active.phase, 'active');
   assert.equal(active.revealed, active.killer.id);
   assert.ok(active.roster.every(player => !('role' in player)));
+});
+
+test('leaving an open HQ transfers host without changing seats or roles',async()=>{
+  const host=await signIn(),guest=await signIn();
+  const first=await check(await post(realtime+'create',{cookie:host}),201);
+  const joined=await check(await post(realtime+'join',{cookie:guest,data:{code:first.state.code}}),201);
+  await check(await post(realtime+'leave',{cookie:host,token:first.token}),200);
+  const state=(await check(await post(realtime+'sync',{cookie:guest,token:joined.token}),200)).state;
+  assert.equal(state.host,true);assert.equal(state.occupied,1);
+  assert.equal(state.meId,joined.state.meId);assert.equal(state.lobbyRole,joined.state.lobbyRole);
+  await check(await post(realtime+'leave',{cookie:guest,token:joined.token}),200);
+});
+
+test('an idle HQ promotes a connected guest when the host disconnects and the grace period expires',async t=>{
+  const [host,guest]=await Promise.all([signIn(),signIn()]);
+  const first=await check(await post(realtime+'create',{cookie:host}),201);
+  const joined=await check(await post(realtime+'join',{cookie:guest,data:{code:first.state.code}}),201);
+  const hostWatch=await subscribe(host,first.token);
+  const guestWatch=await subscribe(guest,joined.token);
+  t.after(()=>{hostWatch.socket.close();guestWatch.socket.close();});
+  await wait(250);
+  const before=guestWatch.messages.length;
+  hostWatch.socket.close();
+  // One refresh on disconnect, another when the seat expires. During the
+  // grace period the guest stays connected without making HTTP requests.
+  await wait(1000);
+  assert.ok(guestWatch.messages.length>before,'Disconnect reaches the guest');
+  const afterDisconnect=guestWatch.messages.length;
+  await wait(100500);
+  assert.ok(guestWatch.messages.length>afterDisconnect,'Expiry wakes the idle guest');
+  const {state}=await check(await post(realtime+'sync',{cookie:guest,token:joined.token}),200);
+  assert.equal(state.host,true);assert.equal(state.occupied,1);
+  assert.equal(state.meId,joined.state.meId);assert.equal(state.lobbyRole,joined.state.lobbyRole);
+  await check(await post(realtime+'leave',{cookie:guest,token:joined.token}),200);
 });

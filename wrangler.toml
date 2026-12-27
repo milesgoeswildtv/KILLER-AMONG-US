@@ -3,6 +3,10 @@ main = "worker.js"
 compatibility_date = "2026-09-05"
 workers_dev = true
 
+[build]
+command = "node scripts/build-public.mjs"
+watch_dir = ["public", "scripts"]
+
 [vars]
 HOSTED_PLAYTEST = "true"
 HOSTED_LOCKDOWN_V3 = "true"
@@ -12,7 +16,7 @@ NETWORK_PROGRESSION_MODE = "lockdown-v3"
 NETWORK_PROGRESSION_URL = "https://qcmfnkuyinhfdxnuvneb.supabase.co/functions/v1/network-game-events"
 
 [assets]
-directory = "./public"
+directory = "./.site-assets"
 binding = "ASSETS"
 run_worker_first = ["/api/*", "/realtime", "/realtime/api/*", "/fx-lab", "/fx-lab/", "/fx-lab.html"]
 
@@ -55,7 +59,7 @@ NETWORK_PROGRESSION_ENABLED = "true"
 NETWORK_PROGRESSION_URL = "https://ehoiimqjovoecqjgpksl.supabase.co/functions/v1/network-game-events"
 
 [env.staging.assets]
-directory = "./public"
+directory = "./.site-assets"
 binding = "ASSETS"
 run_worker_first = ["/api/*", "/realtime", "/realtime/api/*", "/fx-lab", "/fx-lab/", "/fx-lab.html"]
 
