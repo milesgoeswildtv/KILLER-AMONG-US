@@ -110,7 +110,7 @@ try {
   const target = actors.length * seconds * 1000 / rateMs;
   console.log(JSON.stringify({
     rooms, seats: actors.length, seconds, target, requests: starts.length,
-    completed: elapsed.length, completedInWindow, missed: target - completedInWindow,
+    completed: elapsed.length, completedInWindow, missed: Math.max(0, target - completedInWindow),
     responseOver80ms: elapsed.filter(n => n > rateMs).length,
     p50Ms: round(percentile(elapsed, .5)), p95Ms: round(percentile(elapsed, .95)),
     joinCount: joins.length, joinP95Ms: round(percentile(joins, .95)),
