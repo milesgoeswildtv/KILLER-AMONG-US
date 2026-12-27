@@ -34,7 +34,7 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
   const reelDialog = $('#ad-reel-player');
   const reelVideo = reelDialog.querySelector('video');
   const reelStatus = reelDialog.querySelector('[role="status"]');
-  const useArchive = () => current !== 'game' && current !== 'gallery';
+  const useArchive = () => current !== 'game' && current !== 'gallery' && current !== 'lobby';
   const useMenuAudio = () => useArchive() && current !== 'loading';
   const archive = createArchive($('#archive-frames'), next => {
     scene = next;
@@ -87,7 +87,7 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
     $('#game').hidden = next !== 'game';
     for (const panel of new Set(Object.values(panels))) panel.hidden = panel !== panels[next];
     back.hidden = ['home', 'lobby', 'loading', 'results', 'game'].includes(next);
-    $('#ad-back-label').textContent = next === 'profile' ? 'The Shit List' : phase === 'lobby' ? 'Lobby' : 'Home';
+    $('#ad-back-label').textContent = next === 'profile' ? 'The Degen List' : phase === 'lobby' ? 'Lobby' : 'Home';
     body.scrollTop = 0;
     if (!keepMessage) $('#lobby-message').textContent = '';
     if (next !== 'home') endIntro();
@@ -165,12 +165,12 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
     const copy = tag('div', '', 'cast-copy');
     const art = tag('div', '', 'cast-art');
     const portrait = tag('img');
-    portrait.alt = info.name + ' · ' + role;
+    portrait.alt = info.name + ' · ' + (role==='killer'?'Killer':'Degen');
     portrait.src = mediaURL(info.variants[role].art);
     art.append(portrait);
     const tabs = tag('div', '', 'ad-tabs');
     for (const mode of ['survivor','killer']) {
-      const control = action(mode, () => {
+      const control = action(mode==='killer'?'Killer':'Degen', () => {
         if (role === mode) return;
         menuCue();
         role = mode;
@@ -188,7 +188,7 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
       card.append(tag('small',slot),tag('h3',skill.label),tag('p',skill.text));
       if(skill.target!=='passive'){
         const cooldown=skill.cooldown ? skill.cooldown+'s shared cooldown' : 'Tuning provisional';
-        card.append(tag('small',skill.target.replaceAll('-',' ')+' · '+cooldown));
+        card.append(tag('small',skill.target.replaceAll('survivor','Degen').replaceAll('-',' ')+' · '+cooldown));
       }
       copy.append(card);
     });
