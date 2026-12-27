@@ -77,7 +77,7 @@ export class RealtimeRoom extends DurableObject {
     }
     const state=record.state,now=clock();
     if(state.phase!=='lobby'||expiry(state)<=now)return new Response(null,{status:409});
-    this.#advance(state,record.grants,now);
+    if(await this.#advance(state,record.grants,now))return new Response(null,{status:409});
     const player=seat(state,subject);
     if(!player)return new Response(null,{status:403});
     const pair=new WebSocketPair(),online=this.#online(player.id);
@@ -176,11 +176,7 @@ export class RealtimeRoom extends DurableObject {
     if (this.record && expiry(this.record.state) <= clock()) await this.#remove();
     else if(this.record?.state.phase==='lobby'){
       const {state,grants}=this.record;
-      const count=state.players.length;
-      this.#advance(state,grants,clock());
-      if(!state.host){await this.#remove();return;}
-      if(state.players.length!==count){await this.#save();this.#notify();}
-      await this.#schedule();
+      if(!await this.#advance(state,grants,clock()))await this.#schedule();
     }else await this.#schedule();
   }
 
@@ -201,7 +197,7 @@ export class RealtimeRoom extends DurableObject {
     return response({ token, state: view(state, player) }, 201);
   }
 
-  #advance(state, grants, now) {
+  async #advance(state, grants, now) {
     // Advance in fixed steps. Small intervals between requests must accumulate.
     const step = Math.round(state.rules.step * 1000);
     let ms = Math.round(state.now * 1000);
@@ -212,6 +208,7 @@ export class RealtimeRoom extends DurableObject {
     }
     if (state.phase === 'lobby' || state.phase === 'finished') state.now = now;
     if (state.phase !== 'lobby') return;
+    const count=state.players.length;
     state.players = state.players.filter(player => {
       if(!player.bot&&this.#online(player.id))player.seenAt=now;
       if (player.bot || now - player.seenAt <= state.rules.reconnect) return true;
@@ -220,6 +217,8 @@ export class RealtimeRoom extends DurableObject {
       return false;
     });
     if (!seat(state, state.host)) state.host = state.players.find(player => !player.bot)?.subject;
+    if(!state.host){await this.#remove();return true;}
+    if(state.players.length!==count){await this.#save();this.#notify();}
   }
 
   #rateLimited(subject, now) {
@@ -247,12 +246,8 @@ export class RealtimeRoom extends DurableObject {
     }
     const before = checkpoint(state);
     const phase = state.phase;
-    this.#advance(state, grants, now);
+    if(await this.#advance(state,grants,now))return rejected('Lobby code unavailable.',404);
     if (phase !== 'finished' && state.phase === 'finished') await this.#save();
-    if (state.phase === 'lobby' && !state.host) {
-      await this.#remove();
-      return rejected('Lobby code unavailable.', 404);
-    }
     upgradeLobby(state);
 
     if (action === 'join') {

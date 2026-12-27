@@ -128,9 +128,12 @@ function projectWorldLocks(s,p){
 export function view(s,p,options={}){
   const lobby=publicLobby(s,p);
   if(s.phase==='lobby')return {...lobby,preview:options.fast===true};
+  if(s.phase==='loading'&&(s.killerSlot!==undefined||v6(s))){
+    return {...lobby,blackout:Boolean(s.rules.blackout),preview:options.fast===true};
+  }
   const killer=s.rules.blackout&&s.players.find(player=>player.id===s.revealed);
   const reveal=killer?{blackout:true,revealed:s.revealed,killer:{id:killer.id,name:killer.name,character:killer.character}}:{};
-  if(s.phase==='loading')return v6(s)?{...lobby,blackout:true,preview:options.fast===true}:{...lobby,...reveal,role:p.role,preview:options.fast===true};
+  if(s.phase==='loading')return {...lobby,...reveal,role:p.role,preview:options.fast===true};
   if(s.phase==='finished')return {
     ...lobby,...reveal,role:p.role,endedAt:s.endedAt,began:s.startedAt,outcome:s.outcome,winner:s.winner,endReason:s.endReason,
     results:s.players.map(v=>({id:v.id,name:v.name,character:v.character,role:v.role,health:v.health,cause:v.cause})),

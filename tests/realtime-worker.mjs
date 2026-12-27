@@ -187,3 +187,26 @@ test('leaving an open HQ transfers host without changing seats or roles',async()
   assert.equal(state.meId,joined.state.meId);assert.equal(state.lobbyRole,joined.state.lobbyRole);
   await check(await post(realtime+'leave',{cookie:guest,token:joined.token}),200);
 });
+
+test('an idle HQ promotes a connected guest when the host disconnects and the grace period expires',async t=>{
+  const [host,guest]=await Promise.all([signIn(),signIn()]);
+  const first=await check(await post(realtime+'create',{cookie:host}),201);
+  const joined=await check(await post(realtime+'join',{cookie:guest,data:{code:first.state.code}}),201);
+  const hostWatch=await subscribe(host,first.token);
+  const guestWatch=await subscribe(guest,joined.token);
+  t.after(()=>{hostWatch.socket.close();guestWatch.socket.close();});
+  await wait(250);
+  const before=guestWatch.messages.length;
+  hostWatch.socket.close();
+  // One refresh on disconnect, another when the seat expires. During the
+  // grace period the guest stays connected without making HTTP requests.
+  await wait(1000);
+  assert.ok(guestWatch.messages.length>before,'Disconnect reaches the guest');
+  const afterDisconnect=guestWatch.messages.length;
+  await wait(100500);
+  assert.ok(guestWatch.messages.length>afterDisconnect,'Expiry wakes the idle guest');
+  const {state}=await check(await post(realtime+'sync',{cookie:guest,token:joined.token}),200);
+  assert.equal(state.host,true);assert.equal(state.occupied,1);
+  assert.equal(state.meId,joined.state.meId);assert.equal(state.lobbyRole,joined.state.lobbyRole);
+  await check(await post(realtime+'leave',{cookie:guest,token:joined.token}),200);
+});
