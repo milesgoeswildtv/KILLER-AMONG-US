@@ -10,7 +10,8 @@ watch_dir = ["public", "scripts"]
 [vars]
 HOSTED_PLAYTEST = "true"
 HOSTED_LOCKDOWN_V3 = "true"
-CRASHOUT_OIDC_REDIRECT_URI = "https://killer-among-us.afterdarklabs.workers.dev/api/auth/network/callback"
+CRASHOUT_OIDC_REDIRECT_URI = "https://degenkillersclub.com/api/auth/network/callback"
+CRASHOUT_OIDC_LEGACY_REDIRECT_URI = "https://killer-among-us.afterdarklabs.workers.dev/api/auth/network/callback"
 NETWORK_PROGRESSION_ENABLED = "true"
 NETWORK_PROGRESSION_MODE = "lockdown-v3"
 NETWORK_PROGRESSION_URL = "https://qcmfnkuyinhfdxnuvneb.supabase.co/functions/v1/network-game-events"

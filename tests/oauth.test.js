@@ -22,7 +22,7 @@ function sign(nonce, overrides = {}) {
     .setIssuedAt().setExpirationTime(overrides.expiration ?? '5m').sign(privateKey);
 }
 
-function provider(settings = env) {
+function provider(settings = env, requestOrigin = origin) {
   const issuer = settings.CRASHOUT_OIDC_ISSUER ?? ISSUER;
   const flows = new Map();
   const sessions = [];
@@ -48,16 +48,17 @@ function provider(settings = env) {
     const result = codes.get(code);
     if (!result) return new Response(null, { status: 400 });
     assert.equal(options.body.get('code_verifier'), result.verifier);
-    assert.equal(options.body.get('redirect_uri'), env.CRASHOUT_OIDC_REDIRECT_URI);
+    assert.equal(options.body.get('redirect_uri'), requestOrigin + prefix + '/callback');
     return Response.json({ access_token: 'access', expires_in: 3600, refresh_token: 'refresh', id_token: result.token });
   };
   const codes = new Map();
-  const request = (path, headers) => handleNetworkOAuth(new Request(origin + prefix + path, { headers }), settings, storage, { fetcher, keys });
+  const request = (path, headers) => handleNetworkOAuth(new Request(requestOrigin + prefix + path, { headers }), settings, storage, { fetcher, keys });
   async function start(query = '') {
     const response = await request('/start' + query);
     assert.equal(response.status, 302);
     const redirect = new URL(response.headers.get('location'));
     assert.equal(redirect.origin + redirect.pathname, issuer + '/oauth/authorize');
+    assert.equal(redirect.searchParams.get('redirect_uri'), requestOrigin + prefix + '/callback');
     const cookie = response.headers.getSetCookie()[0].split(';')[0];
     const flow = flows.get(cookie.split('=')[1]);
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(flow.verifier));
@@ -105,6 +106,21 @@ test('staging starts, exchanges and validates identity with its own issuer', asy
     return Response.json({ expires_in: 3600, access_token: 'access', id_token: await sign(undefined, { issuer }) });
   } });
   assert.equal(session.identity.subject, subject);
+});
+
+test('both production hosts authenticate with their own callback and other hosts are rejected', async () => {
+  const official = 'https://degenkillersclub.com';
+  const settings = { ...env, CRASHOUT_OIDC_REDIRECT_URI: official + prefix + '/callback',
+    CRASHOUT_OIDC_LEGACY_REDIRECT_URI: env.CRASHOUT_OIDC_REDIRECT_URI };
+  for (const host of [official, origin]) {
+    const f = provider(settings, host);
+    const { flow, cookie } = await f.start();
+    f.codes.set('valid', { verifier: flow.verifier, token: await sign(flow.nonce) });
+    const result = await f.request('/callback?' + new URLSearchParams({ state: flow.state, code: 'valid' }), { cookie });
+    assert.equal(result.headers.get('location'), '/');
+    assert.equal(f.sessions[0].identity.subject, subject);
+  }
+  assert.equal((await provider(settings, 'https://degenkillersclub.com.example').request('/start')).status, 503);
 });
 
 test('an invalid issuer configuration disables sign-in without using the default issuer', async () => {

@@ -53,9 +53,16 @@ function redirect(location, ...cookies) {
   return new Response(null, { status: 302, headers });
 }
 
+function registeredCallback(env, origin) {
+  if (!origin.startsWith('https://')) return null;
+  const callback = origin + callbackPath;
+  return [env.CRASHOUT_OIDC_REDIRECT_URI, env.CRASHOUT_OIDC_LEGACY_REDIRECT_URI].includes(callback)
+    ? callback : null;
+}
+
 export function oauthAvailable(env, origin) {
-  return Boolean(origin.startsWith('https://') && env.CRASHOUT_OIDC_CLIENT_ID && env.CRASHOUT_OIDC_CLIENT_SECRET &&
-    env.CRASHOUT_OIDC_REDIRECT_URI === origin + callbackPath && configuredIssuer(env));
+  return Boolean(env.CRASHOUT_OIDC_CLIENT_ID && env.CRASHOUT_OIDC_CLIENT_SECRET &&
+    registeredCallback(env, origin) && configuredIssuer(env));
 }
 
 async function exchange(env, issuer, params, fetcher) {
@@ -131,11 +138,11 @@ export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, k
   if (!oauthAvailable(env, url.origin)) return json({ error: 'CrashØut Network sign-in is unavailable on this origin.' }, 503);
 
   const issuer = configuredIssuer(env);
-  const callbackUri = env.CRASHOUT_OIDC_REDIRECT_URI;
+  const callbackUri = registeredCallback(env, url.origin);
   if (isStart) {
     if (req.headers.get('sec-fetch-site') === 'cross-site') return json({ error: 'Start sign-in from the game.' }, 403);
     const lobby = url.searchParams.get('lobby') ?? '';
-    const flow = { state: randomToken(), nonce: randomToken(), verifier: randomToken(48),
+    const flow = { state: randomToken(), nonce: randomToken(), verifier: randomToken(48), callbackUri,
       lobby: lobbyCode.test(lobby) ? lobby : null, realtime: url.searchParams.get('game') === 'realtime' };
     const handle = randomToken();
     await storage.createFlow(handle, flow, flowSeconds);
@@ -162,7 +169,7 @@ export async function handleNetworkOAuth(req, env, storage, { fetcher = fetch, k
     const state = url.searchParams.get('state');
     if (!tokenFormat.test(handle) || !tokenFormat.test(state ?? '')) return fail('expired');
     const flow = await storage.takeFlow(handle, state);
-    if (!flow) return fail('expired');
+    if (!flow || (flow.callbackUri && flow.callbackUri !== callbackUri)) return fail('expired');
     destination = flow.realtime ? '/realtime/' : '/';
     invite = flow.lobby;
     if (url.searchParams.get('error') === 'access_denied') return fail('cancelled');
