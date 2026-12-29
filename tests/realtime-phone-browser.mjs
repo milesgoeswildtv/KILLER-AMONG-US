@@ -122,23 +122,31 @@ test('phone Survivor moves, orbits and casts with separate touches and long-pres
     assert.ok(await page.locator('.hud-slot').nth(3).evaluate(el=>el.hasAttribute('data-tooltip')));
     const stick=center(await page.locator('#joystick').boundingBox(),1);
     const before=await state(page), initial=await yaw(page);
+    let movedWhileOrbiting=false;
     for(const [dx,dy] of [[24,0],[0,-24],[-24,0],[0,24]]){
       const world={x:170,y:365,id:2};
       await screen('touchStart',[stick]);
       await screen('touchStart',[stick,world]);
       const moved={...stick,x:stick.x+dx,y:stick.y+dy};
       await screen('touchMove',[moved,{...world,x:world.x+44}]);
-      await page.waitForTimeout(200);
-      const current=await state(page);
-      if(Math.hypot(current.me.x-before.me.x,current.me.z-before.me.z)>.04){
-        await screen('touchStart',[moved,{...world,x:world.x+44},light]);
-        await screen('touchEnd',[]);
+      try{
+        await page.waitForFunction(start=>{
+          const me=window.realtime.state.me;
+          return Math.hypot(me.x-start.x,me.z-start.z)>.04;
+        },before.me,{polling:100,timeout:1600});
+        movedWhileOrbiting=true;
+      }catch(error){
+        if(error.name!=='TimeoutError')throw error;
+      }
+      if(movedWhileOrbiting){
+        await Promise.all([screen('touchStart',[moved,{...world,x:world.x+44},light]),screen('touchEnd',[])]);
         break;
       }
       await screen('touchEnd',[]);
     }
+    assert.ok(movedWhileOrbiting,'the server observes movement with the camera touch still down');
     await page.waitForFunction(old=>Math.abs(window.realtime.cameraYaw-old)>.10,initial);
-    await page.waitForFunction(()=>window.realtime.state.me.flash);
+    await page.waitForFunction(()=>window.realtime.state.me.flash,null,{timeout:8000});
     assert.equal(casts.filter(command=>command.act==='flash').length,1);
     await slots(page).nth(1).tap();
     await page.waitForFunction(()=>window.realtime.state.me.kit.find(x=>x.id==='problemChild').active);
