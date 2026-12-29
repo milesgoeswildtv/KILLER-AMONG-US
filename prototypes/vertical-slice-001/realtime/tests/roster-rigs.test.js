@@ -29,7 +29,7 @@ function inspectWeights(mesh){
   assert.ok(worst<.0002,'all vertices must have normalized deformation weights');
 }
 
-for(const character of roster)for(const [role,variant] of Object.entries(character.variants)){
+for(const character of roster.filter(c=>c.id!=='prismite'))for(const [role,variant] of Object.entries(character.variants)){
   test(character.name+' '+role+' has a weighted rig and both playable asset tiers',async()=>{
     const {rig}=variant;
     assert.ok(rig.review);
@@ -63,5 +63,17 @@ for(const character of roster)for(const [role,variant] of Object.entries(charact
     }
     assert.ok(counts[0]<12000,'standard tier triangle budget');
     assert.ok(counts[1]<7000&&counts[1]<counts[0]*.77,'mobile tier triangle budget and reduction');
+  });
+}
+
+for(const role of ['survivor','killer']){
+  test('PRISMITE '+role+' uses the approved skinned master with embedded animation',async()=>{
+    const variant=roster.find(c=>c.id==='prismite').variants[role];
+    const bytes=await readFile(new URL(variant.rig.master,assets));
+    assert.equal(bytes.toString('ascii',0,4),'glTF');
+    const model=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
+    assert.ok(model.skins[0].joints.length);
+    for(const name of ['root','hips','head','flashlight_mount']) assert.ok(model.nodes.some(n=>n.name===name),name);
+    for(const name of ['idle','walk','repair','flashlight_hold']) assert.ok(model.animations.some(a=>a.name===name),name);
   });
 }

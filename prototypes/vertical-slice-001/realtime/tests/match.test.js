@@ -51,7 +51,7 @@ function down(s,p){while(p.hp>0)damage(s,p,'Test injury');}
 
 test('six distinct valid spawns and private role, input sequence and diagonal parity',()=>{
   const {s,ss}=fixture();
-  assert.equal(ROSTER.length,12);
+  assert.equal(ROSTER.length,13);
   assert.equal(s.players.length,6);
   assert.equal(s.players.filter(p=>p.role==='Killer').length,1);
   assert.equal(new Set(s.players.map(p=>p.character)).size,6);

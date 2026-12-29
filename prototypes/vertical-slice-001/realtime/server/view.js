@@ -1,9 +1,10 @@
+import { perkValue } from '../shared/perk-effects.js';
 import { activeKitView, visibleDecoys, visibleKitObjects, v6 } from './kits.js';
 import { effectSources } from './kit-effects.js';
 import { ITEMS, ABILITIES, FINISHED_STATES, CIRCUITS } from '../shared/config.js';
 import { STATIC_TARGETS, GATES, GENERATORS, ROOMS, distance, lineClear, areaAt, circuit, powered, protectedGenerator, quadrantAt,
   roomOpen, illuminated, visibleTo as visible } from '../shared/world.js';
-import { publicLobby, gateControl, hatchAvailable, hatchMode, exitReady, canRecoverAfterhours, quiet } from './match.js';
+import { attackCooldown, publicLobby, gateControl, hatchAvailable, hatchMode, exitReady, canRecoverAfterhours, quiet } from './match.js';
 import { afterhoursPatient, attackFor, insideAfterhours, movementMultiplier } from './blackout.js';
 
 const standing=p=>p.hp>0&&!FINISHED_STATES.includes(p.health);
@@ -149,18 +150,18 @@ export function view(s,p,options={}){
     .map(other=>({id:other.id,x:Math.round(other.x),z:Math.round(other.z)}));
   const projectActor=v=>{
     const phase=(s.rules.blackout||s.outcome)&&v.id===s.revealed;
-    return {id:v.id,character:v.character,...floorPosition(v),vx:v.vx,vz:v.vz,facing:v.facing,aim:v.aim,
+    return {id:v.id,character:v.character,skin:v.loadout?.skin,...floorPosition(v),vx:v.vx,vz:v.vz,facing:v.facing,aim:v.aim,
       health:v.kit?.fake?'DOWN':v.health,carried:!!v.kit?.carriedBy,carrying:!!v.kit?.carry,
       crouch:!!v.kit?.crouch,leaping:!!v.kit?.leap,flash:v.flash&&!v.status.BLINDED,action:presentedAction(s,v,false),attack:v.attack, revealed:Boolean(phase)};
   };
   const events=s.events.flatMap(e=>{
     if(e.t<s.now-2||p.floor!==e.where.floor||e.player===p.id&&e.type!=='prey')return [];
     const dist=distance(p,e.where);
-    if(dist>13||['step','prey'].includes(e.type)&&dist>8)return [];
+    if(dist>13*(e.noise??1)||['step','prey'].includes(e.type)&&dist>8*(e.noise??1))return [];
     const own=e.type==='prey'&&e.player===p.id;
     const clear=own||e.recipients?.includes(p.id)||visible(s,p,e.where);
     const place=clear&&!own?{x:Math.round(e.where.x*2)/2,z:Math.round(e.where.z*2)/2}:null;
-    return [{id:e.id,type:e.type,clear,place,strength:e.type==='prey'&&!clear ? .28 : Math.max(.08,1-dist/14),
+    return [{id:e.id,type:e.type,clear,place,strength:(e.type==='prey'&&!clear ? .28 : Math.max(.08,1-dist/14))*(e.noise??1),
       sound:e.sound,variant:e.variant,
       generator:clear&&e.generator?e.generator:undefined,
       surface:e.type==='step'&&clear?e.surface:undefined,pitch:e.type==='step'?e.pitch:undefined}];
@@ -169,6 +170,7 @@ export function view(s,p,options={}){
   const deadline=s.rules.blackout?null:Math.min(s.startedAt+s.rules.natural,s.fullAt===null?Infinity:s.fullAt+s.rules.grace);
   const patient=s.rules.blackout&&afterhoursPatient(p);
   const chase=p.role==='Killer'&&p.chase;
+  const attack=p.role==='Killer'&&s.rules.blackout?attackFor(s,p):null;
   return {
     code:s.code, phase:s.phase, matchId:s.matchId,now:s.now,startedAt:s.startedAt,
     deadline:s.deadline,contractionAt:deadline,graceAt:s.fullAt===null||s.outcome?null:deadline,
@@ -183,12 +185,15 @@ export function view(s,p,options={}){
     me:{
       id:p.id,character:p.character,role:p.role,...floorPosition(p),area:areaAt(p.floor,p.x,p.z),
       ...(kit&&{kit:kit.kit,kitMarkers:kit.markers,kitStock:kit.charges,compound:kit.compound,crouch:kit.crouch,leaping:!!p.kit?.leap,carrying:kit.carrying,carried:kit.carried,fakeDown:kit.fake,muffled:kit.muffled,kitSpeed:kit.speed,quiet:!!quiet(s,p)}),
-      hp:p.hp,health:p.health,facing:p.facing,aim:p.aim,vx:p.vx,vz:p.vz,flash:p.flash&&!p.status.BLINDED,
+      loadout:p.loadout?{skin:p.loadout.skin,minor:p.loadout.minor,major:p.loadout.major}:null,
+      movementPerk:perkValue(s,p,'movement',1,{sprint:false}),
+      sprintPerk:perkValue(s,p,'movement',1,{sprint:true}),
+      hp:p.hp,health:p.health,facing:p.facing,aim:p.aim,vx:p.vx,vz:p.vz,flash:p.flash&&!p.status.BLINDED,flashOn:p.flash,
       stamina:p.stamina,staminaMax:s.rules.stamina*(p.status.EXHAUSTED?.5:1),exhausted:p.exhausted,
       until:p.until,lastChance:p.lastChance,downCount:p.downs,
       ...(s.rules.blackout&&{
         illuminated:illuminated(s,p),speedMultiplier:movementMultiplier(s,p),flashlightEquipped:true,
-        basicAttack:p.role==='Killer'?attackFor(s,p):null,skillCheck:p.skillCheck&&{...p.skillCheck,size:s.rules.skillCheckIndicatorSize},
+        basicAttack:attack?{...attack,cooldown:attackCooldown(s,p,attack)}:null,skillCheck:p.skillCheck&&{...p.skillCheck,size:s.rules.skillCheckIndicatorSize},
         paranoia:p.role==='Survivor'&&p.paranoia,paranoiaInterval:s.rules.paranoiaAudioInterval,
         afterhoursLocked:insideAfterhours(p)&&s.contracted&&!s.afterOpen,
         afterhours:patient?{remaining:p.recoveryRemaining,paused:!canRecoverAfterhours(s),locked:s.contracted&&!s.afterOpen}:null,

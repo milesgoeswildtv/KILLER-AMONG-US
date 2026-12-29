@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { rosterById } from '../shared/roster.js';
+import { appearanceFor } from '../shared/roster.js';
 import { mediaURL } from './after-dark/archive.js';
 
 function release(model){
@@ -98,13 +98,13 @@ export function createLineup(stage,motion){
     update(){
       const wanted=new Set();
       for(const figure of stage.querySelectorAll('[data-character]')){
-        const {character,variant}=figure.dataset,key=character+'/'+variant;
+        const {character,variant,skin}=figure.dataset,key=character+'/'+variant+'/'+skin;
         wanted.add(key);
         const existing=entries.get(key);
         if(existing)existing.figure=figure;
         else{
           const entry={key,figure};entries.set(key,entry);
-          const rig=rosterById.get(character)?.variants[variant]?.rig;
+          const rig=appearanceFor(character,variant,skin)?.rig;
           if(rig)void load(entry,rig);
         }
       }

@@ -5,11 +5,11 @@ import { eligibleScenes, shuffleArchive } from '../client/after-dark/archive.js'
 import { promotionalScenes, scenes } from '../client/after-dark/manifest.js';
 import { roster } from '../shared/roster.js';
 
-test('the archive contains both approved role images for every archetype', () => {
+test('the archive uses approved art for every role and keeps one reel per Degen', () => {
   const canonical = new Set(roster.map(person => person.id));
   const individuals=scenes.filter(scene=>scene.category==='character');
-  assert.equal(new Set(individuals.map(scene => scene.id)).size,24);
-  assert.equal(new Set(individuals.map(scene => scene.src)).size,24);
+  assert.equal(new Set(individuals.map(scene => scene.id)).size,26);
+  assert.equal(new Set(individuals.map(scene => scene.src)).size,25);
   for (const scene of scenes) {
     for(const path of [scene.src,scene.poster].filter(Boolean)){
       assert.ok(existsSync(new URL('../../public/assets/' + path,import.meta.url)),path);

@@ -72,12 +72,12 @@ test('an older room keeps its selected item and drops extras once',()=>{
   assert.equal(match.items.length,1);
 });
 
-test('all twelve archetypes have distinct artwork references and all 72 named role slots',()=>{
-  assert.equal(roster.length,12);
-  assert.equal(new Set(roster.flatMap(c=>Object.values(c.variants).map(v=>v.art))).size,24);
+test('the thirteen loadout archetypes preserve all 72 authored role slots',()=>{
+  assert.equal(roster.length,13);
+  assert.equal(new Set(roster.flatMap(c=>Object.values(c.variants).map(v=>v.art))).size,25);
   assert.equal(roster.flatMap(c=>Object.values(c.kits).flat()).length,72);
   for(const entry of roster){
-    assert.equal(kitFor(entry.id,'Killer').filter(slot=>slot.id==='attack').length,1);
+    assert.equal(kitFor(entry.id,'Killer').filter(slot=>slot.id==='attack').length,entry.id==='prismite'?0:1);
     assert.ok(kitFor(entry.id,'Survivor').every(slot=>slot.id!=='attack'));
   }
 });
@@ -86,21 +86,29 @@ test('six authenticated seat sessions reveal roles only on the actual match star
   const service=makeServer({rules:V6_RULES});
   await new Promise((resolve,reject)=>service.once('error',reject).listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+service.address().port+'/realtime/api/';
-  const post=async(endpoint,data,token)=>{
+  const post=async(endpoint,data,token,cookie)=>{
     const response=await fetch(base+endpoint,{method:'POST',body:JSON.stringify(data),headers:{
-      'Content-Type':'application/json',...(token&&{Authorization:'Bearer '+token}),
+      'Content-Type':'application/json',...(token&&{Authorization:'Bearer '+token}),...(cookie&&{Cookie:cookie}),
     }});
     assert.ok(response.ok,endpoint+' '+response.status);
     return response.json();
   };
   try{
-    const host=await post('create',{name:'Host'});
-    const guests=await Promise.all(Array.from({length:5},(_,i)=>post('join',{name:'Guest '+i,code:host.state.code})));
+    const cookies=await Promise.all(roster.slice(0,6).map(async(character,index)=>{
+      const res=await fetch(base+'loadouts');
+      const cookie=res.headers.get('set-cookie').split(';')[0];
+      const profile=await res.json();
+      const updated=await post('loadouts',{action:'equip',role:'survivor',character:character.id,revision:profile.revision},null,cookie);
+      await post('loadouts',{action:'equip',role:'killer',character:roster[index+6].id,revision:updated.revision},null,cookie);
+      return cookie;
+    }));
+    const host=await post('create',{},null,cookies[0]);
+    const guests=await Promise.all(cookies.slice(1).map(cookie=>post('join',{code:host.state.code},null,cookie)));
     const seats=[host,...guests];
     const sync=(seat,command,input)=>post('sync',{matchId:seat.state.matchId,command,input},seat.token);
-    for(const [index,seat] of seats.entries()){
-      const chose=await sync(seat,{act:'choose',character:roster[index].id});
-      assert.equal(chose.state.role,undefined);
+    for(const seat of seats){
+      const before=seat.state.seats.find(player=>player.id===seat.state.meId);
+      assert.ok(before.character);
       await sync(seat,{act:'ready',ready:true});
     }
     const loading=await sync(host,{act:'start'});
@@ -119,7 +127,7 @@ test('six authenticated seat sessions reveal roles only on the actual match star
     for(const [index,{state}] of snapshots.entries()){
       assert.equal(state.killer.id,killer.id);
       assert.equal(state.me.kit.length,3);
-      assert.equal(state.me.character,roster[index].id);
+      assert.equal(state.me.character,roster[index+(state.me.role==='Killer'?6:0)].id);
       const reply=await sync(seats[index],{act:'flash'},{seq:1,x:0,z:0,yaw:0,sprint:false,aim:0});
       assert.equal(reply.state.me.ack,1);
       assert.equal(reply.state.me.flash,true);
@@ -250,7 +258,9 @@ for(const archetype of roster){
     advance(match,1.9);
     assert.equal(survivor.hp,1);
     assert.equal(survivor.downs,0);
-    assert.equal(view(match,killer).me.kit[1].id,'attack');
+    const own=view(match,killer).me;
+    if(archetype.id==='prismite')assert.equal(own.basicAttack.id,'basic');
+    else assert.equal(own.kit[1].id,'attack');
   });
 }
 

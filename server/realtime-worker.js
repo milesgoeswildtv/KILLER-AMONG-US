@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { GameError } from './lobby.js';
 import { randomToken } from './network-oauth.js';
-import { addSeat, command, createRealtime, prepareHq, input, seat, tick, upgradeInventory } from '../prototypes/vertical-slice-001/realtime/server/match.js';
+import { addSeat, command, createRealtime, migrateHqSelections, prepareHq, input, seat, tick, upgradeInventory } from '../prototypes/vertical-slice-001/realtime/server/match.js';
 import { view } from '../prototypes/vertical-slice-001/realtime/server/view.js';
 import { V6_RULES } from '../prototypes/vertical-slice-001/realtime/shared/config.js';
 import { roster, rosterById } from '../prototypes/vertical-slice-001/realtime/shared/roster.js';
@@ -50,7 +50,8 @@ export class RealtimeRoom extends DurableObject {
         const inventoryChanged=upgradeInventory(state);
         const needsHq=['lobby','loading'].includes(state.phase)&&!state.lobbyEvents;
         if(needsHq){upgradeLobby(state);prepareHq(state);state.lobbyEvents=true;}
-        if(inventoryChanged||needsHq)await this.storage.put('room',this.record);
+        const selectionsChanged=migrateHqSelections(state);
+        if(inventoryChanged||needsHq||selectionsChanged)await this.storage.put('room',this.record);
       }
       this.savedAt = this.record?.state.now ?? 0;
     });
@@ -296,6 +297,7 @@ export class RealtimeRoom extends DurableObject {
         notice = error.message;
       }
     }
+    if(state.phase==='lobby'&&!state.selectionsLocked)migrateHqSelections(state);
     if(state.phase==='lobby'&&!state.lobbyEvents){prepareHq(state);state.lobbyEvents=true;}
     if(applied||checkpoint(state)!==before||(state.phase!=='lobby'&&state.now-this.savedAt>=1))await this.#save();
     if(phase!==state.phase)await this.#schedule();

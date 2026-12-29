@@ -1,3 +1,6 @@
+import { perkValue } from '../shared/perk-effects.js';
+import { emitPerkEvent } from './perks.js';
+
 // Source-tagged effects preserve existing status readers while allowing
 // independent expiration and removal. Legacy single-source saves stay readable.
 export function effectSources(entry){
@@ -10,11 +13,15 @@ function retain(target,key,sources){
   else delete target.status[key];
 }
 export function setEffect(s,target,key,seconds,owner,source=key){
+  const duration=Number.isFinite(seconds)?perkValue(s,target,'statusDuration',seconds,{status:key}):seconds;
+  if(duration<=0)return false;
   const sources={...effectSources(target.status[key])};
-  const until=s.now+seconds;
-  if((sources[source]?.until??-Infinity)>until)return;
+  const until=s.now+duration;
+  if((sources[source]?.until??-Infinity)>until)return true;
   sources[source]={until,owner:owner?.id??null};
   retain(target,key,sources);
+  emitPerkEvent(s,target,'status',{status:key});
+  return true;
 }
 export function removeEffect(target,key,source){
   if(!target.status[key]?.sources?.[source])return;

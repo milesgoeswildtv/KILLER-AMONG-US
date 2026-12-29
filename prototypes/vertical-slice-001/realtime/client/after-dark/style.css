@@ -361,3 +361,12 @@
   #archive-frames .archive-frame[data-contain] .archive-media {object-position:90% 32%}
   .cast-art {grid-row:1}
 }
+
+.ad-loadout { padding: .9rem; background: #141815eb; border: 1px solid #87755269; }
+.ad-loadout-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(115px,1fr)); gap: .5rem; }
+.ad-loadout-fields label { display: grid; gap: .3rem; color: #ded0b8; font-size: .77rem; letter-spacing: .07em; }
+.ad-loadout-fields select { width: 100%; padding: .45rem; color: #f4e7cf; background: #191b19; border: 1px solid #776b54; }
+.ad-loadout-fields select:disabled { opacity: .74; }
+.ad-loadout .ad-tabs { margin: .65rem 0 0; }
+.ad-loadout [role="status"]:empty { display: none; }
+#equipped-summary { color: #e3d2aa; font-size: .82rem; }
