@@ -75,6 +75,16 @@ test('desktop Killer uses mouse orbit, HUD aim and a single authoritative quick-
     await page.mouse.up({button:'right'});
     await page.waitForFunction(old=>Math.abs(window.realtime.cameraYaw-old)>.20,initial);
     await page.waitForTimeout(450);
+    const rightOrbit=await yaw(page);
+    await page.keyboard.press('Escape');
+    await page.getByLabel('Camera drag').selectOption('1');
+    await page.locator('#close-panel').click();
+    await page.mouse.move(660,300);
+    await page.mouse.down({button:'middle'});
+    await page.mouse.move(585,300,{steps:6});
+    await page.mouse.up({button:'middle'});
+    await page.waitForFunction(old=>Math.abs(window.realtime.cameraYaw-old)>.16,rightOrbit);
+    await page.waitForTimeout(450);
     const orbit=await yaw(page);
     await page.mouse.move(690,310);
     await slots(page).nth(2).hover();

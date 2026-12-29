@@ -9,6 +9,7 @@ export function bindCameraGesture(world, { enabled, button, sensitivity, rotate,
   }
   world.addEventListener('pointerdown', event => {
     if (!enabled() || gesture || event.pointerType !== 'touch' && ![Number(button()),2].includes(event.button)) return;
+    if (event.pointerType !== 'touch' && event.button !== 0) event.preventDefault();
     gesture = { id:event.pointerId, x:event.clientX, y:event.clientY, last:event.clientX, dragged:false };
     world.setPointerCapture(event.pointerId);
   });
