@@ -4,11 +4,21 @@ A multiplayer investigation game set inside Full Tilt Headquarters. Six to eight
 
 ## Play the High FPS build
 
-Open [LØCKDØWN High FPS](https://killer-among-us.afterdarklabs.workers.dev/realtime/) and sign in with CrashØut NetwØrk. The game takes your player identity from your account. Create a private lobby and share its code, or choose **Fill with bots** to play solo or fill open seats. Each human selects a character and readies up before the host starts. The original game is available at the site root.
+Open [LØCKDØWN High FPS](https://killer-among-us.afterdarklabs.workers.dev/realtime/) and sign in with CrashØut NetwØrk. The game takes your player identity from your account. Create a private lobby and share its code, or choose **Fill with bots** to play solo or fill open seats. Each human equips a Survivor and a Killer loadout in the Degen List, then readies up in HQ before the host starts. The original game is available at the site root.
 
 To run the Cloudflare deployment locally, use Node 24 and run `npm ci`, `npm run build`, then `npm run dev -- --port 8787`. Open `http://127.0.0.1:8787/realtime/` in separate browser profiles and choose **Enter local playtest**. Run `node --test tests/realtime-worker.mjs` while the local Worker is running to verify the release route with six sessions.
 
 The build emits the High FPS client into `public/realtime/`. The Worker authenticates through the same CrashØut integration as the root game. Each High FPS lobby stores its state in a separate `RealtimeRoom` Durable Object. It advances the shared rules in 25 Hz steps as requests arrive and saves periodic checkpoints and gameplay transitions. Lobby access requires both the CrashØut session and the match seat grant. Returning to the same lobby code with the same account recovers the seat. Finished or inactive rooms are removed according to their retention deadline.
+
+### Degen loadouts and combat controls
+
+The Degen List stores each role’s skin and perk slots independently for all 13 Degens. **Save** writes that Degen’s loadout. **Equip** changes the Degen used for the selected role. Matchmaking snapshots both picks at entry. If a pick conflicts on your assigned side, choose another Degen outside HQ and rejoin. Standard skins and empty perk slots are valid defaults.
+
+Drag the world to orbit the existing camera. Controls settings include sensitivity and mouse-button choices. Slots **1–5** quick-cast on desktop, and **F** also toggles the flashlight. On touch, tap to cast, hold for information, or drag a directional slot to aim and release. Hellbunny’s crouch abilities build stacks before release, and Hellbunny and Firestarter retain their contextual crate passives. Queenpin’s room and tunnel targets can also be selected in the contextual control. PRISMITE uses the approved role rigs and standard role controls while its authored kit is pending.
+
+Add approved perks through the registry in `realtime/shared/loadouts.js` under the vertical-slice prototype. Each role can define passive modifiers and event-triggered modifiers independently. The runtime in `realtime/server/perks.js` installs effects from the match snapshot and tracks cooldowns, charges, stacking and duration against the match clock. No production perk definitions or progression schedule are enabled.
+
+Run `npm run test:realtime --prefix prototypes/vertical-slice-001` for engine coverage. With the local Worker running, run `node --test tests/realtime-worker.mjs tests/realtime-phone-browser.mjs` for authenticated six-player matchmaking and desktop and touch-emulated combat.
 
 ## Play the concurrent Lockdown development build
 

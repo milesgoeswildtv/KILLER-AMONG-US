@@ -1,3 +1,5 @@
+import { bindCameraGesture } from './camera-gesture.js';
+import { combatHud } from './combat-hud.js';
 import { roleKey, rosterById } from '../shared/roster.js';
 import { characterPortrait, frontEnd } from './after-dark/front.js';
 import { graphicsOptions, normalizePreset, renderClock } from './graphics.js';
@@ -23,18 +25,19 @@ const time=()=>performance.now()/1000;
 const wallClock=()=>Date.now()/1000;
 const isDev=new URLSearchParams(location.search).get('dev')==='1';
 const cameraLab=isDev&&(import.meta.env.DEV||import.meta.env.VITE_LOCKDOWN_CAMERA_LAB==='1');
-let token=sessionStorage.getItem(tokenKey),state=null,roster=[],predict=null,view=null,sampleMetrics={};
+let token=sessionStorage.getItem(tokenKey),state=null,predict=null,view=null,sampleMetrics={};
 let account=null,lobbyAvailable=false,serviceConnected=false,joining=false,viewPromise;
 let submittedSkill=null;
 let queue=[],sending=false,failures=0,seq=0,clockOffset=0,noticeUntil=0;
 let predictionWorld,networkMs=null,graphicsState='loading',graphicsStarted=0,clientWorkMs=0;
 let lastHud=0,lastPhase=null,lastMatch=null,lastEvent=0,lastFoot=null,lastRoom=null,visiblePanel=null;
-let renderedLobby='',roleBannerTimeout,armedKit=null;
-const prefs={quality:'auto',brightness:1,side:false,touch:'auto',keyboard:'wasd',deadzone:.13,...readPreferences()};
+let renderedLobby='',roleBannerTimeout,lastAim=null;
+const prefs={quality:'auto',brightness:1,side:false,touch:'auto',keyboard:'wasd',deadzone:.13,cameraSensitivity:1,cameraButton:0,...readPreferences()};
 function readPreferences(){
   try{return JSON.parse(localStorage.getItem(preferenceKey)||'{}')??{};}catch{return {};}
 }
 prefs.cinema={quality:'auto',animate:true,grain:true,effects:true,distortion:'subtle',motion:true,...prefs.cinema};
+prefs.cameraSensitivity=Number.isFinite(prefs.cameraSensitivity)?Math.max(.35,Math.min(2.5,prefs.cameraSensitivity)):1;
 prefs.quality=normalizePreset(prefs.quality);
 if(sessionStorage.getItem('lockdown-low-graphics-retry')){
   sessionStorage.removeItem('lockdown-low-graphics-retry');
@@ -65,39 +68,6 @@ const itemDetails={
   notepad:'Leave an anonymous note here through the item panel.',
   antidote:'Remove ØVERDØSE and its linked exhaustion.',
 };
-const hudSlots=[
-  {label:'ITEM',activate:()=>dispatch('utility')},
-  {label:'ABILITY 1',id:'ability',activate:()=>state?.me?.kit?.length?kitPanel(1):dispatch('ability')},
-  {label:'ABILITY 2',activate:()=>kitPanel(2)},
-  {label:'PASSIVE',activate:control=>{
-    const skill=state?.me?.kit?.[0];
-    if(skill&&skill.target!=='passive')kitPanel(0);
-    else{
-      control.focus({preventScroll:true});
-      if(matchMedia('(hover: none)').matches)control.parentElement.toggleAttribute('data-tooltip');
-    }
-  }},
-].map(({label,id,activate},index)=>{
-  const entry=node('div',null,'hud-slot');
-  const control=button('',()=>activate(control));
-  if(id)control.id=id;
-  control.setAttribute('aria-label',label);
-  const name=node('span',null,'hud-slot-name');
-  control.append(node('span',label,'hud-slot-label'),name);
-  const tooltip=node('div',null,'hud-tooltip');
-  tooltip.id='loadout-tooltip-'+index;
-  tooltip.setAttribute('role','tooltip');
-  control.setAttribute('aria-describedby',tooltip.id);
-  const title=node('strong'), description=node('span'), cooldown=node('small');
-  tooltip.append(title,description,cooldown);
-  entry.append(control,tooltip);
-  $('#hud-loadout').append(entry);
-  return {entry,control,name,title,description,cooldown};
-});
-document.addEventListener('pointerdown',event=>{
-  const shown=$('#hud-loadout [data-tooltip]');
-  if(shown&&!shown.contains(event.target))shown.removeAttribute('data-tooltip');
-});
 const roleLabel=value=>value==='Survivor'?'Degen':value==='Survivors'?'Degens':value;
 const authored=text=>text?.replace(/\bSurvivor(s?)\b/g,'Degen$1');
 const subject=id=>rosterById.get(id)??{name:'Unknown archetype',id};
@@ -115,7 +85,7 @@ function packageNote(text){
 function send(c){
   if(queue.length>=9)return;
   queue.push(c);
-  if(state?.phase==='lobby')wakeSync();
+  if(['lobby','active'].includes(state?.phase))wakeSync();
 }
 function touchLayout(){
   const touch=prefs.touch==='on'||prefs.touch==='auto'&&matchMedia('(pointer:coarse)').matches;
@@ -124,7 +94,7 @@ function touchLayout(){
 function showPanel(title){
   const area=$('#panel-content');area.replaceChildren();
   $('#panel-title').textContent=title;$('#panel').hidden=false;
-  input.clear();visiblePanel=title;return area;
+  input.clear();camera.clear();visiblePanel=title;return area;
 }
 function closePanel(){$('#panel').hidden=true;visiblePanel=null;input.clear();}
 $('#close-panel').onclick=closePanel;
@@ -182,6 +152,10 @@ function modes(area=showPanel('Settings'),section='all'){
   if(section==='all'||section==='controls'){
     select('Touch controls',[['auto','Automatic'],['on','Always show'],['off','Always hide']],prefs.touch,v=>{prefs.touch=v;touchLayout();});
     select('Keyboard layout',[['wasd','WASD and arrows'],['zqsd','ZQSD and arrows']],prefs.keyboard,v=>{prefs.keyboard=v;input.setLayout(v);});
+    select('Camera drag',[['0','Left or right mouse'],['1','Middle or right mouse'],['2','Right mouse only']],String(prefs.cameraButton),v=>{prefs.cameraButton=Number(v);});
+    const sensitivity=node('label','Camera sensitivity');
+    const slider=node('input');Object.assign(slider,{type:'range',min:'.35',max:'2.5',step:'.05',value:prefs.cameraSensitivity});
+    slider.oninput=()=>{prefs.cameraSensitivity=Number(slider.value);save();};sensitivity.append(slider);area.append(sensitivity);
     select('Joystick side',[['right','Right'],['left','Left']],prefs.side?'right':'left',v=>{prefs.side=v==='right';touchLayout();});
     select('Joystick dead zone',[['0.08','Small'],['0.13','Standard'],['0.2','Large']],String(prefs.deadzone),v=>{input.analog.deadzone=Number(v);prefs.deadzone=Number(v);});
   }
@@ -271,15 +245,17 @@ function equipment(){
   const selected=me.inventory[me.selected];
   if(selected){
     area.append(node('p',selected.label),node('p',itemDetails[selected.type]));
-    if(['tiltJuice','healthPack','flashlight','antidote'].includes(selected.type)){
-      area.append(button('Use held item',()=>{send({act:'use'});closePanel();}));
-    }
     area.append(button('Drop held item',()=>{send({act:'drop'});closePanel();}));
     for(const other of state.actors.filter(v=>distance(v,me)<1.85)){
       area.append(button(`Give item to ${subject(other.character).name}`,()=>{send({act:'transfer',target:other.id});closePanel();}));
     }
   }else area.append(node('p','No item held.'));
   for(const c of state.contacts??[])area.append(button(c.label,()=>applyContact(c)));
+  if(me.kitMarkers?.length){
+    const reports=node('details',null,'kit-card');reports.append(node('summary','Reports'));
+    for(const marker of me.kitMarkers)reports.append(node('p',marker.label));
+    area.append(reports);
+  }
   const allowed=!me.status.SILENCED;
   for(const [type,action,hint] of [['walkie','walkie','Send to Walkie holders'],['notepad','note','Leave an anonymous note here']]){
     if(!allowed||!me.inventory.some(i=>i?.type===type))continue;
@@ -287,66 +263,53 @@ function equipment(){
     area.append(field,button(hint,()=>{send({act:action,text:field.value});closePanel();}));
   }
 }
-function killer(){
-  const me=state?.me;if(me?.role!=='Killer')return;
-  const area=showPanel('Killer toolkit');
-  if(state.outcome||state.blackout)area.append(button(me.kit?.find(s=>s.id==='attack')?.label??'Commit basic attack',()=>{send({act:'attack'});closePanel();},(me.cooldowns.attack??0)>state.now));
+function renderTraps(){
+  const traps=$('#utility-actions'),me=state?.me;
+  traps.replaceChildren();
+  if(!me||me.role!=='Killer')return;
   const box=state.contacts.find(c=>c.canCompromise);
   for(const [trap,data] of Object.entries(TRAPS)){
-    area.append(button(data.label,()=>{send({act:'trap',trap,id:box?.id});closePanel();},
+    traps.append(button(data.label,()=>{send({act:'trap',trap,id:box?.id});traps.hidden=true;},
       (me.cooldowns.trap??0)>state.now||data.container&&!box));
   }
 }
-function kitPanel(focusedSlot){
-  const me=state?.me;
-  if(!me?.kit?.length)return;
-  clearKitAim();
-  const area=showPanel(subject(me.character).name+' · '+roleLabel(me.role));
-  if(me.kitStock)area.append(node('p',`GLØWSTICKS · ${me.kitStock.count}`));
-  if(me.compound)area.append(node('p','CØMPØUND Ø · 1'));
-  const cast=command=>{send(command);closePanel();};
-  const aim=skill=>{
-    closePanel();armedKit=skill;
-    $('#kit-aim').hidden=false;
-    $('#kit-aim span').textContent='Aim '+skill.label+' on the floor';
-  };
-  for(const skill of me.kit){
-    const cooling=skill.until>state.now;
-    const card=node('details',null,'kit-card');card.name='role-skill';
-    card.open=skill.slot===focusedSlot;
-    const summary=node('summary',skill.label+(cooling?' · '+fmt(skill.until-state.now):''),'kit-skill');
-    const controls=node('div',null,'kit-controls');
-    card.append(summary,node('p',skill.text),controls);area.append(card);
-    if(skill.target==='passive')continue;
-    if(skill.id==='attack'){
-      controls.append(button('Strike in facing direction',()=>cast({act:'attack'}),cooling));
-    }else if(skill.target==='ground'||skill.target==='direction'){
-      const prepare=skill.id==='bunnyHop'&&!me.crouch;
-      controls.append(button(prepare?'Crouch':'Choose aim point',()=>prepare?cast({act:'kit',id:skill.id}):aim(skill),cooling));
-    }else if(skill.target==='self'){
-      controls.append(button(me.fakeDown?'Get up':me.crouch?'Release':'Activate',()=>cast({act:'kit',id:skill.id}),cooling));
-    }else{
-      const targets=(state.kitTargets??[]).filter(t=>t.type===skill.target||skill.target==='room-or-tunnel'&&['room','tunnel'].includes(t.type));
-      if(!targets.length)controls.append(node('small','No eligible target in reach.'));
-      for(const target of targets)controls.append(button(target.label,()=>cast({act:'kit',id:skill.id,target:target.id}),cooling));
-    }
-  }
-  if(me.health==='DOWN'&&!me.fakeDown)area.append(button('YELL',()=>cast({act:'yell'}),me.muffled));
-  if(me.carrying)area.append(button('Put Degen down',()=>cast({act:'cancel'})));
-  for(const contact of state.contacts.filter(c=>c.act==='kitCounter'))area.append(button(contact.label,()=>cast(contact)));
-  if(me.kitMarkers?.length){
-    const reports=node('details',null,'kit-card');reports.append(node('summary','Reports'));
-    for(const marker of me.kitMarkers)reports.append(node('p',marker.label));
-    area.append(reports);
+function toggleTraps(){
+  const traps=$('#utility-actions');
+  traps.hidden=!traps.hidden;
+  if(!traps.hidden)renderTraps();
+}
+function updateAim(event){
+  const point=view?.groundPosition(event);
+  if(point&&predict&&Math.hypot(point.x-predict.x,point.z-predict.z)>.1){
+    lastAim={...point,point:true,yaw:Math.atan2(point.x-predict.x,point.z-predict.z)};
   }
 }
-function clearKitAim(){armedKit=null;$('#kit-aim').hidden=true;}
-$('#kit-aim button').onclick=clearKitAim;
-$('#world').addEventListener('pointerup',event=>{
-  if(!armedKit||!predict)return;
-  const position=view?.groundPosition(event);
-  if(!position)return;
-  send({act:'kit',id:armedKit.id,position});clearKitAim();
+function currentAim(){
+  if(!lastAim||!predict)return null;
+  return {...lastAim,yaw:Math.atan2(lastAim.x-predict.x,lastAim.z-predict.z)};
+}
+const isGameplay=()=>state?.phase==='active'&&state.me?.inventory&&!visiblePanel;
+const camera=bindCameraGesture($('#world'),{
+  enabled:isGameplay,button:()=>prefs.cameraButton,sensitivity:()=>prefs.cameraSensitivity,
+  rotate:radians=>view?.orbit(radians),aim:updateAim,
+});
+const combat=combatHud($('#hud-loadout'),{
+  getState:()=>state,getAim:index=>{
+    const selector=$('#alternate-target');
+    return selector.hidden||index!==1||!selector.value?currentAim():{...currentAim(),target:selector.value};
+  },enabled:isGameplay,command:send,notify:note,openItems:equipment,
+  dragAim(dx,dy){
+    const scale=Math.hypot(dx,dy)||1, yaw=view?.yaw??.48;
+    const x=(dx*Math.cos(yaw)+dy*Math.sin(yaw))/scale,z=(-dx*Math.sin(yaw)+dy*Math.cos(yaw))/scale;
+    return {yaw:Math.atan2(x,z),dragged:true,reach:Math.max(.12,Math.min(.99,scale/125))};
+  },
+  preview(aim){
+    const reticle=$('#combat-aim');reticle.hidden=!aim;
+    if(!aim)return;
+    reticle.style.left=aim.x+'px';reticle.style.top=aim.y+'px';
+    reticle.style.width=Math.min(104,Math.hypot(aim.dx,aim.dy))+'px';
+    reticle.style.transform='rotate('+Math.atan2(aim.dy,aim.dx)+'rad)';
+  },
 });
 function applyContact(contact){
   if(!contact)return;
@@ -359,34 +322,24 @@ function primary(){
 }
 function dispatch(action){
   void audio.unlock();
-  if(action==='settings'){if(armedKit){clearKitAim();return;}if(state?.phase==='active'){if(visiblePanel)closePanel();else modes();}return;}
+  if(action==='settings'){if(state?.phase==='active'){if(visiblePanel)closePanel();else modes();}return;}
   if(action==='diagnostics'&&isDev){toggleMetrics();return;}
   if(action==='objectives'){if(visiblePanel)closePanel();else objectives();return;}
   if(action==='utility'){if(visiblePanel)closePanel();else equipment();return;}
   if(action==='moveIntent')return;
   if(visiblePanel||state?.phase!=='active'||!state.me?.inventory)return;
-  if(action==='left'||action==='right'){view?.rotate(action==='left'?-1:1);return;}
   if(action==='interact'){primary();return;}
-  if(action==='ability'){
-    if(state.me.kit?.length){kitPanel();return;}
-    const ability=state.contacts.find(c=>c.act==='ability');
-    if(ability)applyContact(ability);
-    return;
-  }
-  if(action==='killer'){killer();return;}
-  if(action.startsWith('slot')){hudSlots[Number(action.at(-1))]?.control.click();return;}
+  if(action==='killer'){toggleTraps();return;}
+  if(action==='flash'){combat.activate(3);return;}
+  if(action==='attack'){if(state.me.role==='Killer')combat.activate(2);return;}
+  if(action.startsWith('slot')){combat.activate(Number(action.at(-1)));return;}
   send({act:action});
 }
-const input=makeInput(dispatch);
+const input=makeInput(dispatch,{worldAim:false,gameplayKeys:{
+  KeyE:'interact',KeyF:'flash',KeyR:'killer',KeyV:'attack',KeyI:'utility',KeyG:'objectives',
+  Digit1:'slot0',Digit2:'slot1',Digit3:'slot2',Digit4:'slot3',Digit5:'slot4',Escape:'settings',F3:'diagnostics',
+}});
 input.setLayout(prefs.keyboard);input.analog.deadzone=prefs.deadzone;touchLayout();
-window.addEventListener('keydown',e=>{
-  if(e.code==='Tab'&&state?.phase==='active'&&!visiblePanel&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)){
-    e.preventDefault();objectives();
-  }
-  if(e.code==='KeyV'&&state?.me?.role==='Killer'&&(state?.blackout||state?.outcome)&&!visiblePanel&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)){
-    e.preventDefault();send({act:'attack'});
-  }
-});
 $('#interact').onclick=primary;
 $('#skill-check').onclick=()=>{
   const skill=state?.me?.skillCheck;
@@ -443,6 +396,13 @@ const front=frontEnd({
   menuAudio:(active,scene)=>audio.setMenu(active,scene?.audio),
   menuCue:()=>{void audio.unlock().then(()=>audio.menuCue());},
   deepLink:params.has('code'),
+  async getProfile(){
+    const response=await fetch(api('loadouts'),{cache:'no-store'});
+    const profile=await response.json();
+    if(!response.ok)throw new Error(profile.error);
+    return profile;
+  },
+  editProfile:data=>request('loadouts',data),
 });
 async function loadRoster(){
   $('#connection').textContent='Connecting to the match service…';
@@ -450,7 +410,7 @@ async function loadRoster(){
     const reply=await fetch(api('roster'),{cache:'no-store'});
     if(!reply.ok)throw new Error('Match service unavailable');
     const result=await reply.json();
-    roster=result.roster;account=result.auth??null;serviceConnected=true;
+    account=result.auth??null;serviceConnected=true;
     renderedLobby='';
     if(state)renderLobby();
     lobbyAvailable=result.localPreview===true||!!account?.player;
@@ -531,7 +491,7 @@ function applyState(next,notice){
   const before=state;
   if(before?.phase==='active'&&next.phase!=='active')view?.releaseMatch();
   if(next.matchId!==lastMatch){
-    lastMatch=next.matchId;queue=[];seq=next.me?.ack??0;predict=null;lastEvent=0;lastPhase=null;lastFoot=null;submittedSkill=null;closePanel();clearKitAim();
+    lastMatch=next.matchId;queue=[];seq=next.me?.ack??0;predict=null;lastEvent=0;lastPhase=null;lastFoot=null;submittedSkill=null;lastAim=null;closePanel();camera.clear();$('#utility-actions').hidden=true;
   }
   if(next.outcome&&(!lastPhase||lastPhase!==next.outcome)&&next.phase==='active'){
     const banner=$('#transition');banner.hidden=false;
@@ -567,6 +527,8 @@ function applyState(next,notice){
   if(next.me?.ack!=null)seq=Math.max(seq,next.me.ack);
   const me=next.me;
   if(Number.isFinite(me?.x)){
+    if(predict&&predict.floor!==me.floor)lastAim=null;
+    if(before?.me?.hp>me.hp&&before.matchId===next.matchId)$('#damage-feedback').animate([{opacity:.88},{opacity:0}],{duration:510});
     if(!predict||predict.floor!==me.floor||distance(predict,me)>1.1)predict={x:me.x,z:me.z,floor:me.floor};
     else {predict.x+=(me.x-predict.x)*.31;predict.z+=(me.z-predict.z)*.31;}
     const messages=me.messages??[];
@@ -588,7 +550,7 @@ function applyState(next,notice){
 function sampleInput(){
   const i=input.sample();
   const enable=graphicsState==='ready'&&!visiblePanel&&!document.hidden&&state?.phase==='active'&&!!state.me?.inventory;
-  return {x:enable?Math.max(-1,Math.min(1,i.x)):0,z:enable?Math.max(-1,Math.min(1,i.y)):0,yaw:view?.yaw??.48,sprint:enable&&i.sprint,aim:enable?(view?.aim(input.aim,predict)??null):null};
+  return {x:enable?Math.max(-1,Math.min(1,i.x)):0,z:enable?Math.max(-1,Math.min(1,i.y)):0,yaw:view?.yaw??.48,sprint:enable&&i.sprint,aim:enable?(currentAim()?.yaw??null):null};
 }
 let lobbySocket, reconnectTimer, syncTimer, pendingSync=false, retryCount=0;
 function stopLobbyEvents(){
@@ -659,7 +621,6 @@ async function sync(){
 }
 if(token)sync();
 
-const lobbyCards=new Map();
 function renderLobby(){
   if(!state||state.phase==='active'){renderedLobby='';return;}
   if(state.phase==='loading'){
@@ -684,44 +645,9 @@ function renderLobby(){
   $('#ready').disabled=!own?.character;$('#ready').textContent=own?.ready?'Unready':'Ready';
   $('#ready').setAttribute('aria-pressed',String(!!own?.ready));
   hq.render(state);
-  const killer=state.lobbyRole==='Killer';
-  const cards=$('#roster');
-  const claimed=new Set(state.seats.filter(p=>!killer&&!p.bot&&p.id!==state.meId).map(p=>p.character));
-  for(const person of roster){
-    let card=lobbyCards.get(person.id);
-    if(!card){
-      card=button('',()=>send({act:'choose',character:person.id}));
-      const image=node('img');image.src=characterPortrait(person.id,killer?'killer':'survivor');image.alt='';image.loading='lazy';image.decoding='async';
-      card.append(image,node('span',person.name));card.title=person.name;
-      lobbyCards.set(person.id,card);
-      cards.append(card);
-    }
-    const portrait=characterPortrait(person.id,killer?'killer':'survivor');
-    if(card.firstChild.getAttribute('src')!==portrait)card.firstChild.src=portrait;
-    card.setAttribute('aria-pressed',String(own?.character===person.id));
-    card.disabled=claimed.has(person.id);
-    card.classList.toggle('active',own?.character===person.id);
-  }
+
 }
 let drawnGenerators='';
-function drawLoadout(me,at){
-  const item=me.inventory[me.selected];
-  const [passive,first,second]=me.kit??[];
-  const cards=[
-    {label:item?item.label+(item.uses>1?' ×'+item.uses:''):'Empty',
-      text:item?itemDetails[item.type]:'Pick up one item. Use, drop, or give it away to pick up another.'},
-    first,second,passive,
-  ];
-  for(const [index,slot] of hudSlots.entries()){
-    const card=cards[index], label=card?.label??'Unavailable';
-    const remaining=Math.max(0,(card?.until??0)-at);
-    labelText(slot.name,label);
-    labelText(slot.title,label);
-    labelText(slot.description,card?.text??'No ability assigned.');
-    labelText(slot.cooldown,remaining>0?'Cooldown · '+fmt(remaining):'');
-    slot.entry.classList.toggle('cooling',remaining>0);
-  }
-}
 const healthLabel=health=>health==='DOWN'?'DØWNED':health==='KNOCKED OUT'?'INCAPACITATED':health;
 function blackoutStatus(me,t){
   const paranoia=$('#paranoia'),chase=$('#chase'),tunnel=$('#tunnel-status');
@@ -774,6 +700,7 @@ function renderGame(){
       me.until?`${fmt(me.until-t)} · Afterhours`:'Waiting for the remaining players.';
   }
   $('#hud').hidden=restricted;
+  if(restricted)$('#utility-actions').hidden=true;
   $('#touch-actions').hidden=restricted;
   $('#joystick').hidden=restricted;
   if(!me.inventory){$('#context').hidden=true;return;}
@@ -782,13 +709,14 @@ function renderGame(){
   labelText($('#area'),me.area);
   $('#room-goal').textContent=state.blackout?(me.afterhoursLocked?'AFTERHØURS sealed · external Øverride required':
     state.contracted?'Escape A online':me.illuminated?'Quadrant powered':me.flash?'Restore quadrant power':
-      $('#app').classList.contains('touch')?'Tap LIGHT to see ahead':'Press F to see ahead'):
+      $('#app').classList.contains('touch')?'Tap FLASHLIGHT to see ahead':'Press F to see ahead'):
     state.contracted?'Evacuate closed sectors':state.exits?.A.eligible?'Extraction available':'Restore power · investigate · survive';
   const profile=$('#portrait');
-  const portraitKey=me.character+':'+me.role;
-  if(profile.dataset.id!==portraitKey){profile.src=characterPortrait(me.character,roleKey(me.role));profile.dataset.id=portraitKey;}
+  const portraitKey=me.character+':'+me.role+':'+(me.loadout?.skin??'standard');
+  if(profile.dataset.id!==portraitKey){profile.src=characterPortrait(me.character,roleKey(me.role),me.loadout?.skin);profile.dataset.id=portraitKey;}
   labelText($('#character'),subject(me.character).name);
-  $('#life').textContent=`${'♥'.repeat(Math.max(0,me.hp))}${'♡'.repeat(2-Math.max(0,me.hp))} ${healthLabel(me.health)}`;
+  labelText($('#hud-role'),me.role==='Killer'?'KILLER':'SURVIVØR');
+  labelText($('#life'),`${me.hp}/${me.maxHP??2} HP · ${healthLabel(me.health)}`);
   const statuses=Object.entries(me.status).map(([key,until])=>key==='OVERDOSE'?`ØVERDØSE ${fmt(until-t)}`:key);
   $('#statuses').textContent=[me.lastChance?'LAST CHANCE':'',...statuses,me.health==='DOWN'?fmt(me.until-t):''].filter(Boolean).join(' · ');
   $('#app').classList.toggle('static-box',Boolean(me.kitMarkers?.some(item=>item.label==='STATIC BØX'&&item.until>t)));
@@ -796,16 +724,22 @@ function renderGame(){
   rigStatus.hidden=!isDev||!me.kit;
   if(!rigStatus.hidden)labelText(rigStatus,view?.characterRig(me.id)?'Roster rig · review':'Development rig');
   const stamina=$('#stamina');stamina.hidden=me.stamina>=me.staminaMax-.5;stamina.style.width=Math.max(0,me.stamina/me.staminaMax*100)+'%';
-  $('#killer').hidden=me.role!=='Killer';$('#touch-killer').hidden=me.role!=='Killer';
-  const touchAttack=$('#touch-attack');
-  touchAttack.hidden=me.role!=='Killer'||!state.blackout&&!state.outcome;
-  touchAttack.disabled=(me.cooldowns.attack??0)>state.now;
-  for(const control of document.querySelectorAll('[data-act="flash"]')){
-    control.classList.toggle('on',me.flash);
-    control.classList.toggle('needed',state.blackout&&!me.illuminated&&!me.flash);
-    control.setAttribute('aria-pressed',String(me.flash));
-  }
-  drawLoadout(me,t);
+  $('#killer').hidden=me.role!=='Killer';
+  $('#yell').hidden=me.health!=='DOWN'||me.fakeDown||me.muffled;
+  $('#release-carry').hidden=!me.carrying;
+  const counter=state.contacts?.find(c=>c.act==='kitCounter'&&c.alternate);
+  $('#kit-counter').hidden=!counter;
+  if(counter){labelText($('#kit-counter'),counter.label);$('#kit-counter').onclick=()=>send(counter);}
+  const alternate=$('#alternate-target'),alternates=combat.targets(1);
+  alternate.hidden=alternates.length<2||!alternates.some(target=>target.type==='tunnel'||target.type==='room');
+  if(!alternate.hidden){
+    const key=alternates.map(t=>t.id).join(':');
+    if(alternate.dataset.key!==key){
+      alternate.dataset.key=key;
+      alternate.replaceChildren(new Option('Aim at target',''),...alternates.map(t=>{const option=node('option',t.label);option.value=t.id;return option;}));
+    }
+  }else delete alternate.dataset.key;
+  combat.render(state,t,'#'+(subject(me.character).tint??0xc5a574).toString(16).padStart(6,'0'));
   if(state.generators){
     const stages=Object.entries(state.generators).map(([id,g])=>[id,g.online,g.online?100:Math.round(g.progress*100)]);
     const key=JSON.stringify(stages);
@@ -855,7 +789,7 @@ function loop(ms){
     let pace=i.sprint&&me.hp>0&&!me.exhausted&&me.stamina>0?RULES.sprint:RULES.walk;
     if(me.health==='DOWN')pace=RULES.walk*RULES.crawl;
     else pace*=(me.hp===1?RULES.injured:1)*(me.speedMultiplier??(state.outcome==='survivor'?1.1:state.outcome==='killer'&&me.role==='Killer'?1.2:1));
-    pace*=me.kitSpeed??1;
+    pace*=(me.kitSpeed??1)*(i.sprint&&me.hp>0&&!me.exhausted&&me.stamina>0?(me.sprintPerk??1):(me.movementPerk??1));
     if(!valid||statuses.STUNNED||statuses.SHOOK||me.carried||me.fakeDown||me.crouch)pace=0;
     const n=Math.max(1,Math.hypot(i.x,i.z)),cos=Math.cos(i.yaw),sin=Math.sin(i.yaw);
     const dx=(i.x*cos-i.z*sin)*pace*dt/n,dz=(-i.x*sin-i.z*cos)*pace*dt/n;
@@ -917,7 +851,7 @@ if(isDev){
     const link=node('a');link.href=url;link.download='lockdown-performance.json';link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
-  window.realtime={get state(){return structuredClone(state);},get stats(){return {...sampleMetrics};},report};
+  window.realtime={get cameraYaw(){return view?.yaw??null;},get state(){return structuredClone(state);},get stats(){return {...sampleMetrics};},report};
   if(cameraLab)Object.assign(window.realtime,{setFraming,capture(fps=24){
     const frames=view?.captureFrames(fps),stream=audio.captureAudio();
     if(!frames||!stream)return null;

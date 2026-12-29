@@ -1,9 +1,10 @@
-import { roster, rosterById } from '../../shared/roster.js';
+import { perkTiers, skinOptions } from '../../shared/loadouts.js';
+import { appearanceFor, roster, rosterById } from '../../shared/roster.js';
 import { characterScene, promotionalScenes } from './manifest.js';
 import { createArchive, mediaURL } from './archive.js';
 
-export const characterPortrait = (id, role = 'survivor') => {
-  const art = rosterById.get(id)?.variants[role]?.portrait;
+export const characterPortrait = (id, role = 'survivor', skin) => {
+  const art = appearanceFor(id,role,skin)?.portrait;
   return art ? mediaURL(art) : null;
 };
 const sections = [['display','Graphics'], ['audio','Audio'], ['controls','Controls'], ['files','Load Files']];
@@ -21,7 +22,7 @@ function action(label, handler, className) {
   return el;
 }
 
-export function frontEnd({ preferences, audioPreferences, openSettings, menuAudio, menuCue, deepLink }) {
+export function frontEnd({ preferences, audioPreferences, openSettings, menuAudio, menuCue, deepLink, getProfile, editProfile }) {
   const root = $('#lobby'), body = $('.ad-body'), back = $('#ad-back');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const panels = {
@@ -30,7 +31,8 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
     lobby: $('#seated'), loading: $('#ad-loading'), results: $('#results'),
   };
   let current, phase = null, available = false, connected = false, busy = false, selected, tab = 'display', role = 'survivor';
-  let scene, introTimer;
+  let scene, introTimer, profile, loadoutMessage = '';
+  const drafts = new Map();
   const reelDialog = $('#ad-reel-player');
   const reelVideo = reelDialog.querySelector('video');
   const reelStatus = reelDialog.querySelector('[role="status"]');
@@ -70,6 +72,10 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
     $('#ad-access').setAttribute('aria-busy', String(busy));
     $('#create').disabled = busy || !available;
     $('#join-form button').disabled = busy || !available;
+    const accessLoadout = $('#access-loadout');
+    accessLoadout.hidden = !available || !['create','join'].includes(current);
+    $('#equipped-summary').textContent = profile ? ['survivor','killer'].map(mode =>
+      (mode === 'survivor' ? 'SURVIVØR' : 'KILLER') + ' · ' + (rosterById.get(profile.equipped[mode])?.name ?? 'Select Degen')).join('   /   ') : '';
     $('#ad-retry').hidden = connected || busy;
   }
   function endIntro() {
@@ -95,7 +101,7 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
       $('#ad-access-title').textContent = next + ' lobby';
       manageAccess();
     } else if (next === 'roster') drawRoster();
-    else if (next === 'profile') drawProfile();
+    else if (next === 'profile') { drawProfile(); void refreshProfile(); }
     else if (next === 'gallery') drawGallery();
     else if (next === 'settings') settings();
     if (next !== 'gallery' && reelDialog.open) {
@@ -113,6 +119,7 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
       const tile = action('', () => {
         menuCue();
         selected = person.id;
+        loadoutMessage = '';
         role = 'survivor';
         go('profile');
       }, 'cast-entry');
@@ -157,6 +164,82 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
     }));
   }
   const profileBackdrop = () => characterScene(rosterById.get(selected),role);
+  async function refreshProfile() {
+    if (!available) return;
+    try {
+      const next = await getProfile();
+      if (!available || profile?.revision > next.revision) return;
+      profile = next;
+      manageAccess();
+      if (current === 'profile' && !drafts.has(selected + ':' + role)) drawProfile();
+    } catch (error) {
+      if (current === 'profile') $('#loadout-message').textContent = error.message;
+    }
+  }
+
+  function loadoutEditor(character, mode, portrait) {
+    const editor = tag('section', '', 'ad-loadout');
+    const live = tag('p', loadoutMessage);
+    live.id = 'loadout-message'; live.setAttribute('role','status');
+    if (!profile) {
+      live.textContent = available ? 'Loading your account loadouts…' : 'Sign in to save and equip a loadout.';
+      editor.append(live);
+      if (!available) editor.append(action('Sign in', () => go('create')));
+      return editor;
+    }
+    const key = character + ':' + mode;
+    const saved = profile.loadouts[character][mode];
+    const draft = drafts.get(key) ?? { ...saved };
+    const fields = tag('div', '', 'ad-loadout-fields');
+    function field(name, value, choices, onChange, disabled = false) {
+      const label = tag('label',name), select = tag('select');
+      for (const option of choices) {
+        const control = tag('option',option.name);
+        control.value = option.id; control.disabled = option.disabled === true;
+        select.append(control);
+      }
+      select.value = value ?? ''; select.disabled = disabled;
+      select.addEventListener('change', () => {
+        onChange(select.value || null);
+        drafts.set(key, draft);
+      });
+      label.append(select); fields.append(label);
+    }
+    field('SKIN',draft.skin,skinOptions(character,mode),value=>{draft.skin=value;portrait.src=mediaURL(appearanceFor(character,mode,value).art);});
+    for (const tier of perkTiers) {
+      const options = profile.perks.filter(perk => perk.tier === tier && perk.character === character && perk.roles.includes(mode));
+      const label = tier === 'minor' ? 'MINØR' : 'MAJØR';
+      field(label,draft[tier],[{id:'',name:options.length?'Empty':'Empty · perks unavailable'},
+        ...options.map(perk=>({...perk,name:perk.name+(perk.unlocked?'':' · locked'),disabled:!perk.unlocked}))],
+      value=>{draft[tier]=value;},!options.length);
+    }
+    const equipped = profile.equipped[mode] === character;
+    const controls = tag('div','','ad-tabs');
+    async function change(operation) {
+      if (operation === 'equip' && Object.keys(saved).some(field => saved[field] !== draft[field])) {
+        live.textContent = 'Save this loadout before equipping it.'; return;
+      }
+      for (const button of controls.children) button.disabled = true;
+      const label = operation === 'save' ? 'Loadout saved.' : 'Equipped for ' + (mode === 'killer'?'Killer.':'Survivør.');
+      try {
+        profile = await editProfile({ action:operation, character, role:mode, loadout:draft, revision:profile.revision });
+        drafts.delete(key); manageAccess();
+        if (current === 'profile' && selected === character && role === mode) {
+          loadoutMessage = label; drawProfile();
+          $('#loadout-message').focus({preventScroll:true});
+        }
+      } catch (error) {
+        live.textContent = error.message;
+        for (const button of controls.children) button.disabled = false;
+        if (error.status === 409 && /loadouts changed/i.test(error.message)) await refreshProfile();
+      }
+    }
+    controls.append(action('SAVE',()=>change('save')),action(equipped?'EQUIPPED':'EQUIP',()=>change('equip')));
+    controls.lastChild.disabled = equipped;
+    live.tabIndex = -1; editor.append(fields,controls,live);
+    return editor;
+  }
+
   function drawProfile() {
     const info = rosterById.get(selected);
     const section = $('#ad-profile');
@@ -165,15 +248,17 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
     const copy = tag('div', '', 'cast-copy');
     const art = tag('div', '', 'cast-art');
     const portrait = tag('img');
-    portrait.alt = info.name + ' · ' + (role==='killer'?'Killer':'Degen');
-    portrait.src = mediaURL(info.variants[role].art);
+    portrait.alt = info.name + ' · ' + (role==='killer'?'Killer':'Survivør');
+    const activeSkin=drafts.get(info.id+':'+role)?.skin??profile?.loadouts[info.id]?.[role]?.skin;
+    portrait.src = mediaURL(appearanceFor(info.id,role,activeSkin).art);
     art.append(portrait);
     const tabs = tag('div', '', 'ad-tabs');
     for (const mode of ['survivor','killer']) {
-      const control = action(mode==='killer'?'Killer':'Degen', () => {
+      const control = action(mode==='killer'?'KILLER':'SURVIVØR', () => {
         if (role === mode) return;
         menuCue();
         role = mode;
+        loadoutMessage = '';
         drawProfile();
         archive.activate(true,profileBackdrop());
         section.querySelector('[aria-pressed="true"]')?.focus();
@@ -181,7 +266,7 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
       control.setAttribute('aria-pressed',String(role===mode));
       tabs.append(control);
     }
-    copy.append(heading,tabs);
+    copy.append(heading,tabs,loadoutEditor(info.id,role,portrait));
     info.kits[role].forEach((skill,index) => {
       const card = tag('article','','ad-kit');
       const slot = ['Passive',role==='killer'?'Basic attack':'Ability 1',role==='killer'?'Special':'Ability 2'][index];
@@ -262,7 +347,10 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
   return {
     configure,
     access(nextAvailable, nextConnected, nextBusy = busy) {
+      const signedIn = !available && nextAvailable;
       available = nextAvailable; connected = nextConnected; busy = nextBusy;
+      if (!available) { profile = undefined; drafts.clear(); }
+      if (signedIn) void refreshProfile();
       manageAccess();
     },
     sync(nextPhase) {
@@ -270,6 +358,7 @@ export function frontEnd({ preferences, audioPreferences, openSettings, menuAudi
       phase = nextPhase;
       go(({ active:'game', lobby:'lobby', loading:'loading', finished:'results' })[phase] ?? 'home', {keepMessage:true});
     },
+    refreshProfile,
     get screen() { return current; },
     get quality() { return archive.quality; },
   };

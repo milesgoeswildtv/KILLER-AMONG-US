@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes, randomInt } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { createRealtime, prepareHq, addSeat, seat, input, command, tick, ROSTER } from './match.js';
+import { defaultProfile, matchmakingLoadouts } from '../shared/loadouts.js';
+import { editLoadout, profileView } from '../../../../server/degen-loadouts.js';
 import { view } from './view.js';
 import { BLACKOUT_RULES, V6_RULES, RULES } from '../shared/config.js';
 
@@ -57,7 +59,17 @@ export function makeServer({rules=V6_RULES,fast=false,desktopRoot=root,legacyRoo
   const apiPath=basePath+'/api/';
   if(fast&&(rules===BLACKOUT_RULES||rules===V6_RULES))rules={...rules,...FAST_BLACKOUT};
   else if(fast&&rules===RULES)rules=FAST;
-  const rooms=new Map(),sessions=new Map(),bursts=new Map();
+  const rooms=new Map(),sessions=new Map(),bursts=new Map(),profiles=new Map();
+  const loadoutMode=rules.kitVersion===6;
+  function localProfile(req,res) {
+    let subject=req.headers.cookie?.match(/(?:^|; )dkc_preview=([A-Za-z0-9_-]{27})(?:;|$)/)?.[1];
+    if(!subject||!profiles.has(subject)){
+      subject=randomBytes(20).toString('base64url');
+      profiles.set(subject,defaultProfile(subject));
+      res.setHeader('Set-Cookie',`dkc_preview=${subject}; Path=${basePath}/; HttpOnly; SameSite=Strict; Max-Age=86400`);
+    }
+    return {subject,profile:profiles.get(subject)};
+  }
   let stepTime=now();
   const timer=setInterval(()=>{
     const clock=now();
@@ -103,14 +115,25 @@ export function makeServer({rules=V6_RULES,fast=false,desktopRoot=root,legacyRoo
       }
       const method=path.slice(apiPath.length);
       if(method==='roster'&&req.method==='GET')return json(res,200,{roster:ROSTER.map(({id,name,title,tint})=>({id,name,title,tint})),preview:fast,localPreview:true});
+      if(loadoutMode&&method==='loadouts'&&req.method==='GET')return json(res,200,profileView(localProfile(req,res).profile));
       if(req.method!=='POST')return json(res,405,{error:'Use POST.'});
       if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)
         throw rejection('Cross-origin gameplay request refused.',403);
+      if(loadoutMode&&method==='loadouts'){
+        const data=await body(req);
+        const {profile}=localProfile(req,res);
+        return json(res,200,profileView(editLoadout(profile,data)));
+      }
       if(method==='create'||method==='join'){
         rateLimit('join:'+req.socket.remoteAddress,36,10);
         const data=await body(req);
-        const subject=randomBytes(20).toString('base64url');
+        const account=loadoutMode?localProfile(req,res):null;
+        const subject=account?.subject??randomBytes(20).toString('base64url');
         const identity={subject,name:'Local player '+subject.slice(0,4).toUpperCase()};
+        if(account){
+          identity.selection=matchmakingLoadouts(account.profile);
+          if(!identity.selection)throw rejection('Equip valid loadouts in the Degen List.',409);
+        }
         const token=randomBytes(32).toString('base64url');
         let code=typeof data.code==='string'?data.code.toUpperCase().trim():'';
         let state=rooms.get(code);

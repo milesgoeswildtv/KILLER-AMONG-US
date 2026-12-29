@@ -113,11 +113,17 @@ const entries = [
     strike('SHØRT CIRCUIT','Strike with the electrical tool for 1 DMG.'),
     slot('noiseComplaint','NØISE CØMPLAINT','room','Arm a room for 30 seconds. An entering Degen is briefly stunned, then exhausted until leaving.'),
   ]],
+  ['prismite','PRISMITE',0x9d8cb4,[],[]],
 ];
 
 const variant = (id,role) => {
   const model=`${id}-${role}`;
   const master=role==='survivor'&&id==='delinquent'?null:`${role}-rigs/${model}`;
+  if (id === 'prismite') return Object.freeze({
+    art:'behind-the-degens/prismite.webp',portrait:'behind-the-degens/prismite.webp',
+    rig:Object.freeze({review:true,flashlightMount:'flashlight_mount',master:`${role}-rigs/${model}.glb`,
+      masterMobile:null,lods:Object.freeze({high:`${role}-rigs/${model}.glb`,lod2:`${role}-rigs/${model}.glb`})}),
+  });
   return Object.freeze({
     art:`archetypes/${model}.webp`,portrait:`archetypes/${model}-thumb.webp`,
     rig:Object.freeze({review:true,flashlightMount:'flashlight_mount',
@@ -136,3 +142,10 @@ export const roster = Object.freeze(entries.map(([id,name,tint,survivor,killer])
 export const rosterById = new Map(roster.map(entry => [entry.id, entry]));
 export const roleKey = role => role === 'Killer' ? 'killer' : 'survivor';
 export const kitFor = (character, role) => rosterById.get(character)?.kits[roleKey(role)] ?? [];
+
+export function appearanceFor(character,role,skin='standard'){
+  const variant=rosterById.get(character)?.variants[role];
+  if(!variant||skin==='standard')return variant;
+  const alternate=variant.skins?.find(entry=>entry.id===skin);
+  return alternate?{...variant,...alternate}:variant;
+}

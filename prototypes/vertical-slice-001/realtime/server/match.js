@@ -1,4 +1,7 @@
-import { roster } from '../shared/roster.js';
+import { perkValue } from '../shared/perk-effects.js';
+import { emitPerkEvent, initializePerks } from './perks.js';
+import { defaultProfile, matchmakingLoadouts, standardLoadout } from '../shared/loadouts.js';
+import { roleKey, roster } from '../shared/roster.js';
 import { GameError } from '../../../../server/lobby.js';
 import { createMatch, joinMatch, findPlayer, publicSeat, requireRule } from '../../../../server/lobby.js';
 import { setupIntelligence } from '../../../../server/lockdown/concurrent/intelligence.js';
@@ -37,7 +40,12 @@ const location=p=>({x:p.x,z:p.z,floor:p.floor});
 export function createRealtime(code,identity,now,rules=RULES){
   const state=createMatch(code,identity);
   state.players[0].seenAt=now;
-  return Object.assign(state,{rules,now,createdAt:now,eventId:0,matchId:randomUUID()});
+  Object.assign(state,{rules,now,createdAt:now,eventId:0,matchId:randomUUID()});
+  if(identity.selection){
+    state.selectionsLocked=true;
+    state.players[0].selection=structuredClone(identity.selection);
+  }
+  return state;
 }
 // Persist the hidden slot before anyone selects a character. A replacement
 // takes a vacant slot without changing the sides of players already in HQ.
@@ -53,13 +61,88 @@ export function prepareHq(s,random=randomInt){
     const assigned=s.phase==='loading'&&s.players.find(p=>p.role==='Killer');
     s.killerSlot=assigned?assigned.hqSlot:random(s.rules.seats);
   }
+  if(s.selectionsLocked&&s.phase==='lobby') applySelections(s,random);
 }
 const hqKiller=(s,p)=>s.killerSlot!==undefined&&p.hqSlot===s.killerSlot;
 const sameSide=(s,a,b)=>hqKiller(s,a)===hqKiller(s,b);
 const connected=(s,p)=>p.bot||(!p.socketOffline&&s.now-(p.seenAt??s.createdAt)<9);
+function selectionFor(player, killerSlot){
+  return player.selection?.[roleKey(player.hqSlot===killerSlot?'Killer':'Survivor')];
+}
+
+function uniqueSelections(s,killerSlot){
+  const occupied=new Set();
+  return s.players.filter(p=>!p.bot&&p.hqSlot!==killerSlot).every(p=>{
+    const character=selectionFor(p,killerSlot)?.character;
+    if(!characterIds.has(character)||occupied.has(character))return false;
+    occupied.add(character);
+    return true;
+  });
+}
+
+function applySelections(s,random){
+  const occupied=new Set();
+  for(const p of s.players){
+    if(p.bot)continue;
+    const selected=selectionFor(p,s.killerSlot);
+    Object.assign(p,{character:selected?.character??null,loadout:selected});
+    if(p.character&&!hqKiller(s,p))occupied.add(p.character);
+  }
+  for(const p of s.players){
+    if(!p.bot)continue;
+    const available=ROSTER.filter(c=>hqKiller(s,p)||!occupied.has(c.id));
+    const chosen=available.find(c=>c.id===p.character)??available[random(available.length)];
+    Object.assign(p,{character:chosen.id,name:chosen.name,loadout:{character:chosen.id,...standardLoadout()}});
+    if(!hqKiller(s,p))occupied.add(chosen.id);
+  }
+}
+
+export function migrateHqSelections(s){
+  if(s.phase!=='lobby'||s.selectionsLocked)return false;
+  prepareHq(s);
+  const occupied=new Set(s.players.filter(p=>!p.bot&&!hqKiller(s,p)&&characterIds.has(p.character)).map(p=>p.character));
+  for(const p of s.players){
+    if(p.bot)continue;
+    const selection=matchmakingLoadouts(defaultProfile(p.subject));
+    const role=roleKey(hqKiller(s,p)?'Killer':'Survivor');
+    const selected=characterIds.has(p.character)?p.character:selection[role].character;
+    if(!p.character&&!hqKiller(s,p)&&occupied.has(selected)){
+      p.selection=null;p.ready=false;
+      continue;
+    }
+    selection[role]={character:selected,...standardLoadout()};
+    p.selection=selection;
+    if(!hqKiller(s,p))occupied.add(selected);
+  }
+  s.selectionsLocked=true;
+  applySelections(s,randomInt);
+  return true;
+}
+
 export function addSeat(state,identity){
-  joinMatch(state,identity,state.rules.seats);
-  findPlayer(state,identity.subject).seenAt=state.now;
+  if(seat(state,identity.subject)){
+    seat(state,identity.subject).seenAt=state.now;
+    return;
+  }
+  // A refused selection must not evict a bot or mutate any existing seat.
+  const draft={...state,players:[...state.players]};
+  joinMatch(draft,identity,state.rules.seats);
+  const player=findPlayer(draft,identity.subject);
+  player.seenAt=state.now;
+  if(state.selectionsLocked){
+    requireRule(identity.selection,'Equip your loadouts in the Degen List.');
+    player.selection=structuredClone(identity.selection);
+    const used=new Set(draft.players.filter(other=>other!==player).map(other=>other.hqSlot));
+    let slot=0;
+    while(used.has(slot))slot++;
+    player.hqSlot=slot;
+    const character=selectionFor(player,state.killerSlot)?.character;
+    requireRule(characterIds.has(character),'Equip a valid Degen for each role.');
+    requireRule(hqKiller(state,player)||!draft.players.some(other=>other!==player&&!other.bot&&
+      !hqKiller(state,other)&&selectionFor(other,state.killerSlot)?.character===character),
+      'Your equipped Degen is already in use on your side. Equip another in the Degen List and rejoin.');
+  }
+  Object.assign(state,{players:draft.players,host:draft.host});
   if(state.killerSlot!==undefined)prepareHq(state);
 }
 export function seat(state,subject){return findPlayer(state,subject);}
@@ -73,7 +156,7 @@ export function publicLobby(state,player){
       hasBots:state.players.some(p=>p.bot),lobbyEvents:state.lobbyEvents===true}),
     code:state.code, phase:state.phase, matchId:state.matchId, now:state.now,
     startAt:state.startAt, host:player.subject===state.host, meId:player.id,
-    seats:visible.map(p=>({...publicSeat(state,p),connected:connected(state,p)})),
+    seats:visible.map(p=>({...publicSeat(state,p),skin:p.loadout?.skin,connected:connected(state,p)})),
   };
 }
 function beginMatch(s,random){
@@ -105,6 +188,7 @@ function beginMatch(s,random){
     skillCheck:null,nextSkill:null,paranoia:false,preyAt:null,recoveryRemaining:null,
   }));
   initializeKits(s,s.players[killer],random);
+  s.players.forEach(p=>initializePerks(p));
   if(s.rules.blackout){
     s.revealed=v6(s)?null:s.players[killer].id;
     s.lighting=3;
@@ -118,7 +202,11 @@ export function lobbyCommand(s,p,c,random=randomInt){
     requireRule(p.subject===s.host&&s.phase==='finished','Only the host can reopen a finished lobby.');
     s.phase='lobby';s.epoch++;s.createdAt=s.now;
     s.revealed=null;
-    if(s.killerSlot!==undefined){
+    if(s.selectionsLocked){
+      const eligible=Array.from({length:s.rules.seats},(_,slot)=>slot).filter(slot=>uniqueSelections(s,slot));
+      s.killerSlot=eligible.length?eligible[random(eligible.length)]:s.killerSlot;
+      prepareHq(s,random);
+    }else if(s.killerSlot!==undefined){
       delete s.killerSlot;
       prepareHq(s,random);
       // A previous Killer and Degen may have worn different variants of the
@@ -150,9 +238,11 @@ export function lobbyCommand(s,p,c,random=randomInt){
         Object.assign(bot,{name:chosen.name,character:chosen.id});
       }
     }
+    if(s.selectionsLocked)applySelections(s,random);
     return;
   }
   if(c.act==='choose'){
+    requireRule(!s.selectionsLocked,'Character selection is locked. Use the Degen List before joining.');
     requireRule(characterIds.has(c.character),'Choose a roster character.');
     const occupant=s.players.find(other=>other!==p&&sameSide(s,p,other)&&other.character===c.character);
     requireRule(!occupant||occupant.bot,'Character already selected.');
@@ -163,11 +253,12 @@ export function lobbyCommand(s,p,c,random=randomInt){
       Object.assign(occupant,{character:replacement.id,name:replacement.name});
     }
   }else if(c.act==='ready'){
-    requireRule(p.character,'Select a character first.');
+    requireRule(p.character,'Equip your Degen in the Degen List and rejoin.');
     p.ready=Boolean(c.ready);
   }else if(c.act==='start'){
     requireRule(s.host===p.subject,'Only the host can start.');
     requireRule(s.players.length===s.rules.seats&&s.players.every(other=>other.ready&&other.character&&connected(s,other)),'Six connected and ready players are required.');
+    if(s.selectionsLocked)requireRule(uniqueSelections(s,s.killerSlot),'The equipped Degens conflict. Rejoin with different selections.');
     beginMatch(s,random);
   }else requireRule(false,'Unknown lobby action.');
 }
@@ -182,9 +273,9 @@ export function input(s,p,c){
 export function paceFor(s,p,sprint){
   const r=s.rules;
   if(!canMove(p))return 0;
-  if(p.health==='DOWN')return r.walk*r.crawl*kitPace(s,p);
+  if(p.health==='DOWN')return r.walk*r.crawl*kitPace(s,p)*perkValue(s,p,'movement',1,{sprint:false});
   const phase=movementMultiplier(s,p);
-  return (sprint?r.sprint:r.walk)*phase*(p.hp===1?r.injured:1)*kitPace(s,p);
+  return (sprint?r.sprint:r.walk)*phase*(p.hp===1?r.injured:1)*kitPace(s,p)*perkValue(s,p,'movement',1,{sprint});
 }
 export function coordinates(s,p,c,dt,sprint){
   const divisor=Math.max(1,Math.hypot(c.x,c.z));
@@ -203,6 +294,7 @@ function setPhase(s,value){
   s.deadline=Math.min(s.startedAt+s.rules.absolute,s.now+s.rules.allowance[value]);
   s.lighting=value==='survivor'?1:2;
   for(const p of s.players){
+    emitPerkEvent(s,p,'phase',{outcome:value});
     if(['KNOCKED OUT','REVIVABLE','REVIVING'].includes(p.health))eliminate(s,p,'Afterhours closed');
     if(['identify','secondary'].includes(p.action?.kind))p.action=null;
   }
@@ -213,10 +305,16 @@ function startBlackoutLockdown(s){
   s.afterOpen=false;
   // A running tunnel window closes on its original clock. Control Room
   // shutdown prevents scheduling another window, even after an override.
-  for(const p of s.players)if(p.action?.kind==='secondary')cancel(s,p);
+  for(const p of s.players){
+    emitPerkEvent(s,p,'phase',{outcome:'blackout'});
+    if(p.action?.kind==='secondary')cancel(s,p);
+  }
 }
 function worldEvent(s,type,p,extra={}){
-  s.events.push({id:++s.eventId,t:s.now,type,where:location(p),...extra});
+  const noise=type==='step'||type==='prey'?perkValue(s,p,'noise',1,{event:type}):1;
+  if(noise<=0)return;
+  s.events.push({id:++s.eventId,t:s.now,type,where:location(p),...extra,...(noise!==1&&{noise})});
+  emitPerkEvent(s,p,type);
   if(s.events.length>80)s.events.shift();
 }
 function placeDrops(s,p){
@@ -228,11 +326,15 @@ function eliminate(s,p,why){
   if(!alive(p))return;
   uncarry(s,p);cancel(s,p);p.health='DEAD';p.hp=0;p.until=null;p.action=null;p.attack=null;p.flash=false;p.cause=why;
   placeDrops(s,p);
+  emitPerkEvent(s,p,'eliminate',{cause:why});
 }
 export function status(s,p,key,owner=null){
   if(!Object.hasOwn(s.rules.status,key)||!alive(p))return false;
   if(key==='PROTECTED'&&(!owner||owner===p||!standing(owner)))return false;
-  p.status[key]={until:s.now+s.rules.status[key],owner:owner?.id??null};
+  const duration=perkValue(s,p,'statusDuration',s.rules.status[key],{status:key});
+  if(duration<=0)return false;
+  p.status[key]={until:s.now+duration,owner:owner?.id??null};
+  emitPerkEvent(s,p,'status',{status:key});
   if(['STUNNED','CRIPPLED'].includes(key))cancel(s,p);
   return true;
 }
@@ -246,18 +348,20 @@ export function damage(s,p,why,allowProtection=true,forcedDown=false){
       return damage(s,protector,'Intercepted injury',false,forcedDown);
     }
   }
-  p.hp=forcedDown?0:p.hp-1;uncarry(s,p);cancel(s,p);worldEvent(s,'hit',p);
+  const amount=forcedDown?p.hp:Math.round(perkValue(s,p,'damage',1,{cause:why}));
+  if(!amount)return false;
+  p.hp=Math.max(0,p.hp-amount);uncarry(s,p);cancel(s,p);worldEvent(s,'hit',p);
   if(p.hp===1){p.health='INJURED';return true;}
   p.downs++;
   if(p.downs>2)eliminate(s,p,why);
   else{
-    p.health='DOWN';p.until=s.now+(p.downs===1?s.rules.firstDown:s.rules.secondDown);p.flash=false;
+    p.health='DOWN';p.until=s.now+perkValue(s,p,'downDuration',p.downs===1?s.rules.firstDown:s.rules.secondDown);p.flash=false;
     worldEvent(s,'down',p);
   }
   return true;
 }
 function recover(s,p,secondary){
-  uncarry(s,p);p.hp=1;p.health='INJURED';p.until=null;p.lastChance=secondary||p.lastChance;
+  uncarry(s,p);p.hp=Math.round(perkValue(s,p,'reviveHP',1,{secondary}));p.health=p.hp===2?'HEALTHY':'INJURED';p.until=null;p.lastChance=secondary||p.lastChance;
   message(s,p,secondary?'Last Chance · recovered in Afterhours':'Field revival complete');
   worldEvent(s,'revive',p);
 }
@@ -304,7 +408,9 @@ const free=p=>p.inventory.findIndex(x=>!x);
 function start(s,p,kind,id,duration,extra={}){
   cancel(s,p,true);
   if(!canAct(p))return;
-  p.action={kind,id,start:s.now,end:duration===null?null:s.now+duration/kitWork(s,p,kind),...extra};
+  emitPerkEvent(s,p,'interactionStart',{kind});
+  const speed=perkValue(s,p,'interactionSpeed',kitWork(s,p,kind),{kind});
+  p.action={kind,id,start:s.now,end:duration===null?null:s.now+duration/speed,...extra};
   if(s.rules.blackout&&kind==='repair'&&p.role==='Survivor')p.nextSkill=nextSkillAt(s,Math.random,p);
 }
 export const exitReady=(s,id)=>fullPower(s)&&(id==='A'||s.outcome==='survivor');
@@ -339,14 +445,15 @@ function gateAction(s,p,t,mode){
     requireRule(mode!=='pickLock'||slot>=0,'A Lockpick is required.');
     const duration=mode==='pickLock'?s.rules.lockpick:s.rules.override;
     start(s,p,mode,t.id,duration,{slot,itemId:p.inventory[slot]?.id});
-    gate.state='override';gate.by=p.id;gate.until=s.now+duration;
+    gate.state='override';gate.by=p.id;gate.until=p.action.end;
   }else{
-    gate.state=gate.state==='open'?'closing':'opening';gate.until=s.now+s.rules.gate;
+    gate.state=gate.state==='open'?'closing':'opening';gate.until=s.now+perkValue(s,p,'doorDuration',s.rules.gate,{kind:'gate'});
     worldEvent(s,'gate',t);
   }
 }
-function useCharge(p,slot) {
+function useCharge(s,p,slot) {
   const item=p.inventory[slot];
+  emitPerkEvent(s,p,'itemUse',{item:item.type});
   if((item.uses??1)>1)item.uses--;
   else p.inventory[slot]=null;
 }
@@ -354,11 +461,11 @@ function doUse(s,p,c){
   const slot=Number.isInteger(c.slot)?c.slot:p.selected;
   requireRule(slot>=0&&slot<p.inventory.length,'Invalid slot.');
   const item=p.inventory[slot];requireRule(item,'Inventory slot is empty.');
-  if(consumeKitItem(s,p,item)){useCharge(p,slot);return;}
+  if(consumeKitItem(s,p,item)){useCharge(s,p,slot);return;}
   if(item.type==='flashlight'){p.flash=!p.flash;worldEvent(s,'flash',p);return;}
   const recipient=c.target?actor(s,c.target):p;
   if(item.type==='tiltJuice'){
-    p.stamina=staminaMax(s,p);p.exhausted=false;useCharge(p,slot);return;
+    p.stamina=staminaMax(s,p);p.exhausted=false;useCharge(s,p,slot);return;
   }
   if(item.type==='healthPack'){
     requireRule(standing(recipient)&&recipient.hp===1&&near(s,p,recipient,s.rules.equipmentReach),'Target must be injured and in reach.');
@@ -386,15 +493,20 @@ function placeTrap(s,p,c){
   s.traps.push({...trap,id:randomUUID(),type:c.trap,owner:p.id,arm:s.now+s.rules.trapArm,expires:s.now+s.rules.trapLife,detected:new Set([p.id])});
   p.cooldowns.trap=s.now+s.rules.trapCooldown;
 }
-function launchAttack(s,p,id){
+export function attackCooldown(s,p,attack){
+  const speed=p.character==='wildcard'&&v6(s)?tuning(s).specialistSpeed:1;
+  return perkValue(s,p,'cooldown',attack.cooldown/speed,{ability:'attack'});
+}
+function launchAttack(s,p,id,yaw){
   requireRule(p.role==='Killer'&&(s.rules.blackout||s.outcome),'Direct attacks become available at Lockdown.');
   requireRule(s.now>=(p.cooldowns.attack??0)&&!p.attack,'Direct attack is cooling down.');
   const attack=s.rules.blackout?attackFor(s,p):{cooldown:s.rules.attackCooldown,windup:s.rules.attackTelegraph};
   requireRule((id===undefined||id===attack.id)&&(!s.rules.blackout||['melee','projectile'].includes(attack.delivery)),
     'Attack is unavailable.');
-  p.cooldowns.attack=s.now+attack.cooldown/(p.character==='wildcard'&&v6(s)?tuning(s).specialistSpeed:1);
+  p.cooldowns.attack=s.now+attackCooldown(s,p,attack);
+  emitPerkEvent(s,p,'ability',{ability:'attack'});
   cancel(s,p,true);
-  p.attack={...location(p),yaw:p.aim,at:s.now,hitAt:s.now+attack.windup,
+  p.attack={...location(p),yaw:finite(yaw)?Math.atan2(Math.sin(yaw),Math.cos(yaw)):p.aim,at:s.now,hitAt:s.now+attack.windup,
     ...(s.rules.blackout&&{id:attack.id,delivery:attack.delivery,range:attack.range,width:attack.width,
       animation:attack.animation,fx:attack.fx})};
   worldEvent(s,'telegraph',p);
@@ -469,7 +581,7 @@ export function command(s,p,c){
     if(!s.rules.blackout&&!owns(p,'flashlight'))p.flash=false;
     return;
   }
-  if(c.act==='attack')return launchAttack(s,p,c.id);
+  if(c.act==='attack')return launchAttack(s,p,c.id,c.yaw);
   if(c.act==='trap')return placeTrap(s,p,c);
   if(c.act==='detect'){
     start(s,p,'detect',null,s.rules.trapDetection);return;
@@ -486,6 +598,12 @@ export function command(s,p,c){
     requireRule(slot>=0,'Use, drop, or give away your held item first.');
     const {floor,x,z,...inventoryItem}=item;
     p.inventory[slot]=inventoryItem;s.items=s.items.filter(t=>t!==item);
+    emitPerkEvent(s,p,'itemPickup',{item:item.type});
+    const picked=p.inventory[slot];
+    if(picked&&!picked.perkAdjusted){
+      const charges=Math.round(perkValue(s,p,'itemCharges',picked.uses??1,{item:picked.type}));
+      if(charges!== (picked.uses??1)){picked.uses=charges;picked.perkAdjusted=true;}
+    }
     message(s,p,`Picked up ${ITEMS[item.type]}`);worldEvent(s,'loot',p);return;
   }
   if(c.act==='revive'){
@@ -591,6 +709,7 @@ function actionTarget(s,a,p){
 }
 function complete(s,p,a,t){
   p.action=null;
+  emitPerkEvent(s,p,'interactionComplete',{kind:a.kind});
   switch(a.kind){
     case 'loot': {
       const box=s.loot[a.id];
@@ -640,7 +759,7 @@ function complete(s,p,a,t){
       break;
     case 'tunnelSwitch':
       if(roomOpen(s,'control')&&['available','overridden'].includes(s.tunnel.state)){
-        s.tunnel={state:'open',until:s.now+s.rules.tunnelOpenTime};worldEvent(s,'switch',t);
+        s.tunnel={state:'open',until:s.now+perkValue(s,p,'tunnelDuration',s.rules.tunnelOpenTime,{kind:a.kind})};worldEvent(s,'switch',t);
       }
       break;
     case 'afterOverride':
@@ -663,13 +782,13 @@ function complete(s,p,a,t){
       if(gate.by!==p.id||s.contracted&&!s.rules.blackout)break;
       if(a.kind==='pickLock'){
         if(p.inventory[a.slot]?.id!==a.itemId){gate.state='closed';gate.by=null;gate.until=null;break;}
-        useCharge(p,a.slot);
+        useCharge(s,p,a.slot);
       }
-      gate.state='opening';gate.until=s.now+s.rules.gate;gate.by=null;worldEvent(s,'gate',t);
+      gate.state='opening';gate.until=s.now+perkValue(s,p,'doorDuration',s.rules.gate,{kind:a.kind});gate.by=null;worldEvent(s,'gate',t);
       break;
     }
     case 'heal':
-      if(p.inventory[a.slot]?.id===a.itemId&&heal(s,t))useCharge(p,a.slot);
+      if(p.inventory[a.slot]?.id===a.itemId&&heal(s,t))useCharge(s,p,a.slot);
       break;
     case 'field': if(t.health==='DOWN')recover(s,t,false);break;
     case 'secondary':
@@ -797,7 +916,10 @@ function contribution(s,id,kind){
   const limit=kind==='repair'?r.repairContributors:r.extractionContributors;
   const working=s.players.filter(p=>eligible(p)&&canAct(p)&&p.action?.kind===kind&&p.action.id===id).slice(0,limit);
   const count=working.length;
-  const average=count?working.reduce((sum,p)=>sum+kitWork(s,p,kind),0)/count:1;
+  const average=count?working.reduce((sum,p)=>{
+    const speed=perkValue(s,p,'interactionSpeed',kitWork(s,p,kind),{kind});
+    return sum+(kind==='repair'?perkValue(s,p,'generatorSpeed',speed,{kind}):speed);
+  },0)/count:1;
   const rate=kind==='repair'&&r.blackout?(r.repairCooperation[count]??count)*r.repairRate*average:count;
   record.progress=Math.min(max,record.progress+rate*s.dt+Number(rate>0)*1e-9);
   if(record.progress>=max){
@@ -846,6 +968,7 @@ export function tick(s,now,dt=s.rules.step){
   s.now=now;s.dt=dt;
   if(s.phase==='loading'&&now>=s.startAt){
     s.phase='active';
+    for(const p of s.players)emitPerkEvent(s,p,'phase',{outcome:null});
     if(v6(s))s.revealed=s.players.find(p=>p.role==='Killer').id;
   }
   if(s.phase!=='active')return;
@@ -951,7 +1074,9 @@ export function quiet(s,p){
 
 function heal(s,p){
   if(!standing(p)||p.hp!==1)return false;
-  p.hp=2;p.health='HEALTHY';worldEvent(s,'heal',p);
+  const amount=Math.round(perkValue(s,p,'healing',1));
+  if(!amount)return false;
+  p.hp=Math.min(2,p.hp+amount);p.health=p.hp===2?'HEALTHY':'INJURED';worldEvent(s,'heal',p);
   return true;
 }
 
@@ -961,7 +1086,6 @@ const kitHooks={
   heal,
   effect(s,p,key,duration,owner,source){
     if(key==='BLINDED'&&s.kitWorld?.fields.some(f=>f.kind==='afterglow'&&p.role==='Survivor'&&near(s,f,p,f.radius)))duration*=tuning(s).blindResistance;
-    setEffect(s,p,key,duration,owner,source);
-    if(['STUNNED','SHOOK'].includes(key))cancel(s,p);
+    if(setEffect(s,p,key,duration,owner,source)&&['STUNNED','SHOOK'].includes(key))cancel(s,p);
   },
 };

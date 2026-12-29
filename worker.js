@@ -1,3 +1,4 @@
+import { loadoutAccount } from './server/degen-loadouts.js';
 import { deliverProgressionEvent, lockdownProgressionEvents, progressionEndpoint, retryMs } from './server/network-progression.js';
 import { DurableObject } from 'cloudflare:workers';
 import { suspects } from './public/characters.js';
@@ -147,10 +148,11 @@ async function handleAPI(req, env, url) {
 
 async function handleRealtime(req, env, url) {
   const action = url.pathname.slice('/realtime/api/'.length);
-  if (!['roster', 'create', 'join', 'sync', 'leave', 'events'].includes(action)) {
+  if (!['roster', 'create', 'join', 'sync', 'leave', 'events', 'loadouts'].includes(action)) {
     return json({ error: 'Unknown route.' }, 404);
   }
-  if (req.method !== (['roster', 'events'].includes(action) ? 'GET' : 'POST')) {
+  const methods = action === 'loadouts' ? ['GET', 'POST'] : [['roster', 'events'].includes(action) ? 'GET' : 'POST'];
+  if (!methods.includes(req.method)) {
     return json({ error: 'Method not allowed.' }, 405);
   }
   if (req.method === 'POST' || action === 'events') requireOrigin(req, url);
@@ -163,6 +165,8 @@ async function handleRealtime(req, env, url) {
     });
   }
   if (!identity) return json({ error: 'Sign in to access the game.' }, 401);
+  const account = loadoutAccount(env, identity, local);
+  if (action === 'loadouts' && req.method === 'GET') return json(await account.getDegenProfile(identity.subject));
   const room = candidate => env.REALTIME_MATCHES.getByName(`${local ? 'local' : 'release'}:${candidate}`);
   if (action === 'events') {
     if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return json({error:'WebSocket required.'},426);
@@ -177,6 +181,14 @@ async function handleRealtime(req, env, url) {
   }
   const data = await commandBody(req);
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new GameError('Invalid command.', 400);
+  if (action === 'loadouts') {
+    const result = await account.editDegenProfile(identity.subject, data);
+    return result.profile ? json(result.profile) : json({ error: result.error }, result.status);
+  }
+  if (action === 'create' || action === 'join') {
+    identity.selection = await account.getQueueSelection(identity.subject);
+    if (action === 'create' && !identity.selection) throw new GameError('Save valid equipped loadouts in the Degen List before matchmaking.', 409);
+  }
   if (action === 'create') {
     for (let attempt = 0; attempt < 4; attempt++) {
       const candidate = code();

@@ -50,8 +50,8 @@ html.in-match body{position:fixed;inset:0;width:auto;height:auto}
 #hud-loadout {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  width: clamp(290px, 38vw, 480px);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  width: clamp(365px, 45vw, 530px);
   max-width: 100%;
   gap: clamp(3px, .65vw, 9px);
 }
@@ -121,7 +121,6 @@ html.in-match body{position:fixed;inset:0;width:auto;height:auto}
 .kit-card p{margin:.56rem 0;color:#c2bdb1;font-size:.86rem;line-height:1.5}
 .kit-controls{display:flex;flex-wrap:wrap;gap:.34rem}
 .kit-controls button{min-height:38px;padding:.36rem .54rem}
-#kit-aim{position:absolute;top:min(31%,7.5rem);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:.5rem;max-width:78vw;width:max-content;background:var(--glass);padding:.36rem .5rem;border:1px solid var(--line);font-size:.82rem}
 #graphics-message{position:absolute;z-index:3;left:50%;top:43%;transform:translate(-50%,-50%);width:min(25rem,85vw);padding:1rem;text-align:center;background:var(--glass);border:1px solid var(--line)}
 #graphics-message button{margin-top:.6rem}
 #metrics{pointer-events:none;max-width:calc(100vw - 2rem)}
@@ -136,11 +135,62 @@ html.in-match body{position:fixed;inset:0;width:auto;height:auto}
 #repair-tallies{color:#ffd59d;font-size:.63rem;padding:.16rem}
 #skill-check{position:absolute;z-index:4;transform:translate(-50%,-50%);height:var(--check-size,46px);min-width:var(--check-size,46px);touch-action:manipulation;
   border:2px solid #f3ca77;background:#292017;color:#fff0c9;font-size:.7rem;font-weight:800;box-shadow:0 0 0 4px #1b1511d9;white-space:nowrap}
-[data-act="flash"].on{border-color:#c1e5bd;background:#273f35;color:#e3ffe1}
 
 #match-role {
   position:absolute; top:23%; left:50%; transform:translateX(-50%); z-index:5;
   padding:.85rem 1rem; max-width:88%; text-align:center; width:max-content;
   letter-spacing:.15em; background:#171314e8; border-top:1px solid #a87465; color:#f3d9c4;
   pointer-events:none;
+}
+
+#hud { --hud-lift: 120px; }
+#hud .identity, #hud-loadout, #commands button, #combat-context select { pointer-events: auto; }
+#hud-role { display: block; color: #d7bd93; font-size: .59rem; letter-spacing: .13em; }
+#statuses { display: block; max-width: 18ch; color: #ffce8a; font-size: .66rem; margin-top: .13rem; }
+#statuses:empty { display: none; }
+.hud-slot { position: static; }
+.hud-slot button {
+  position: relative; grid-template-columns: minmax(0,1fr) auto;
+  min-height: 67px; gap: 2px; overflow: hidden; padding: .32rem .42rem;
+  border-top: 2px solid #5e5343; touch-action: none; user-select: none; -webkit-touch-callout: none;
+}
+.hud-slot button > :not(.hud-sweep) { position: relative; }
+.hud-slot-icon { grid-row: 1; grid-column: 1; line-height: 1; font-size: 1.15rem; width: 1.3rem; height: 1.15rem; color: #f3d4a2; background-size: contain; background-repeat: no-repeat; }
+.hud-slot-label { grid-row: 2; grid-column: 1/-1; white-space: normal; font-size: clamp(.52rem,1.05vw,.68rem); }
+.hud-slot-name { grid-row: 3; grid-column: 1/-1; }
+.hud-binding, .hud-count { grid-row: 1; grid-column: 2; font-size: .7rem; font-weight: 700; font-variant-numeric: tabular-nums; color: #f8dfb8; }
+.hud-slot.ready button { border-top-color: var(--degen-accent,#c7a574); box-shadow: inset 0 6px 18px -14px var(--degen-accent,#c7a574); }
+.hud-slot.active button { border-color: #b9cda5; background: linear-gradient(#29332c, #151c1b); }
+.hud-slot button[aria-disabled=true] .hud-slot-icon { opacity: .65; }
+.hud-slot.cooling .hud-binding, .hud-slot:has(.hud-count:not(:empty)) .hud-binding { visibility: hidden; }
+.hud-sweep { position: absolute; inset: 0; background: conic-gradient(#070b0edb calc(var(--remaining,0) * 1turn),transparent 0); opacity: 0; pointer-events: none; }
+.hud-slot.cooling .hud-sweep { opacity: 1; }
+.hud-tooltip { width: min(288px,95%); bottom: calc(100% + 8px); }
+.hud-tooltip small { min-height: .8em; }
+#damage-feedback { position: absolute; inset: 0; opacity: 0; pointer-events: none; box-shadow: inset 0 0 90px 12px #a22318; }
+#combat-context, #utility-actions { position:absolute; bottom:max(92px,calc(env(safe-area-inset-bottom) + 82px)); right:max(1rem,env(safe-area-inset-right)); display:flex; gap:.25rem; flex-wrap:wrap; max-width:min(360px,52vw); justify-content:end; }
+#combat-context button,#utility-actions button,#combat-context select { min-height:36px; padding:.3rem .48rem; font-size:.72rem; }
+#utility-actions { bottom:max(136px,calc(env(safe-area-inset-bottom) + 126px)); }
+#combat-aim { position:fixed; height:3px; transform-origin:left center; background:#f3d6a1; box-shadow:0 0 8px #10110c; pointer-events:none; }
+#context { bottom: max(91px,calc(env(safe-area-inset-bottom) + 82px)); }
+.touch #commands { display:flex; }
+.touch #commands button { padding:.3rem .44rem; min-height:36px; font-size:.69rem; }
+.touch #touch-actions { grid-template-columns:repeat(2,40px); }
+.touch .hud-binding { display:none; }
+.touch #joystick,.touch #touch-actions { bottom: max(91px,calc(env(safe-area-inset-bottom) + 82px)); }
+.touch #context { bottom: max(91px,calc(env(safe-area-inset-bottom) + 82px)); }
+.touch #combat-context,.touch #utility-actions { bottom: max(143px,calc(env(safe-area-inset-bottom) + 135px)); }
+.touch #utility-actions { bottom: max(180px,calc(env(safe-area-inset-bottom) + 172px)); }
+@media(max-width:680px) {
+  #hud,.touch #hud { grid-template-columns:minmax(0,1fr) auto; gap:.35rem; }
+  #hud-loadout { grid-row:2; grid-column:1/-1; width:100%; }
+  #commands { grid-row:1; grid-column:2; }
+  #hud .identity { padding:.22rem .38rem; }
+  .touch #joystick,.touch #touch-actions { bottom:calc(env(safe-area-inset-bottom) + var(--hud-lift)); }
+  #context,.touch #context { bottom:calc(env(safe-area-inset-bottom) + var(--hud-lift)); }
+  .touch #combat-context { bottom:calc(env(safe-area-inset-bottom) + 174px); }
+  .touch #utility-actions { bottom:calc(env(safe-area-inset-bottom) + 218px); }
+  .hud-slot button { min-height:59px; padding:.28rem .26rem; }
+  .hud-slot-name { font-size:.62rem; }
+  .touch .hud-tooltip { bottom:calc(100% + 47px); }
 }

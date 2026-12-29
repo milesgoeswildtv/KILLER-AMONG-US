@@ -1,4 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
+import { profileView, queueSelection, readProfile, recordPerkProgress, updateProfile } from './degen-loadouts.js';
+import { GameError } from './lobby.js';
 import { PieceRegistry } from './pieces.js';
 import {
   json, oauthAvailable, randomToken, readCookie, refreshNetworkSession, secureCookie, tokenFormat,
@@ -126,6 +128,35 @@ export class GameIdentity extends DurableObject {
       if (error.permanent) this.clear();
       return null;
     }
+  }
+
+  #initLoadouts() {
+    this.sql.exec('CREATE TABLE IF NOT EXISTS degen_profile (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
+  }
+
+  getDegenProfile(subject) {
+    this.#initLoadouts();
+    return profileView(readProfile(this.storage, subject));
+  }
+
+  editDegenProfile(subject, data) {
+    this.#initLoadouts();
+    try {
+      return { profile: profileView(updateProfile(this.storage, subject, data)) };
+    } catch (error) {
+      if (!(error instanceof GameError)) throw error;
+      return { error: error.message, status: error.status };
+    }
+  }
+
+  getQueueSelection(subject) {
+    this.#initLoadouts();
+    return queueSelection(this.storage, subject);
+  }
+
+  recordDegenProgress(subject, eventId, increments) {
+    this.#initLoadouts();
+    return profileView(recordPerkProgress(this.storage, subject, eventId, increments));
   }
 
   get locker() { return this.pieceLocker ??= new PieceRegistry(this.storage); }

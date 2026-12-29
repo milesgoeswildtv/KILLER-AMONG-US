@@ -1,8 +1,10 @@
+import { perkValue } from '../shared/perk-effects.js';
+import { emitPerkEvent } from './perks.js';
 import { requireRule } from '../../../../server/lobby.js';
 import { kitFor, rosterById } from '../shared/roster.js';
 import { APPROVED_KIT as A, DEV_KIT } from '../shared/kit-tuning.js';
 import { FINISHED_STATES } from '../shared/config.js';
-import { GENERATORS, HATCHES, ROOMS, STATIC_TARGETS, blocked, distance, lineClear, point, quadrantAt, roomAt, roomOpen, visibleTo } from '../shared/world.js';
+import { GENERATORS, HATCHES, ROOMS, STATIC_TARGETS, blocked, distance, inDarkness, lineClear, point, quadrantAt, roomAt, roomOpen, visibleTo } from '../shared/world.js';
 import { setEffect, removeEffect, effectSources } from './kit-effects.js';
 
 export const v6 = s=>s.rules?.kitVersion===6;
@@ -47,11 +49,13 @@ export function initializeKits(s,killer,random){
 }
 function cooldown(skill){return skill.group??skill.id;}
 function used(s,p,skill){
-  p.kit.cooldowns[cooldown(skill)]=s.now+(skill.cooldown??tuning(s).cooldown);
+  p.kit.cooldowns[cooldown(skill)]=s.now+perkValue(s,p,'cooldown',skill.cooldown??tuning(s).cooldown,{ability:skill.id});
+  emitPerkEvent(s,p,'ability',{ability:skill.id});
 }
 function field(s,p,kind,target,extras={}){
   const record={...at(target),id:uid(),owner:p.id,kind,created:s.now,expires:s.now+tuning(s).trapLifetime,
     radius:tuning(s).fieldRadius,seen:{},...extras};
+  record.expires=s.now+perkValue(s,p,'abilityDuration',record.expires-s.now,{kind});
   s.kitWorld.fields.push(record);
   return record;
 }
@@ -655,18 +659,61 @@ export function advanceKits(s,h){
   }
   for(const [key,entry] of Object.entries(s.kitWorld.interacted))if(entry.until<=s.now)delete s.kitWorld.interacted[key];
 }
+const fieldBySkill={distortion:'aura',bloodBond:'blood',unholyGround:'unholy',problemChild:'rabbitTrap',
+  lightNight:'glow',afterglow:'afterglow',blacklight:'uv',onTime:'timer',tickTock:'doorTimer',
+  motionSensor:'sensor',panopticon:'camera',inhibitor:'inhibitor',molotoxic:'toxin',echo:'decoy',
+  burnItDown:'fire',burningBridges:'fire',hotBox:'smoke',noiseComplaint:'noise'};
+function activeSkill(s,p,id){
+  if(p.action?.kind==='kit'&&p.action.id===id)return true;
+  if(id==='attack')return Boolean(p.attack);
+  if(id==='gotYou')return Boolean(p.kit.carry);
+  if(id==='playDead')return Boolean(p.kit.fake);
+  if(id==='phantom')return p.kit.phantomUntil>s.now;
+  if(id==='hareTrigger')return p.kit.crouch?.kind==='hare'||p.kit.hareUntil>s.now;
+  if(id==='bunnyHop')return p.kit.crouch?.kind==='hop'||Boolean(p.kit.leap);
+  if(id==='opportunist')return p.kit.repairStacks>0;
+  if(id==='deadSilent')return inDarkness(s,p);
+  const field=fieldBySkill[id];
+  return Boolean(field&&s.kitWorld.fields.some(f=>f.owner===p.id&&f.kind===field&&f.expires>s.now));
+}
+
+function acceptsTarget(s,p,skill,t){
+  if(skill.target!==t.type&&!(skill.target==='room-or-tunnel'&&['room','tunnel'].includes(t.type)))return false;
+  const {id}=skill, w=s.kitWorld, box=s.loot[t.id], gen=s.generators[t.id];
+  switch(id){
+    case 'distortion':case 'bloodBond':case 'unholyGround':{
+      const site=sigil(s,t.id);
+      if(!near(s,p,site)||w.fields.some(f=>f.sigil===t.id))return false;
+      return id==='distortion'||s.players.some(v=>(id!=='bloodBond'||v!==p)&&survivor(v)&&standing(v)&&
+        near(s,site,v,tuning(s).sigilRadius-(id==='unholyGround'?.25:0)));
+    }
+    case 'lockIn':return !w.locks[t.id];
+    case 'myHouse':return !s.contracted&&!w.locks[t.id]&&!Object.values(w.barricades).some(x=>x.room===t.id);
+    case 'ceo':return p.floor==='L0'&&!s.contracted&&!w.locks.tunnels&&s.tunnel.state!=='locked'&&HATCHES.some(h=>h.id===t.id&&!h.egress);
+    case 'gotYou':case 'shutUp':{const v=actor(s,t.id);return v?.health==='DOWN'&&near(s,p,v,s.rules.equipmentReach)&&(id==='shutUp'||!v.kit?.carriedBy);}
+    case 'doubleDose':{const v=actor(s,t.id);return v?.hp===1&&near(s,p,v,tuning(s).throwDistance);}
+    case 'bunnyTrap':case 'crateFireTrap':
+      return box&&!box.searched&&!box.burn&&!box.kitTrap&&(id==='bunnyTrap'||!box.ignitedOnce)&&!s.traps.some(x=>x.container===t.id);
+    case 'crateIgnite':return box&&!box.burn&&!box.ignitedOnce;
+    case 'fiveFingers':return box?.searched&&box.original&&!box.upgraded&&!box.burn;
+    case 'borrowedTime':return gen&&gen.progress<s.rules.repair&&!gen.borrowed;
+    case 'crossedWires':return gen&&!gen.crossedWires;
+    case 'quadrantBlackout':return !s.contracted&&gen?.progress>=s.rules.repair;
+    case 'vandalize':return !w.barricades[t.id]&&!p.kit.used.vandalize;
+    default:return true;
+  }
+}
+
 export function activeKitView(s,p){
   if(!v6(s)||!p.kit)return null;
   const w=s.kitWorld;
-  const projected=kitFor(p.character,p.role).map((skill,index)=>({
-    id:skill.id,label:skill.label,target:skill.target,text:skill.text,slot:index,
-    until:skill.id==='attack'?p.cooldowns.attack??0:p.kit.cooldowns[cooldown(skill)]??0,
-  }));
   const matching=typeof p.character==='string'&&rosterById.has(p.character);
   const available=[];
-  const add=(type,target,label=target.label??target.id)=>available.push({type,id:target.id,label});
+  const add=(type,target,label=target.label??target.id)=>available.push({
+    type,id:target.id,label,...(Number.isFinite(target.x)&&{x:target.x,z:target.z}),
+  });
   if(p.character==='queenpin'&&p.floor==='L0'){
-    for(const room of ROOMS)add('room',room,room.name);
+    for(const room of ROOMS)add('room',{...room,x:(room.rect.x1+room.rect.x2)/2,z:(room.rect.z1+room.rect.z2)/2},room.name);
     if(!survivor(p))add('tunnel',{id:'tunnels'},'The Underbelly');
   }else{
     const room=ROOMS.find(r=>r.id===here(p));
@@ -696,6 +743,26 @@ export function activeKitView(s,p){
     (v.health==='DOWN'||v.hp===1)&&distance(p,v)<=tuning(s).throwDistance){
     add('ally',v,rosterById.get(v.character)?.name??'Degen');
   }
+  const projected=kitFor(p.character,p.role).map((skill,index)=>{
+    const {id}=skill;
+    const targeting=skill.target!=='passive'&&skill.target!=='self'&&!['ground','direction'].includes(skill.target);
+    const targets=targeting?available.filter(t=>acceptsTarget(s,p,skill,t)):null;
+    const active=activeSkill(s,p,id);
+    const charges=['lightNight','afterglow'].includes(id)?p.kit.charges?.count??0:
+      ['inhibitor','doubleDose'].includes(id)?Number(Boolean(p.kit.compound)):
+      id==='vandalize'?Number(!p.kit.used.vandalize):null;
+    const hold=['hareTrigger','bunnyHop'].includes(id)&&Boolean(p.kit.crouch);
+    const reason=['hotBox','noiseComplaint'].includes(id)&&!here(p)?'Enter a room':null;
+    const range=['motionSensor','panopticon'].includes(id)?tuning(s).sensorThrow:
+      id==='bunnyHop'?p.kit.crouch?tuning(s).hopDistance*p.kit.crouch.stacks:null:
+      tuning(s).throwDistance;
+    return { id,label:skill.label,target:skill.target,text:skill.text,icon:skill.icon,slot:index,
+      cooldownSeconds:id==='attack'?null:perkValue(s,p,'cooldown',skill.cooldown??tuning(s).cooldown,{ability:id}),
+      until:id==='attack'?p.cooldowns.attack??0:p.kit.cooldowns[cooldown(skill)]??0,
+      targets,active,charges,range,hold,reason,
+      ...(id==='gotYou'&&p.kit.carry&&{targets:null}),
+    };
+  });
   const contacts=available.filter(x=>['remove','unlock','sigil'].includes(x.type))
     .map(x=>({act:'kitCounter',mode:x.type==='unlock'?'unlock':'remove',target:x.id,label:x.type==='sigil'?'Break '+x.label:x.label,alternate:true}));
   if(p.kit.bunny)contacts.unshift({act:'kitCounter',mode:'untie',label:'Remove BUNNY TRAP'});

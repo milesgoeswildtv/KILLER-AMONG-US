@@ -19,11 +19,8 @@ export const promotionalScenes = [
   video('corridor-chase', 'Corridor Chase', 'cinematic', {mobile: '65% 50%', duration: 9, opening: true}),
   video('tunnel-ritual', 'Tunnel Ritual', 'cinematic', {mobile: '48% 50%', duration: 5}),
   video('cast-montage', 'Cast Montage', 'cinematic'),
-  ...[
-    ...roster.map(({id, name}) => ({id, name, characters: [id]})),
-    {id: 'prismite', name: 'PRISMITE'},
-  ].map(({id, name, characters}) => video(id, name, 'cast', {
-    characters, focal: '12% 50%', mobile: '32% 50%',
+  ...roster.map(({id, name}) => video(id, name, 'cast', {
+    characters:[id], focal: '12% 50%', mobile: '32% 50%',
   })),
 ];
 

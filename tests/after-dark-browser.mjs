@@ -25,6 +25,26 @@ async function access(page, name) {
   if (await signin.isVisible()) await signin.click();
 }
 
+async function loadout(page,id) {
+  await access(page,'CREATE LOBBY');
+  await page.getByRole('button',{name:'Edit loadouts'}).click();
+  await page.locator('#ad-cast').getByRole('button',{name:id,exact:true}).click();
+  for(const role of ['SURVIVØR','KILLER']){
+    await page.getByRole('button',{name:role,exact:true}).click();
+    const editor=page.locator('.ad-loadout');
+    assert.equal(await editor.getByLabel('SKIN').inputValue(),'standard');
+    assert.equal(await editor.getByLabel('MINØR').isDisabled(),true);
+    assert.equal(await editor.getByLabel('MAJØR').isDisabled(),true);
+    await editor.getByRole('button',{name:'SAVE',exact:true}).click();
+    await editor.getByRole('status').getByText('Loadout saved.').waitFor();
+    const equip=editor.getByRole('button',{name:'EQUIP',exact:true});
+    if(await equip.isVisible())await equip.click();
+    await editor.getByRole('button',{name:'EQUIPPED',exact:true}).waitFor();
+  }
+  await page.getByRole('button',{name:'The Degen List',exact:true}).click();
+  await page.getByRole('button',{name:'Home',exact:true}).click();
+}
+
 test('AFTER DARK presents the intro, archive, canonical roster, and persistent settings', {timeout:40000}, async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_BIN ?? '/usr/bin/chromium',args:['--no-sandbox']});
   try {
@@ -50,7 +70,7 @@ test('AFTER DARK presents the intro, archive, canonical roster, and persistent s
     assert.ok(arts.length > 0 && arts.length <= 3, 'home should only request active and upcoming art');
     assert.equal(await page.locator('#archive-frames video').evaluate(video=>video.muted), true);
     await nav(page,'THE DEGEN LIST').click();
-    assert.equal(await page.locator('#ad-cast .cast-entry').count(),12);
+    assert.equal(await page.locator('#ad-cast .cast-entry').count(),13);
     await page.waitForTimeout(350);
     await screenshot(page,'02-desktop-roster');
     await page.getByRole('button',{name:'FIRESTARTER'}).click();
@@ -59,7 +79,7 @@ test('AFTER DARK presents the intro, archive, canonical roster, and persistent s
     await page.waitForTimeout(1100);
     await screenshot(page,'03-desktop-profile');
     const first = await page.locator('.cast-art img').getAttribute('src');
-    await page.getByRole('button',{name:'Killer',exact:true}).click();
+    await page.getByRole('button',{name:'KILLER',exact:true}).click();
     await page.waitForFunction(() => document.querySelector('.cast-art img').naturalWidth > 0);
     assert.notEqual(await page.locator('.cast-art img').getAttribute('src'),first);
     await page.keyboard.press('Escape');
@@ -129,7 +149,12 @@ test('desktop and touch clients share a real lobby, handle join errors, and ente
     await phone.waitForTimeout(400);
     await screenshot(phone,'06-mobile-roster');
     await phone.getByRole('button',{name:'Home',exact:true}).tap();
+    await loadout(page,'FIRESTARTER');
+    await loadout(phone,'HELLBUNNY');
+    await page.reload();
+    await ready(page);
     await access(page,'CREATE LOBBY');
+    await page.locator('#equipped-summary').getByText(/SURVIVØR · FIRESTARTER.*KILLER · FIRESTARTER/).waitFor();
     await page.locator('#create').click();
     await inLobby(page);
     const code = await page.locator('#current-code').textContent();
@@ -148,15 +173,13 @@ test('desktop and touch clients share a real lobby, handle join errors, and ente
     await phone.route('**/api/roster',delayRoster);
     await phone.reload();
     await inLobby(phone);
-    await phone.waitForFunction(() => document.querySelectorAll('#roster button').length === 12);
+    assert.equal(await phone.locator('#hq-picker').count(),0);
     await phone.unroute('**/api/roster',delayRoster);
     assert.equal(await phone.locator('#current-code').textContent(),code);
     await page.waitForFunction(() => window.realtime?.state.occupied === 2);
     await screenshot(page,'07-desktop-lobby');
     await phone.setViewportSize({width:844,height:390});
     await screenshot(phone,'08-mobile-landscape-lobby');
-    await page.locator('#roster button').nth(0).click();
-    await phone.locator('#roster button').nth(1).tap();
     await page.locator('#ready').click();
     await phone.locator('#ready').tap();
     await page.locator('#fill-bots').click();
@@ -172,10 +195,9 @@ test('desktop and touch clients share a real lobby, handle join errors, and ente
     await page.keyboard.press('f');
     await page.waitForFunction(() => window.realtime.state.me.flash);
     await screenshot(page,'09-desktop-blackout');
-    await page.locator('#ability').click();
-    assert.equal(await page.locator('#panel-content .kit-skill').count(),3);
-    await screenshot(page,'10-desktop-role-kit');
-    await page.locator('#close-panel').click();
+    assert.equal(await page.locator('#hud-loadout button').count(),5);
+    await page.locator('#hud-loadout button').nth(1).hover();
+    await screenshot(page,'10-desktop-combat-hud');
     await page.keyboard.press('F3');
     await page.waitForFunction(() => window.realtime.stats.calls>0);
     const baseline=await page.evaluate(()=>window.realtime.state.me);
@@ -193,7 +215,7 @@ test('desktop and touch clients share a real lobby, handle join errors, and ente
         frameTime:frame.frameTime,gpu:frame.gpu,networkMs,preset:graphics.preset};
     });
     console.log('SwiftShader browser smoke sample',JSON.stringify(report));
-    await phone.locator('#touch-actions [data-act="flash"]').tap();
+    await phone.locator('#hud-loadout button').nth(3).tap();
     await phone.waitForFunction(() => window.realtime.state.me.flash);
     const original=await phone.evaluate(()=>window.realtime.state.me);
     const stick=await phone.locator('#joystick').boundingBox();
@@ -212,9 +234,8 @@ test('desktop and touch clients share a real lobby, handle join errors, and ente
     }
     assert.deepEqual(await phone.evaluate(()=>[scrollX,scrollY]),[0,0]);
     await screenshot(phone,'11-mobile-blackout');
-    await phone.locator('#touch-actions [data-act="ability"]').tap();
-    assert.equal(await phone.locator('#panel-content .kit-skill').count(),3);
-    await screenshot(phone,'12-mobile-role-kit');
+    assert.equal(await phone.locator('#hud-loadout button').count(),5);
+    await screenshot(phone,'12-mobile-combat-hud');
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();

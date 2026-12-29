@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { FLOORS, ROOMS, PROPS, GATES, STATIC_TARGETS, HATCHES, roomAt, lineClear, distance } from '../shared/world.js';
 import { BLACKOUT_RULES, RULES } from '../shared/config.js';
-import { roleKey, rosterById } from '../shared/roster.js';
+import { appearanceFor, roleKey, rosterById } from '../shared/roster.js';
 import { asset } from '../../src/assets.js';
 import { adaptiveResolution, graphicsOptions } from './graphics.js';
 import { frameMeter, webglTimers } from './diagnostics.js';
@@ -407,7 +407,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   }
   function selectRig(a,rec,local,pixels,range){
     const role=roleKey(rec.role??(rec.revealed?'Killer':'Survivor'));
-    const rig=rosterModels&&rosterById.get(rec.character)?.variants[role]?.rig;
+    const rig=rosterModels&&appearanceFor(rec.character,role,rec.loadout?.skin??rec.skin)?.rig;
     if(!rig)return;
     const studio=role==='survivor'&&artStudio&&['queenpin','hellbunny'].includes(rec.character);
     const high=studio?`graphics4/${rec.character}-${role}.glb`:rig.lods.high;
@@ -996,7 +996,7 @@ export async function renderer(element,{benchmark=false,rosterModels=!benchmark,
   }
   settings(initial);
   return {
-    render,resourceBudget,releaseMatch,materialReadiness:hq.readiness,prepare(){return webgl.compileAsync(scene,camera);},get yaw(){return yaw;},adapter,rotate(side){desired+=side*Math.PI/2;},
+    render,resourceBudget,releaseMatch,materialReadiness:hq.readiness,prepare(){return webgl.compileAsync(scene,camera);},get yaw(){return yaw;},adapter,rotate(side){desired+=side*Math.PI/2;},orbit(radians){desired+=radians;},
     preset(next){settings({preset:next});},settings,
     diagnostics(active){detailed=benchmark||active;if(!detailed)gpuTimer.clear();},
     resetTiming(){lastRenderAt=0;reportAt=0;adaptiveAt=performance.now();meter.reset();},

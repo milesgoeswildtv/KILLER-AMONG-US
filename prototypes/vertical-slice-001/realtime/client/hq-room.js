@@ -1,4 +1,4 @@
-import { rosterById } from '../shared/roster.js';
+import { appearanceFor, rosterById } from '../shared/roster.js';
 import { mediaURL } from './after-dark/archive.js';
 
 const $=id=>document.getElementById(id);
@@ -32,12 +32,12 @@ export function readyRoom(motion){
       const person=rosterById.get(p?.character);
       const column=el('div',null,'hq-seat'),figure=el('div',null,'hq-figure');
       if(person){
-        figure.dataset.character=person.id;figure.dataset.variant=variant;
-        const img=el('img');img.alt='';img.src=mediaURL(person.variants[variant].art);figure.append(img);
+        figure.dataset.character=person.id;figure.dataset.variant=variant;figure.dataset.skin=p.skin??'standard';
+        const img=el('img');img.alt='';img.src=mediaURL(appearanceFor(person.id,variant,p.skin).art);figure.append(img);
       }
-      const status=!p?'Open':!p.connected?'Reconnecting':!person?'Choosing':p.ready?'Ready':'Not ready';
+      const status=!p?'Open':!p.connected?'Reconnecting':!person?'Rejoin from the Degen List':p.ready?'Ready':'Not ready';
       column.dataset.ready=String(!!p?.ready&&p.connected);column.dataset.mine=String(!!mine);
-      column.append(figure,el('strong',person?.name??(p?'Selecting…':'Open slot')),
+      column.append(figure,el('strong',person?.name??(p?'Loadout required':'Open slot')),
         el('small',p?[p.name,mine?'You':'',p.host?'Host':'',p.bot?'Bot':''].filter(Boolean).join(' · '):'Awaiting player'),el('em',status));
       columns.push(column);
     }

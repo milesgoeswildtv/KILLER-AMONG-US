@@ -50,12 +50,13 @@ function bindHold(control,update,reset) {
   return release;
 }
 
-export function makeInput(dispatch) {
+export function makeInput(dispatch, { worldAim = true, gameplayKeys = null } = {}) {
   const held = new Set(), analog = { x:0, y:0, sprint:false, deadzone:.13 };
   const joystick=document.querySelector('#joystick'), stick=document.querySelector('#stick'), sprint=document.querySelector('#touch-sprint');
   let aimId=null,aim=null,layout='wasd';
   const field=document.querySelector('#world');
   const setAim=e=>{aim={x:e.clientX,y:e.clientY};};
+  if(worldAim){
   field.addEventListener('pointerdown',e=>{
     if(e.pointerType!=='touch'&&e.button!==2)return;
     if(aimId!==null)return;
@@ -65,6 +66,7 @@ export function makeInput(dispatch) {
   for(const type of ['pointerup','pointercancel','lostpointercapture'])field.addEventListener(type,e=>{
     if(e.pointerId===aimId){aimId=null;aim=null;}
   });
+  }
   function clear() {
     held.clear();
     releaseStick();
@@ -81,6 +83,7 @@ export function makeInput(dispatch) {
       if(e.code==='KeyX')action='ability';
       if(e.code==='KeyA')action='left';
     }
+    if(gameplayKeys)action=gameplayKeys[e.code];
     if(moves||action)e.preventDefault();
     if(moves){
       held.add(e.code);

@@ -1,3 +1,4 @@
+import { perkValue } from './perk-effects.js';
 import plan from '../../production/hq-blueprint.json' with {type:'json'};
 import { CIRCUITS, RULES } from './config.js';
 
@@ -270,7 +271,7 @@ export function illuminated(s,entity){
 export function flashlightCovers(s,source,entity){
   if(!source.flash||source.status?.BLINDED||source.floor!==entity.floor)return false;
   const dx=entity.x-source.x,dz=entity.z-source.z,d=Math.hypot(dx,dz);
-  if(d>(s.rules.flashRange??13)||dx*Math.sin(source.aim??source.facing??0)+dz*Math.cos(source.aim??source.facing??0)<
+  if(d>perkValue(s,source,'flashlightRange',s.rules.flashRange??13)||dx*Math.sin(source.aim??source.facing??0)+dz*Math.cos(source.aim??source.facing??0)<
     (s.rules.flashConeCos??.925)*d)return false;
   return lineClear(s,source,entity);
 }
@@ -286,17 +287,19 @@ export function visibleTo(s,viewer,entity){
   if(viewer.floor!==entity.floor)return false;
   const blinded=Boolean(viewer.status?.BLINDED),d=distance(viewer,entity);
   if(s.rules.blackout){
-    if(d>s.rules.flashRange*(blinded?.5:1))return false;
+    if(d>perkValue(s,viewer,'detectionRange',s.rules.flashRange)*(blinded?.5:1)&&
+      d>perkValue(s,viewer,'flashlightRange',s.rules.flashRange)*(blinded?.5:1))return false;
     if(!lineClear(s,viewer,entity))return false;
     if(entity.status?.SHROUDED&&viewer.role!==entity.role)return false;
     return illuminated(s,entity)||fieldLit(s,entity)||(!blinded&&(flashlightCovers(s,viewer,entity)||flashlightCovers(s,entity,viewer)||
       (s.players??[]).some(source=>source!==viewer&&source!==entity&&flashlightCovers(s,source,entity))));
   }
   let range=s.lighting===3?s.rules.blackoutVisibility:viewer.floor==='B1'?s.rules.undergroundVisibility:s.rules.visibility;
+  range=perkValue(s,viewer,'detectionRange',range);
   if(blinded)range*=.5;
   if(d>range){
     const dx=entity.x-viewer.x,dz=entity.z-viewer.z;
-    if(blinded||!viewer.flash||d>s.rules.flashRange||Math.sin(viewer.aim)*dx+Math.cos(viewer.aim)*dz<.86*d)return false;
+    if(blinded||!viewer.flash||d>perkValue(s,viewer,'flashlightRange',s.rules.flashRange)||Math.sin(viewer.aim)*dx+Math.cos(viewer.aim)*dz<.86*d)return false;
   }
   return lineClear(s,viewer,entity);
 }

@@ -26,6 +26,20 @@ async function signIn(cookie) {
   return response.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
 }
 
+async function profile(cookie) {
+  return check(await fetch(base+realtime+'loadouts',{headers:{cookie}}),200);
+}
+
+async function equip(cookie,role,character,revision) {
+  return check(await post(realtime+'loadouts',{cookie,data:{action:'equip',role,character,revision}}),200);
+}
+
+async function configure(cookie,survivor,killer) {
+  const initial=await profile(cookie);
+  const next=await equip(cookie,'survivor',survivor,initial.revision);
+  return equip(cookie,'killer',killer,next.revision);
+}
+
 async function subscribe(cookie, token) {
   const url=new URL(realtime+'events',base);
   url.protocol=url.protocol==='https:'?'wss:':'ws:';
@@ -59,10 +73,20 @@ test('the hosted High FPS path preserves the existing game and supports six auth
   assert.equal((await fetch(base + script)).status, 200);
 
   const { roster, auth } = await check(await fetch(base + realtime + 'roster'), 200);
-  assert.equal(roster.length, 12);
+  assert.equal(roster.length, 13);
+  assert.doesNotMatch(html,/Choose character/);
   assert.equal(auth.player, null);
   await check(await post(realtime + 'create'), 401);
   const cookies = await Promise.all(Array.from({ length: 6 }, () => signIn()));
+  await Promise.all(cookies.map((cookie,index)=>configure(cookie,roster[index].id,roster[index+6].id)));
+  const initialProfile=await profile(cookies[0]);
+  assert.equal(Object.keys(initialProfile.loadouts).length,13);
+  const saved=await check(await post(realtime+'loadouts',{cookie:cookies[0],data:{action:'save',character:'prismite',
+    role:'survivor',revision:initialProfile.revision,loadout:{skin:'standard',minor:null,major:null}}}),200);
+  const refreshed=await signIn(cookies[0]);
+  assert.deepEqual(await profile(refreshed),saved);
+  await check(await post(realtime+'loadouts',{cookie:refreshed,data:{action:'save',character:'prismite',
+    role:'survivor',revision:saved.revision,loadout:{skin:'unknown',minor:null,major:null}}}),400);
   await check(await post(realtime + 'create', { cookie: cookies[0], origin: 'https://example.com' }), 403);
   const host = await check(await post(realtime + 'create', { cookie: cookies[0], data: { name: 'Untrusted name' } }), 201);
   assert.match(host.state.seats[0].name, /^Desk /);
@@ -95,14 +119,13 @@ test('the hosted High FPS path preserves the existing game and supports six auth
     assert.equal(s.seats.length,i===killer?6:5);
     if(i!==killer)assert.ok(!JSON.stringify(s).includes(killerIdBefore));
   }
-  const pick=async(i,character)=>check(await lobbyCommand(i,{act:'choose',character}),200);
   const ready=async(i,value)=>check(await lobbyCommand(i,{act:'ready',ready:value}),200);
-  await pick(killer,roster[0].id);
   await ready(killer,true);
-  assert.equal((await pick(degens[0],roster[0].id)).notice,undefined);
-  assert.equal((await check(await sync(killer,{}),200)).state.seats.find(s=>s.id===killerIdBefore).ready,true);
-  assert.match((await pick(degens[1],roster[0].id)).notice,/already selected/i);
-  for(const [index,i] of degens.entries())await pick(i,roster[index].id);
+  assert.match((await check(await lobbyCommand(killer,{act:'choose',character:'prismite'}),200)).notice,/locked/i);
+  await equip(cookies[0],'survivor','prismite',saved.revision);
+  assert.equal((await profile(cookies[0])).equipped.survivor,'prismite');
+  assert.equal((await check(await sync(0,{}),200)).state.seats.find(seat=>seat.id===states[0].meId).character,
+    roster[states[0].lobbyRole==='Killer'?6:0].id,'account writes do not rewrite queued snapshots');
   for(const i of degens)await ready(i,true);
   const index=degens[0],otherTab=await subscribe(cookies[index],seats[index].token);
   otherTab.socket.close();
@@ -134,6 +157,10 @@ test('the hosted High FPS path preserves the existing game and supports six auth
   assert.equal(killerId,killerIdBefore);
   assert.ok(initial.every(state => state.phase === 'active' && state.revealed === killerId && state.killer.id === killerId));
   assert.equal(initial.filter(state => state.me.role === 'Killer').length, 1);
+  for(const [index,state] of initial.entries()){
+    assert.equal(state.me.character,roster[index+(state.me.role==='Killer'?6:0)].id);
+    assert.deepEqual(state.me.loadout,{skin:'standard',minor:null,major:null});
+  }
   assert.equal(new Set(initial.map(state => state.me.x + ',' + state.me.z)).size, 6);
   assert.ok(initial.every(state => state.roster.every(seat => !('role' in seat)) && !('submissions' in state)));
 
@@ -166,7 +193,6 @@ test('a signed-in host can start a match with five playable bots', async () => {
   assert.equal(filled.occupied,6);
   assert.equal(filled.readyCount,5);
   assert.equal(bots.length,lobby.lobbyRole==='Killer'?5:4);
-  await sync(lobby.matchId, { act: 'choose', character: bots[0].character });
   await sync(lobby.matchId, { act: 'ready', ready: true });
   const { state: loading } = await sync(lobby.matchId, { act: 'start' });
   assert.equal(loading.phase, 'loading');
@@ -179,6 +205,7 @@ test('a signed-in host can start a match with five playable bots', async () => {
 
 test('leaving an open HQ transfers host without changing seats or roles',async()=>{
   const host=await signIn(),guest=await signIn();
+  await Promise.all([configure(host,'queenpin','ghost'),configure(guest,'hellbunny','raven')]);
   const first=await check(await post(realtime+'create',{cookie:host}),201);
   const joined=await check(await post(realtime+'join',{cookie:guest,data:{code:first.state.code}}),201);
   await check(await post(realtime+'leave',{cookie:host,token:first.token}),200);
@@ -190,6 +217,7 @@ test('leaving an open HQ transfers host without changing seats or roles',async()
 
 test('an idle HQ promotes a connected guest when the host disconnects and the grace period expires',async t=>{
   const [host,guest]=await Promise.all([signIn(),signIn()]);
+  await Promise.all([configure(host,'queenpin','ghost'),configure(guest,'hellbunny','raven')]);
   const first=await check(await post(realtime+'create',{cookie:host}),201);
   const joined=await check(await post(realtime+'join',{cookie:guest,data:{code:first.state.code}}),201);
   const hostWatch=await subscribe(host,first.token);
