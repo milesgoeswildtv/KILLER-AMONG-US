@@ -143,7 +143,7 @@ html.in-match body{position:fixed;inset:0;width:auto;height:auto}
   pointer-events:none;
 }
 
-#hud { --hud-lift: 120px; }
+#game { --hud-lift: 165px; }
 #hud .identity, #hud-loadout, #commands button, #combat-context select { pointer-events: auto; }
 #hud-role { display: block; color: #d7bd93; font-size: .59rem; letter-spacing: .13em; }
 #statuses { display: block; max-width: 18ch; color: #ffce8a; font-size: .66rem; margin-top: .13rem; }
@@ -193,4 +193,9 @@ html.in-match body{position:fixed;inset:0;width:auto;height:auto}
   .hud-slot button { min-height:59px; padding:.28rem .26rem; }
   .hud-slot-name { font-size:.62rem; }
   .touch .hud-tooltip { bottom:calc(100% + 47px); }
+}
+
+@media (max-height:460px) and (max-width:680px) {
+  #game { --hud-lift: 142px; }
+  .touch #joystick { width:72px; height:72px; }
 }

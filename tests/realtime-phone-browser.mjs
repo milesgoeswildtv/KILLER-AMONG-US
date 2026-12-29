@@ -110,6 +110,16 @@ test('phone Survivor moves, orbits and casts with separate touches and long-pres
     assert.ok(await slots(page).last().isVisible());
     const position=await slots(page).last().boundingBox();
     assert.ok(position.x+position.width<=390);
+    const controls=await page.evaluate(()=>{
+      const bounds=selector=>document.querySelector(selector).getBoundingClientRect();
+      return {joystick:bounds('#joystick').toJSON(),touch:bounds('#touch-actions').toJSON(),
+        header:bounds('#match-header').toJSON(),identity:bounds('#hud .identity').toJSON()};
+    });
+    for(const area of [controls.joystick,controls.touch]){
+      assert.ok(area.top>controls.header.bottom,'touch controls clear the timer and header');
+      assert.ok(area.bottom<controls.identity.top,'touch controls clear the portrait and action bar');
+    }
+
     const touch=await context.newCDPSession(page);
     const screen=(type,touchPoints)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints});
     const center=(bounds,id)=>({x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2,id});
